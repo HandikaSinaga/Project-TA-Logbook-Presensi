@@ -11,116 +11,129 @@
     color-scheme: light;
 
     /* Core Surfaces (Airy Sky-Blue Tint) */
-    --bg-canvas: #f0f8ff;
+    --bg-canvas: #f0f9ff;
     --bg-surface: #ffffff;
-    --bg-surface-subtle: #f5fafe;
-    --bg-surface-hover: #d8ecfc;
-    --bg-table-stripe: #e5ebf2;
-    --bg-table-header: #f3f7fb;
-    --bg-chrome: #3899e6;
+    --bg-surface-subtle: #f5fbff;
+    --bg-surface-hover: #d8f1fe;
+    --bg-table-stripe: #e8f2f9;
+    --bg-table-header: #f3f9fd;
+    --bg-chrome: #22a5ee;
     --bg-input: #ffffff;
 
-    /* Chrome (Soft Sky Blue Sidebar & Navbar in Light Mode) */
-    --navbar-bg: #3899e6;
-    --navbar-border: #2c8ad6;
+    /* Chrome (Vibrant Cerulean-Sky Blue anchored to #36bef8) */
+    --navbar-bg: #22a5ee;
+    --navbar-gradient: linear-gradient(90deg, #1b8ce2 0%, #27a7f0 56%, #36bef8 100%);
+    --navbar-border: rgba(255, 255, 255, 0.2);
     --navbar-text: #ffffff;
-    --navbar-text-muted: rgba(255, 255, 255, 0.9);
+    --navbar-text-muted: rgba(255, 255, 255, 0.92);
     --navbar-control-bg: rgba(255, 255, 255, 0.2);
     --navbar-control-hover: rgba(255, 255, 255, 0.32);
-    --navbar-control-border: rgba(255, 255, 255, 0.34);
+    --navbar-control-border: rgba(255, 255, 255, 0.36);
 
-    --sidebar-bg: #3899e6;
-    --sidebar-header-bg: #2c8ad6;
-    --sidebar-border: #2c8ad6;
-    --sidebar-divider: rgba(255, 255, 255, 0.2);
-    --sidebar-section-text: rgba(255, 255, 255, 0.8);
-    --sidebar-link-text: rgba(255, 255, 255, 0.95);
-    --sidebar-link-hover-bg: rgba(255, 255, 255, 0.18);
+    --sidebar-bg: #1f9be9;
+    --sidebar-gradient: linear-gradient(180deg, #1b8ce2 0%, #25a6ef 62%, #36bef8 100%);
+    --sidebar-header-bg: #1680d0;
+    --sidebar-border: rgba(255, 255, 255, 0.22);
+    --sidebar-divider: rgba(255, 255, 255, 0.22);
+    --sidebar-section-text: rgba(255, 255, 255, 0.84);
+    --sidebar-link-text: rgba(255, 255, 255, 0.96);
+    --sidebar-link-hover-bg: rgba(255, 255, 255, 0.2);
     --sidebar-link-hover-text: #ffffff;
     --sidebar-active-bg: #ffffff;
-    --sidebar-active-text: #1b72bf;
+    --sidebar-active-text: #0b6ca8;
     --sidebar-active-border: #ffffff;
-    --sidebar-active-shadow: 0 2px 8px rgba(24, 92, 158, 0.16);
+    --sidebar-active-shadow: 0 3px 10px rgba(14, 74, 130, 0.18);
     --sidebar-logout-text: #fff0f2;
-    --sidebar-logout-hover-bg: rgba(223, 70, 102, 0.28);
+    --sidebar-logout-hover-bg: rgba(223, 70, 102, 0.3);
 
     /* Borders */
-    --border-subtle: #d8e9f8;
-    --border-strong: #b6d3ee;
+    --border-subtle: #d4ebfb;
+    --border-strong: #add8f7;
 
     /* Typography */
     --font-sans: "Plus Jakarta Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
-    --text-primary: #182b3e;
-    --text-secondary: #4a6078;
-    --text-muted: #5b718a;
+    --text-primary: #13253b;
+    --text-secondary: #435c75;
+    --text-muted: #58718a;
 
-    /* Primary Brand — Soft Sky Blue */
-    --primary: #3899e6;
-    --primary-rgb: 56, 153, 230;
-    --primary-hover: #2988d6;
-    --primary-active: #1f76c0;
-    --primary-link: #1b72bf;
-    --primary-soft: #e3f3fe;
-    --primary-soft-hover: #cfe8fc;
-    --primary-soft-border: #b3daf9;
-    --primary-soft-text: #1662a8;
+    /* Primary Brand — Vibrant Cerulean-Sky Blue (#36bef8 family) */
+    --primary: #1fa3ea;
+    --primary-rgb: 31, 163, 234;
+    --primary-hover: #148ed1;
+    --primary-active: #0f7ab8;
+    --primary-link: #0b6ca8;
+    --primary-soft: #e0f5ff;
+    --primary-soft-hover: #c9ecfe;
+    --primary-soft-border: #9edcfb;
+    --primary-soft-text: #0a5f96;
 
-    /* Semantic Status — Softened to Harmonize with Sky Blue */
-    --success: #2f9b4e;
-    --success-hover: #258340;
-    --success-soft: #eafaf0;
-    --success-soft-text: #1d7536;
-    --success-soft-border: #bae8ca;
+    /* Brand Warm Gold Accent (Key CTA & Highlight Moments) */
+    --accent-gold: #facc15;
+    --accent-gold-hover: #eab308;
+    --accent-gold-ink: #13253b;
+    --accent-gold-soft: #fef9c3;
+    --accent-gold-border: #fde047;
+    --accent-gold-text: #854d0e;
 
-    --warning: #df7528;
-    --warning-hover: #c6621b;
-    --warning-soft: #fff6eb;
-    --warning-soft-text: #a84e0d;
-    --warning-soft-border: #f8d8b0;
+    /* Semantic Status — Harmonized with Cerulean-Sky Blue */
+    --success: #229a54;
+    --success-hover: #1b8145;
+    --success-soft: #e8faf0;
+    --success-soft-text: #166c39;
+    --success-soft-border: #b3e8c8;
 
-    --danger: #df4666;
-    --danger-hover: #c73454;
-    --danger-soft: #feeef1;
-    --danger-soft-text: #b52544;
-    --danger-soft-border: #f7c4cf;
+    --warning: #e07b1c;
+    --warning-hover: #c66812;
+    --warning-soft: #fff6e6;
+    --warning-soft-text: #9e4b08;
+    --warning-soft-border: #f8d49c;
 
-    --info: #3899e6;
-    --info-soft: #e3f3fe;
-    --info-soft-text: #1662a8;
-    --info-soft-border: #b3daf9;
+    --danger: #dc3f62;
+    --danger-hover: #c22e50;
+    --danger-soft: #feecf0;
+    --danger-soft-text: #ae2141;
+    --danger-soft-border: #f7becb;
+
+    --info: #1fa3ea;
+    --info-soft: #e0f5ff;
+    --info-soft-text: #0a5f96;
+    --info-soft-border: #9edcfb;
 
     --neutral-soft: #edf4fa;
     --neutral-soft-text: #3d5268;
     --neutral-soft-border: #cddceb;
 
-    /* Solid Soft-Vivid KPI Cards (Harmonized with Sky Blue) */
-    --kpi-blue: #3899e6;
-    --kpi-green: #2f9b4e;
-    --kpi-orange: #df7528;
-    --kpi-rose: #df4666;
+    /* Unified Solid KPI Cards — Harmonized with Cerulean-Sky Base */
+    --kpi-blue: #1fa3ea;
+    --kpi-green: #229a54;
+    --kpi-orange: #e07b1c;
+    --kpi-rose: #dc3f62;
+    --kpi-slate: #4f6780;
+    --kpi-active-ring: #13253b;
 
     /* Badges Light */
-    --badge-primary-bg: #3899e6;
+    --badge-primary-bg: #1fa3ea;
     --badge-primary-text: #ffffff;
-    --badge-primary-border: #3899e6;
-    --badge-success-bg: #2f9b4e;
+    --badge-primary-border: #1fa3ea;
+    --badge-success-bg: #229a54;
     --badge-success-text: #ffffff;
-    --badge-success-border: #2f9b4e;
-    --badge-warning-bg: #df7528;
+    --badge-success-border: #229a54;
+    --badge-warning-bg: #e07b1c;
     --badge-warning-text: #ffffff;
-    --badge-warning-border: #df7528;
-    --badge-danger-bg: #df4666;
+    --badge-warning-border: #e07b1c;
+    --badge-danger-bg: #dc3f62;
     --badge-danger-text: #ffffff;
-    --badge-danger-border: #df4666;
-    --badge-neutral-bg: #5e748b;
+    --badge-danger-border: #dc3f62;
+    --badge-neutral-bg: #4f6780;
     --badge-neutral-text: #ffffff;
-    --badge-neutral-border: #5e748b;
+    --badge-neutral-border: #4f6780;
 
-    /* Hero / Emphasized Header Surface (Soft Sky Blue) */
-    --hero-bg: #3899e6;
-    --hero-bg-accent: #2c8ad6;
+    /* Hero / Emphasized Header Surface (Vibrant Cerulean-Sky Gradient) */
+    --hero-bg: #22a5ee;
+    --hero-bg-accent: #1786d4;
+    --hero-gradient: linear-gradient(125deg, #1b8ce2 0%, #27a7f0 52%, #36bef8 100%);
     --hero-text: #ffffff;
-    --hero-text-muted: rgba(255, 255, 255, 0.92);
+    --hero-text-muted: rgba(255, 255, 255, 0.94);
 
     /* Focus & Elevation */
     --focus-ring: rgba(56, 153, 230, 0.35);
@@ -190,59 +203,69 @@
 [data-theme="dark"] {
     color-scheme: dark;
 
-    /* Core Surfaces (Deep Navy-Slate) */
-    --bg-canvas: #0b1220;
-    --bg-surface: #131e33;
-    --bg-surface-subtle: #182640;
-    --bg-surface-hover: #283e63;
-    --bg-table-stripe: #1e2e4a;
-    --bg-table-header: #16233a;
-    --bg-chrome: #101b2f;
-    --bg-input: #0e1628;
+    /* Core Surfaces (Deep Ocean-Navy Slate) */
+    --bg-canvas: #091424;
+    --bg-surface: #112036;
+    --bg-surface-subtle: #162a47;
+    --bg-surface-hover: #213d66;
+    --bg-table-stripe: #1a2f4f;
+    --bg-table-header: #132540;
+    --bg-chrome: #0f3b6e;
+    --bg-input: #0c192d;
 
-    /* Chrome Dark Mode */
-    --navbar-bg: #101b2f;
-    --navbar-border: #233454;
-    --navbar-text: #eef3fb;
-    --navbar-text-muted: #93a7c6;
-    --navbar-control-bg: #182640;
-    --navbar-control-hover: #213457;
-    --navbar-control-border: #2c4168;
+    /* Chrome Dark Mode — Luminous Ocean-Cerulean Gradient */
+    --navbar-bg: #0f3b6e;
+    --navbar-gradient: linear-gradient(90deg, #0b2b54 0%, #10427a 58%, #155c9e 100%);
+    --navbar-border: rgba(96, 198, 255, 0.18);
+    --navbar-text: #eef6ff;
+    --navbar-text-muted: rgba(224, 242, 254, 0.84);
+    --navbar-control-bg: rgba(255, 255, 255, 0.12);
+    --navbar-control-hover: rgba(255, 255, 255, 0.22);
+    --navbar-control-border: rgba(255, 255, 255, 0.24);
 
-    --sidebar-bg: #0f192c;
-    --sidebar-header-bg: #0c1526;
-    --sidebar-border: #233454;
-    --sidebar-divider: #233454;
-    --sidebar-section-text: #7e93b5;
-    --sidebar-link-text: #c2d0e6;
-    --sidebar-link-hover-bg: #1b2c4a;
+    --sidebar-bg: #0e3564;
+    --sidebar-gradient: linear-gradient(180deg, #0b2b54 0%, #103f75 65%, #155999 100%);
+    --sidebar-header-bg: #092447;
+    --sidebar-border: rgba(96, 198, 255, 0.18);
+    --sidebar-divider: rgba(255, 255, 255, 0.14);
+    --sidebar-section-text: rgba(224, 242, 254, 0.72);
+    --sidebar-link-text: rgba(238, 246, 255, 0.92);
+    --sidebar-link-hover-bg: rgba(255, 255, 255, 0.14);
     --sidebar-link-hover-text: #ffffff;
-    --sidebar-active-bg: #3495e3;
-    --sidebar-active-text: #ffffff;
-    --sidebar-active-border: #4aa5ed;
-    --sidebar-active-shadow: 0 2px 8px rgba(0, 0, 0, 0.35);
-    --sidebar-logout-text: #fca5a5;
-    --sidebar-logout-hover-bg: rgba(212, 31, 69, 0.22);
+    --sidebar-active-bg: #36bef8;
+    --sidebar-active-text: #091c34;
+    --sidebar-active-border: #6dd2fc;
+    --sidebar-active-shadow: 0 3px 10px rgba(0, 0, 0, 0.35);
+    --sidebar-logout-text: #fecdd3;
+    --sidebar-logout-hover-bg: rgba(212, 31, 69, 0.28);
 
     /* Borders */
-    --border-subtle: #243554;
-    --border-strong: #374f78;
+    --border-subtle: #1f3759;
+    --border-strong: #2e4e7a;
 
     /* Typography */
-    --text-primary: #eef3fb;
-    --text-secondary: #b6c4dc;
-    --text-muted: #8b9dbb;
+    --text-primary: #eef6ff;
+    --text-secondary: #b4c8e0;
+    --text-muted: #86a0bf;
 
-    /* Primary Brand — Soft Sky Blue Harmonized for Dark */
-    --primary: #3495e3;
-    --primary-rgb: 52, 149, 227;
-    --primary-hover: #2583d1;
-    --primary-active: #1d6fb5;
-    --primary-link: #7cc4fa;
-    --primary-soft: #142c4c;
-    --primary-soft-hover: #1b3a63;
-    --primary-soft-border: #28528a;
-    --primary-soft-text: #96d2ff;
+    /* Primary Brand — Luminous Cerulean Harmonized for Dark */
+    --primary: #26a9f0;
+    --primary-rgb: 38, 169, 240;
+    --primary-hover: #1997dc;
+    --primary-active: #147fb9;
+    --primary-link: #56cbfa;
+    --primary-soft: #112d4e;
+    --primary-soft-hover: #183d69;
+    --primary-soft-border: #24578f;
+    --primary-soft-text: #8adbfb;
+
+    /* Brand Warm Gold Accent Dark */
+    --accent-gold: #facc15;
+    --accent-gold-hover: #fde047;
+    --accent-gold-ink: #0b1829;
+    --accent-gold-soft: #382c0a;
+    --accent-gold-border: #785d14;
+    --accent-gold-text: #fde047;
 
     /* Semantic Status Dark */
     --success: #217e1b;
@@ -264,24 +287,26 @@
     --danger-soft-border: #6e2438;
 
     --info: #1d78d6;
-    --info-soft: #152b4f;
-    --info-soft-text: #8cc4ff;
-    --info-soft-border: #2a4f8a;
+    --info-soft: #112d4e;
+    --info-soft-text: #8adbfb;
+    --info-soft-border: #24578f;
 
-    --neutral-soft: #1b2840;
+    --neutral-soft: #192a42;
     --neutral-soft-text: #cbd5e1;
-    --neutral-soft-border: #2e4063;
+    --neutral-soft-border: #2d4363;
 
-    /* KPI Card Palette Dark (Deep Saturated Jewel Tones — Easy on Eyes) */
-    --kpi-blue: #155ca6;
+    /* KPI Card Palette Dark (Deep Saturated Jewel Tones — WCAG AA >= 6.0:1) */
+    --kpi-blue: #1463a8;
     --kpi-green: #1a6b29;
     --kpi-orange: #a3470b;
     --kpi-rose: #a81b3e;
+    --kpi-slate: #33455e;
+    --kpi-active-ring: #56cbfa;
 
     /* Badges Dark (Soft high-contrast pills) */
-    --badge-primary-bg: #152b4f;
-    --badge-primary-text: #8cc4ff;
-    --badge-primary-border: #2a4f8a;
+    --badge-primary-bg: #112d4e;
+    --badge-primary-text: #8adbfb;
+    --badge-primary-border: #24578f;
     --badge-success-bg: #103322;
     --badge-success-text: #6ee7a8;
     --badge-success-border: #1e593a;
@@ -291,13 +316,14 @@
     --badge-danger-bg: #3b1420;
     --badge-danger-text: #fda4af;
     --badge-danger-border: #6e2438;
-    --badge-neutral-bg: #1f2e47;
+    --badge-neutral-bg: #1d2f4a;
     --badge-neutral-text: #cbd5e1;
-    --badge-neutral-border: #33486b;
+    --badge-neutral-border: #30476b;
 
     /* Hero Surface Dark */
-    --hero-bg: #14366b;
-    --hero-bg-accent: #18468a;
+    --hero-bg: #0f3b6e;
+    --hero-bg-accent: #144d8a;
+    --hero-gradient: linear-gradient(125deg, #0b2b54 0%, #10427a 55%, #155c9e 100%);
     --hero-text: #eef3fb;
     --hero-text-muted: rgba(238, 243, 251, 0.85);
 
@@ -822,58 +848,90 @@ a:hover {
     border: 1px solid var(--danger-soft-border) !important;
 }
 
-/* Full-Color Highlight Boxes for Stat Cards (Solid Vivid matching Dashboard KPI) */
-.stat-card.stat-highlight-blue:not(.filter-stat-card) {
+/* Full-Color Highlight Boxes for Stat Cards (Unified Solid Vivid matching KPI Cards) */
+.stat-card.stat-highlight-blue,
+.filter-stat-card.stat-highlight-blue {
     background: var(--kpi-blue) !important;
-    border-color: rgba(255, 255, 255, 0.16) !important;
+    background-color: var(--kpi-blue) !important;
+    border: 1px solid rgba(255, 255, 255, 0.16) !important;
     color: #ffffff !important;
 }
-.stat-card.stat-highlight-green:not(.filter-stat-card) {
+.stat-card.stat-highlight-green,
+.filter-stat-card.stat-highlight-green {
     background: var(--kpi-green) !important;
-    border-color: rgba(255, 255, 255, 0.16) !important;
+    background-color: var(--kpi-green) !important;
+    border: 1px solid rgba(255, 255, 255, 0.16) !important;
     color: #ffffff !important;
 }
-.stat-card.stat-highlight-orange:not(.filter-stat-card) {
+.stat-card.stat-highlight-orange,
+.filter-stat-card.stat-highlight-orange {
     background: var(--kpi-orange) !important;
-    border-color: rgba(255, 255, 255, 0.16) !important;
+    background-color: var(--kpi-orange) !important;
+    border: 1px solid rgba(255, 255, 255, 0.16) !important;
     color: #ffffff !important;
 }
-.stat-card.stat-highlight-rose:not(.filter-stat-card) {
+.stat-card.stat-highlight-rose,
+.filter-stat-card.stat-highlight-rose {
     background: var(--kpi-rose) !important;
-    border-color: rgba(255, 255, 255, 0.16) !important;
+    background-color: var(--kpi-rose) !important;
+    border: 1px solid rgba(255, 255, 255, 0.16) !important;
     color: #ffffff !important;
 }
-.stat-card.stat-highlight-neutral:not(.filter-stat-card) {
-    background: var(--neutral-soft) !important;
-    border-color: var(--neutral-soft-border) !important;
-}
-.stat-card[class*="stat-highlight-"]:not(.stat-highlight-neutral):not(.filter-stat-card) h1,
-.stat-card[class*="stat-highlight-"]:not(.stat-highlight-neutral):not(.filter-stat-card) h2,
-.stat-card[class*="stat-highlight-"]:not(.stat-highlight-neutral):not(.filter-stat-card) h3,
-.stat-card[class*="stat-highlight-"]:not(.stat-highlight-neutral):not(.filter-stat-card) h4,
-.stat-card[class*="stat-highlight-"]:not(.stat-highlight-neutral):not(.filter-stat-card) h5,
-.stat-card[class*="stat-highlight-"]:not(.stat-highlight-neutral):not(.filter-stat-card) h6,
-.stat-card[class*="stat-highlight-"]:not(.stat-highlight-neutral):not(.filter-stat-card) .stat-value,
-.stat-card[class*="stat-highlight-"]:not(.stat-highlight-neutral):not(.filter-stat-card) strong,
-.stat-card[class*="stat-highlight-"]:not(.stat-highlight-neutral):not(.filter-stat-card) span:not(.badge) {
+.stat-card.stat-highlight-neutral,
+.filter-stat-card.stat-highlight-neutral {
+    background: var(--kpi-slate) !important;
+    background-color: var(--kpi-slate) !important;
+    border: 1px solid rgba(255, 255, 255, 0.16) !important;
     color: #ffffff !important;
 }
-.stat-card[class*="stat-highlight-"]:not(.stat-highlight-neutral):not(.filter-stat-card) small,
-.stat-card[class*="stat-highlight-"]:not(.stat-highlight-neutral):not(.filter-stat-card) .stat-label,
-.stat-card[class*="stat-highlight-"]:not(.stat-highlight-neutral):not(.filter-stat-card) .stat-meta,
-.stat-card[class*="stat-highlight-"]:not(.stat-highlight-neutral):not(.filter-stat-card) .text-muted,
-.stat-card[class*="stat-highlight-"]:not(.stat-highlight-neutral):not(.filter-stat-card) .text-secondary {
+.stat-card[class*="stat-highlight-"] h1,
+.stat-card[class*="stat-highlight-"] h2,
+.stat-card[class*="stat-highlight-"] h3,
+.stat-card[class*="stat-highlight-"] h4,
+.stat-card[class*="stat-highlight-"] h5,
+.stat-card[class*="stat-highlight-"] h6,
+.stat-card[class*="stat-highlight-"] .stat-value,
+.stat-card[class*="stat-highlight-"] .fw-bold,
+.stat-card[class*="stat-highlight-"] strong,
+.stat-card[class*="stat-highlight-"] span:not(.badge),
+.filter-stat-card[class*="stat-highlight-"] h1,
+.filter-stat-card[class*="stat-highlight-"] h2,
+.filter-stat-card[class*="stat-highlight-"] h3,
+.filter-stat-card[class*="stat-highlight-"] h4,
+.filter-stat-card[class*="stat-highlight-"] h5,
+.filter-stat-card[class*="stat-highlight-"] h6,
+.filter-stat-card[class*="stat-highlight-"] .stat-value,
+.filter-stat-card[class*="stat-highlight-"] .fw-bold,
+.filter-stat-card[class*="stat-highlight-"] strong,
+.filter-stat-card[class*="stat-highlight-"] span:not(.badge) {
+    color: #ffffff !important;
+}
+.stat-card[class*="stat-highlight-"] small,
+.stat-card[class*="stat-highlight-"] p,
+.stat-card[class*="stat-highlight-"] .stat-label,
+.stat-card[class*="stat-highlight-"] .stat-meta,
+.stat-card[class*="stat-highlight-"] .text-muted,
+.stat-card[class*="stat-highlight-"] .text-secondary,
+.filter-stat-card[class*="stat-highlight-"] small,
+.filter-stat-card[class*="stat-highlight-"] p,
+.filter-stat-card[class*="stat-highlight-"] .stat-label,
+.filter-stat-card[class*="stat-highlight-"] .stat-meta,
+.filter-stat-card[class*="stat-highlight-"] .text-muted,
+.filter-stat-card[class*="stat-highlight-"] .text-secondary {
     color: rgba(255, 255, 255, 0.92) !important;
 }
-.stat-card[class*="stat-highlight-"]:not(.stat-highlight-neutral):not(.filter-stat-card) .stat-icon-chip {
+.stat-card[class*="stat-highlight-"] .stat-icon-chip,
+.filter-stat-card[class*="stat-highlight-"] .stat-icon-chip {
     background-color: rgba(255, 255, 255, 0.22) !important;
-    border-color: rgba(255, 255, 255, 0.28) !important;
+    border: 1px solid rgba(255, 255, 255, 0.28) !important;
     color: #ffffff !important;
 }
-.stat-card[class*="stat-highlight-"]:not(.stat-highlight-neutral):not(.filter-stat-card) .stat-icon-chip i {
+.stat-card[class*="stat-highlight-"] .stat-icon-chip i,
+.filter-stat-card[class*="stat-highlight-"] .stat-icon-chip i {
     color: #ffffff !important;
 }
-.stat-card[class*="stat-highlight-"]:not(.stat-highlight-neutral):not(.filter-stat-card):hover {
+.stat-card[class*="stat-highlight-"]:hover,
+.filter-stat-card[class*="stat-highlight-"]:hover {
     transform: translateY(-2px);
     box-shadow: var(--shadow-md);
 }
@@ -937,8 +995,11 @@ button.kpi-card:focus-visible {
     outline: 3px solid var(--primary);
     outline-offset: 2px;
 }
-button.kpi-card.is-active {
-    box-shadow: 0 0 0 3px rgba(255, 255, 255, 0.85), var(--shadow-md);
+button.kpi-card.is-active,
+button.stat-card[class*="stat-highlight-"].is-active,
+.filter-stat-card.is-active {
+    border-color: rgba(255, 255, 255, 0.78) !important;
+    box-shadow: 0 0 0 2.5px var(--bg-canvas), 0 0 0 5px var(--kpi-active-ring), var(--shadow-md) !important;
     transform: translateY(-2px);
 }
 button.stat-card {
@@ -948,22 +1009,26 @@ button.stat-card {
     transition: transform 0.14s ease, box-shadow 0.14s ease, border-color 0.14s ease;
 }
 button.stat-card:hover {
-    transform: translateY(-1px);
+    transform: translateY(-2px);
     box-shadow: var(--shadow-md);
+}
+button.stat-card:not([class*="stat-highlight-"]):hover {
     border-color: var(--primary-soft-border) !important;
 }
-button.stat-card.is-active {
+button.stat-card:not([class*="stat-highlight-"]).is-active {
     border-color: var(--primary) !important;
     box-shadow: 0 0 0 2px var(--primary-soft), var(--shadow-sm);
 }
-button.stat-card:focus-visible {
-    outline: 2px solid var(--primary);
+button.stat-card:focus-visible,
+.filter-stat-card:focus-visible {
+    outline: 3px solid var(--kpi-active-ring);
     outline-offset: 2px;
 }
-.kpi-card.kpi-blue   { background-color: var(--kpi-blue); }
-.kpi-card.kpi-green  { background-color: var(--kpi-green); }
-.kpi-card.kpi-orange { background-color: var(--kpi-orange); }
-.kpi-card.kpi-rose   { background-color: var(--kpi-rose); }
+.kpi-card.kpi-blue   { background-color: var(--kpi-blue) !important; }
+.kpi-card.kpi-green  { background-color: var(--kpi-green) !important; }
+.kpi-card.kpi-orange { background-color: var(--kpi-orange) !important; }
+.kpi-card.kpi-rose   { background-color: var(--kpi-rose) !important; }
+.kpi-card.kpi-slate  { background-color: var(--kpi-slate) !important; }
 
 .kpi-card-body {
     padding: 1.15rem 1.25rem 1rem;
@@ -1096,57 +1161,35 @@ button.stat-card:focus-visible {
     border-color: var(--neutral-soft-border);
 }
 
-/* Interactive Filter Stat Cards — Rich Tinted Highlight + Vivid Solid Active State */
+/* Interactive Filter Stat Cards — Unified Solid KPI Palette (Consistent Across All States & Themes) */
 .filter-stat-card {
-    background-color: var(--bg-surface) !important;
-    border: 1px solid var(--border-subtle) !important;
+    background-color: var(--kpi-blue) !important;
+    border: 1px solid rgba(255, 255, 255, 0.16) !important;
     border-radius: var(--radius-lg) !important;
-    color: var(--text-primary) !important;
+    color: #ffffff !important;
     padding: 1rem 1.15rem;
-    transition: transform 0.16s ease, border-color 0.16s ease, background-color 0.16s ease, box-shadow 0.16s ease;
+    cursor: pointer;
+    transition: transform 0.16s ease, border-color 0.16s ease, box-shadow 0.16s ease;
     box-shadow: var(--shadow-sm);
 }
 .filter-stat-card.stat-highlight-blue {
-    background-color: var(--primary-soft) !important;
-    border: 1px solid var(--primary-soft-border) !important;
+    background-color: var(--kpi-blue) !important;
 }
 .filter-stat-card.stat-highlight-green {
-    background-color: var(--success-soft) !important;
-    border: 1px solid var(--success-soft-border) !important;
+    background-color: var(--kpi-green) !important;
 }
 .filter-stat-card.stat-highlight-orange {
-    background-color: var(--warning-soft) !important;
-    border: 1px solid var(--warning-soft-border) !important;
+    background-color: var(--kpi-orange) !important;
 }
 .filter-stat-card.stat-highlight-rose {
-    background-color: var(--danger-soft) !important;
-    border: 1px solid var(--danger-soft-border) !important;
+    background-color: var(--kpi-rose) !important;
 }
 .filter-stat-card.stat-highlight-neutral {
-    background-color: var(--neutral-soft) !important;
-    border: 1px solid var(--neutral-soft-border) !important;
+    background-color: var(--kpi-slate) !important;
 }
 .filter-stat-card:hover {
     transform: translateY(-2px);
     box-shadow: var(--shadow-md);
-}
-.filter-stat-card.is-active {
-    background-color: var(--kpi-blue) !important;
-    border-color: var(--kpi-blue) !important;
-    color: #ffffff !important;
-    box-shadow: 0 4px 14px rgba(24, 92, 158, 0.25);
-}
-.filter-stat-card.stat-highlight-green.is-active {
-    background-color: var(--kpi-green) !important;
-    border-color: var(--kpi-green) !important;
-}
-.filter-stat-card.stat-highlight-orange.is-active {
-    background-color: var(--kpi-orange) !important;
-    border-color: var(--kpi-orange) !important;
-}
-.filter-stat-card.stat-highlight-rose.is-active {
-    background-color: var(--kpi-rose) !important;
-    border-color: var(--kpi-rose) !important;
 }
 .filter-stat-card.is-active h1,
 .filter-stat-card.is-active h2,
@@ -1162,11 +1205,11 @@ button.stat-card:focus-visible {
 .filter-stat-card.is-active small,
 .filter-stat-card.is-active .text-muted,
 .filter-stat-card.is-active .text-secondary {
-    color: rgba(255, 255, 255, 0.92) !important;
+    color: rgba(255, 255, 255, 0.94) !important;
 }
 .filter-stat-card.is-active .stat-icon-chip {
-    background-color: rgba(255, 255, 255, 0.22) !important;
-    border-color: rgba(255, 255, 255, 0.3) !important;
+    background-color: rgba(255, 255, 255, 0.28) !important;
+    border-color: rgba(255, 255, 255, 0.45) !important;
     color: #ffffff !important;
 }
 .filter-stat-card.is-active .stat-icon-chip i {
@@ -1589,6 +1632,21 @@ div.modal-header .btn-close,
 .dropdown-item:focus {
     background-color: var(--bg-surface-hover) !important;
     color: var(--primary-link) !important;
+}
+.dropdown-item.active,
+.dropdown-item:active {
+    background-color: var(--primary-soft) !important;
+    color: var(--primary-soft-text) !important;
+}
+.dropdown-item.text-danger {
+    color: var(--danger-soft-text) !important;
+    font-weight: 600;
+}
+.dropdown-item.text-danger:hover,
+.dropdown-item.text-danger:focus,
+.dropdown-item.text-danger:active {
+    background-color: var(--danger-soft) !important;
+    color: var(--danger-soft-text) !important;
 }
 .dropdown-divider {
     border-color: var(--border-subtle) !important;

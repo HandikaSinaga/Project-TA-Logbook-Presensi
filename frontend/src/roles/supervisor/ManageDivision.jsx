@@ -197,105 +197,77 @@ const ManageDivision = () => {
                 </div>
             ) : (
                 <>
-                    {/* Live KPI Cards */}
+                    {/* Unified Solid KPI Cards */}
                     <Row className="g-3 mb-4">
                         <Col xs={6} lg={3}>
-                            <div className="div-kpi-card">
-                                <div>
-                                    <div className="text-muted small fw-medium">
-                                        Total Anggota
+                            <div className="kpi-card kpi-blue h-100">
+                                <div className="kpi-card-body">
+                                    <div className="min-w-0">
+                                        <div className="kpi-card-value div-tabular">
+                                            {stats.totalMembers}
+                                        </div>
+                                        <p className="kpi-card-label">Total Anggota</p>
+                                        <div className="kpi-card-meta">Aktif di divisi</div>
                                     </div>
-                                    <div className="fs-4 fw-bold text-primary div-tabular">
-                                        {stats.totalMembers}
-                                    </div>
-                                    <div className="text-muted small">Aktif di divisi</div>
+                                    <span className="kpi-card-icon" aria-hidden="true">
+                                        <i className="bi bi-people-fill" />
+                                    </span>
                                 </div>
-                                <span
-                                    className="div-kpi-icon"
-                                    style={{
-                                        backgroundColor: "var(--primary-soft)",
-                                        color: "var(--primary-soft-text)",
-                                    }}
-                                    aria-hidden="true"
-                                >
-                                    <i className="bi bi-people-fill" />
-                                </span>
                             </div>
                         </Col>
 
                         <Col xs={6} lg={3}>
-                            <div className="div-kpi-card">
-                                <div>
-                                    <div className="text-muted small fw-medium">
-                                        Hadir Hari Ini
+                            <div className="kpi-card kpi-green h-100">
+                                <div className="kpi-card-body">
+                                    <div className="min-w-0">
+                                        <div className="kpi-card-value div-tabular">
+                                            {stats.presentToday}
+                                        </div>
+                                        <p className="kpi-card-label">Hadir Hari Ini</p>
+                                        <div className="kpi-card-meta">
+                                            {stats.lateToday > 0
+                                                ? `${stats.lateToday} terlambat`
+                                                : "Sudah presensi"}
+                                        </div>
                                     </div>
-                                    <div className="fs-4 fw-bold text-success div-tabular">
-                                        {stats.presentToday}
-                                    </div>
-                                    <div className="text-muted small">
-                                        {stats.lateToday > 0
-                                            ? `${stats.lateToday} terlambat`
-                                            : "Sudah presensi"}
-                                    </div>
+                                    <span className="kpi-card-icon" aria-hidden="true">
+                                        <i className="bi bi-calendar-check-fill" />
+                                    </span>
                                 </div>
-                                <span
-                                    className="div-kpi-icon"
-                                    style={{
-                                        backgroundColor: "var(--success-soft)",
-                                        color: "var(--success-soft-text)",
-                                    }}
-                                    aria-hidden="true"
-                                >
-                                    <i className="bi bi-calendar-check-fill" />
-                                </span>
                             </div>
                         </Col>
 
                         <Col xs={6} lg={3}>
-                            <div className="div-kpi-card">
-                                <div>
-                                    <div className="text-muted small fw-medium">
-                                        Izin Hari Ini
+                            <div className="kpi-card kpi-orange h-100">
+                                <div className="kpi-card-body">
+                                    <div className="min-w-0">
+                                        <div className="kpi-card-value div-tabular">
+                                            {stats.leaveToday}
+                                        </div>
+                                        <p className="kpi-card-label">Izin Hari Ini</p>
+                                        <div className="kpi-card-meta">Izin disetujui</div>
                                     </div>
-                                    <div className="fs-4 fw-bold text-warning div-tabular">
-                                        {stats.leaveToday}
-                                    </div>
-                                    <div className="text-muted small">Izin disetujui</div>
+                                    <span className="kpi-card-icon" aria-hidden="true">
+                                        <i className="bi bi-calendar-x-fill" />
+                                    </span>
                                 </div>
-                                <span
-                                    className="div-kpi-icon"
-                                    style={{
-                                        backgroundColor: "var(--warning-soft)",
-                                        color: "var(--warning-soft-text)",
-                                    }}
-                                    aria-hidden="true"
-                                >
-                                    <i className="bi bi-calendar-x-fill" />
-                                </span>
                             </div>
                         </Col>
 
                         <Col xs={6} lg={3}>
-                            <div className="div-kpi-card">
-                                <div>
-                                    <div className="text-muted small fw-medium">
-                                        User Tersedia
+                            <div className="kpi-card kpi-slate h-100">
+                                <div className="kpi-card-body">
+                                    <div className="min-w-0">
+                                        <div className="kpi-card-value div-tabular">
+                                            {availableUsers.length}
+                                        </div>
+                                        <p className="kpi-card-label">User Tersedia</p>
+                                        <div className="kpi-card-meta">Belum berdivisi</div>
                                     </div>
-                                    <div className="fs-4 fw-bold div-tabular">
-                                        {availableUsers.length}
-                                    </div>
-                                    <div className="text-muted small">Belum berdivisi</div>
+                                    <span className="kpi-card-icon" aria-hidden="true">
+                                        <i className="bi bi-person-plus-fill" />
+                                    </span>
                                 </div>
-                                <span
-                                    className="div-kpi-icon"
-                                    style={{
-                                        backgroundColor: "var(--neutral-soft)",
-                                        color: "var(--neutral-soft-text)",
-                                    }}
-                                    aria-hidden="true"
-                                >
-                                    <i className="bi bi-person-plus-fill" />
-                                </span>
                             </div>
                         </Col>
                     </Row>

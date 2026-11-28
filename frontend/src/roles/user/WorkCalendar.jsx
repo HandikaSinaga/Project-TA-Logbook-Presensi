@@ -395,7 +395,7 @@ const UserWorkCalendar = () => {
                 </Card>
             ) : (
                 <>
-                    {/* 4 Compact Interactive KPI Cards */}
+                    {/* 4 Unified Solid Interactive KPI Cards */}
                     <Row className="g-3 mb-3">
                         <Col xs={6} lg={3}>
                             <Link
@@ -406,38 +406,25 @@ const UserWorkCalendar = () => {
                                 className="cal-kpi-link"
                                 title="Lihat riwayat presensi tepat waktu bulan ini"
                             >
-                                <Card className="border-0 shadow-sm h-100">
-                                    <Card.Body className="py-3">
-                                        <div className="d-flex justify-content-between align-items-start">
-                                            <div>
-                                                <div className="text-muted small fw-medium">
-                                                    Hadir
-                                                </div>
-                                                <div className="fs-4 fw-bold text-success tabular-nums">
-                                                    {summary.totalAttendances || 0}
-                                                </div>
-                                                <div className="text-muted small">
-                                                    {summary.onTimeCount || 0} tepat
-                                                    {summary.offsiteCount > 0
-                                                        ? ` • ${summary.offsiteCount} offsite`
-                                                        : ""}
-                                                </div>
+                                <div className="kpi-card kpi-green h-100">
+                                    <div className="kpi-card-body">
+                                        <div className="min-w-0">
+                                            <div className="kpi-card-value tabular-nums">
+                                                {summary.totalAttendances || 0}
                                             </div>
-                                            <span
-                                                className="rounded-3 p-2"
-                                                style={{
-                                                    backgroundColor: "var(--success-soft)",
-                                                    color: "var(--success-soft-text)",
-                                                }}
-                                            >
-                                                <i
-                                                    className="bi bi-check-circle-fill"
-                                                    aria-hidden="true"
-                                                />
-                                            </span>
+                                            <p className="kpi-card-label">Hadir</p>
+                                            <div className="kpi-card-meta">
+                                                {summary.onTimeCount || 0} tepat
+                                                {summary.offsiteCount > 0
+                                                    ? ` • ${summary.offsiteCount} offsite`
+                                                    : ""}
+                                            </div>
                                         </div>
-                                    </Card.Body>
-                                </Card>
+                                        <span className="kpi-card-icon" aria-hidden="true">
+                                            <i className="bi bi-check-circle-fill" />
+                                        </span>
+                                    </div>
+                                </div>
                             </Link>
                         </Col>
 
@@ -450,35 +437,22 @@ const UserWorkCalendar = () => {
                                 className="cal-kpi-link"
                                 title="Lihat riwayat presensi terlambat bulan ini"
                             >
-                                <Card className="border-0 shadow-sm h-100">
-                                    <Card.Body className="py-3">
-                                        <div className="d-flex justify-content-between align-items-start">
-                                            <div>
-                                                <div className="text-muted small fw-medium">
-                                                    Terlambat
-                                                </div>
-                                                <div className="fs-4 fw-bold text-warning tabular-nums">
-                                                    {summary.lateCount || 0}
-                                                </div>
-                                                <div className="text-muted small">
-                                                    Logbook: {summary.totalLogbooks || 0}
-                                                </div>
+                                <div className="kpi-card kpi-orange h-100">
+                                    <div className="kpi-card-body">
+                                        <div className="min-w-0">
+                                            <div className="kpi-card-value tabular-nums">
+                                                {summary.lateCount || 0}
                                             </div>
-                                            <span
-                                                className="rounded-3 p-2"
-                                                style={{
-                                                    backgroundColor: "var(--warning-soft)",
-                                                    color: "var(--warning-soft-text)",
-                                                }}
-                                            >
-                                                <i
-                                                    className="bi bi-clock-fill"
-                                                    aria-hidden="true"
-                                                />
-                                            </span>
+                                            <p className="kpi-card-label">Terlambat</p>
+                                            <div className="kpi-card-meta">
+                                                Logbook: {summary.totalLogbooks || 0}
+                                            </div>
                                         </div>
-                                    </Card.Body>
-                                </Card>
+                                        <span className="kpi-card-icon" aria-hidden="true">
+                                            <i className="bi bi-clock-fill" />
+                                        </span>
+                                    </div>
+                                </div>
                             </Link>
                         </Col>
 
@@ -491,36 +465,22 @@ const UserWorkCalendar = () => {
                                 className="cal-kpi-link"
                                 title="Lihat riwayat alpha bulan ini"
                             >
-                                <Card className="border-0 shadow-sm h-100">
-                                    <Card.Body className="py-3">
-                                        <div className="d-flex justify-content-between align-items-start">
-                                            <div>
-                                                <div className="text-muted small fw-medium">
-                                                    Alpha
-                                                </div>
-                                                <div className="fs-4 fw-bold text-danger tabular-nums">
-                                                    {summary.absentCount || 0}
-                                                </div>
-                                                <div className="text-muted small">
-                                                    Dari {summary.expectedWorkingDays || 0}{" "}
-                                                    hari kerja
-                                                </div>
+                                <div className="kpi-card kpi-rose h-100">
+                                    <div className="kpi-card-body">
+                                        <div className="min-w-0">
+                                            <div className="kpi-card-value tabular-nums">
+                                                {summary.absentCount || 0}
                                             </div>
-                                            <span
-                                                className="rounded-3 p-2"
-                                                style={{
-                                                    backgroundColor: "var(--danger-soft)",
-                                                    color: "var(--danger-soft-text)",
-                                                }}
-                                            >
-                                                <i
-                                                    className="bi bi-x-circle-fill"
-                                                    aria-hidden="true"
-                                                />
-                                            </span>
+                                            <p className="kpi-card-label">Alpha</p>
+                                            <div className="kpi-card-meta">
+                                                Dari {summary.expectedWorkingDays || 0} hari kerja
+                                            </div>
                                         </div>
-                                    </Card.Body>
-                                </Card>
+                                        <span className="kpi-card-icon" aria-hidden="true">
+                                            <i className="bi bi-x-circle-fill" />
+                                        </span>
+                                    </div>
+                                </div>
                             </Link>
                         </Col>
 
@@ -533,37 +493,22 @@ const UserWorkCalendar = () => {
                                 className="cal-kpi-link"
                                 title="Lihat daftar izin disetujui bulan ini"
                             >
-                                <Card className="border-0 shadow-sm h-100">
-                                    <Card.Body className="py-3">
-                                        <div className="d-flex justify-content-between align-items-start">
-                                            <div>
-                                                <div className="text-muted small fw-medium">
-                                                    Izin Disetujui
-                                                </div>
-                                                <div className="fs-4 fw-bold text-primary tabular-nums">
-                                                    {summary.leaveDays ??
-                                                        summary.leaveCount ??
-                                                        0}
-                                                </div>
-                                                <div className="text-muted small">
-                                                    Hari izin bulan ini
-                                                </div>
+                                <div className="kpi-card kpi-blue h-100">
+                                    <div className="kpi-card-body">
+                                        <div className="min-w-0">
+                                            <div className="kpi-card-value tabular-nums">
+                                                {summary.leaveDays ?? summary.leaveCount ?? 0}
                                             </div>
-                                            <span
-                                                className="rounded-3 p-2"
-                                                style={{
-                                                    backgroundColor: "var(--primary-soft)",
-                                                    color: "var(--primary-soft-text)",
-                                                }}
-                                            >
-                                                <i
-                                                    className="bi bi-calendar-check-fill"
-                                                    aria-hidden="true"
-                                                />
-                                            </span>
+                                            <p className="kpi-card-label">Izin Disetujui</p>
+                                            <div className="kpi-card-meta">
+                                                Hari izin bulan ini
+                                            </div>
                                         </div>
-                                    </Card.Body>
-                                </Card>
+                                        <span className="kpi-card-icon" aria-hidden="true">
+                                            <i className="bi bi-calendar-check-fill" />
+                                        </span>
+                                    </div>
+                                </div>
                             </Link>
                         </Col>
                     </Row>

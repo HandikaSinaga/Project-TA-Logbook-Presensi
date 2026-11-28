@@ -88,7 +88,7 @@
 }
 
 .att-stage-card.is-checkout-ok {
-    border-top: 3px solid #2563eb;
+    border-top: 3px solid var(--primary);
 }
 
 .att-stage-card.is-checkout-offsite {
@@ -524,7 +524,7 @@
 }
 
 .att-lb-pill.active {
-    background-color: #2563eb;
+    background-color: var(--primary);
     color: #ffffff;
 }
 

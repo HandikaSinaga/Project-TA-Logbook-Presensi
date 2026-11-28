@@ -743,95 +743,93 @@ const DatabaseBackup = () => {
                         </div>
                     </div>
 
-                    {/* 4 KPI Summary Cards */}
+                    {/* 4 Unified Solid KPI Summary Cards */}
                     <Row className="g-3 mb-3">
                         <Col xs={6} lg={3}>
-                            <Card className="border-0 shadow-sm h-100">
-                                <Card.Body className="py-3">
-                                    <div className="text-muted small fw-medium">
-                                        Backup Terakhir
+                            <div className="kpi-card kpi-blue h-100">
+                                <div className="kpi-card-body">
+                                    <div className="min-w-0">
+                                        <div className="kpi-card-value" style={{ fontSize: "1.3rem" }}>
+                                            {storageStats.lastBackup
+                                                ? formatRelativeAge(
+                                                      storageStats.lastBackup.createdAt,
+                                                  )
+                                                : "Belum ada"}
+                                        </div>
+                                        <p className="kpi-card-label">Backup Terakhir</p>
+                                        <div className="kpi-card-meta">
+                                            {storageStats.lastBackup
+                                                ? `${formatDateTime(
+                                                      storageStats.lastBackup.createdAt,
+                                                  )} WIB`
+                                                : "Klik Buat Backup Sekarang"}
+                                        </div>
                                     </div>
-                                    <div className="fs-5 fw-bold text-primary mt-1">
-                                        {storageStats.lastBackup
-                                            ? formatRelativeAge(
-                                                  storageStats.lastBackup
-                                                      .createdAt,
-                                              )
-                                            : "Belum ada"}
-                                    </div>
-                                    <div className="text-muted small">
-                                        {storageStats.lastBackup
-                                            ? `${formatDateTime(
-                                                  storageStats.lastBackup
-                                                      .createdAt,
-                                              )} WIB`
-                                            : "Klik Buat Backup Sekarang"}
-                                    </div>
-                                </Card.Body>
-                            </Card>
+                                    <span className="kpi-card-icon" aria-hidden="true">
+                                        <i className="bi bi-clock-history" />
+                                    </span>
+                                </div>
+                            </div>
                         </Col>
 
                         <Col xs={6} lg={3}>
-                            <Card className="border-0 shadow-sm h-100">
-                                <Card.Body className="py-3">
-                                    <div className="text-muted small fw-medium">
-                                        Total Snapshot
+                            <div className="kpi-card kpi-slate h-100">
+                                <div className="kpi-card-body">
+                                    <div className="min-w-0">
+                                        <div className="kpi-card-value tabular-nums" style={{ fontSize: "1.3rem" }}>
+                                            {storageStats.totalBackups || 0} file
+                                        </div>
+                                        <p className="kpi-card-label">Total Snapshot</p>
+                                        <div className="kpi-card-meta tabular-nums">
+                                            Penyimpanan: {formatBytes(storageStats.totalBytes)}
+                                        </div>
                                     </div>
-                                    <div className="fs-5 fw-bold tabular-nums mt-1">
-                                        {storageStats.totalBackups || 0} file
-                                    </div>
-                                    <div className="text-muted small tabular-nums">
-                                        Penyimpanan:{" "}
-                                        {formatBytes(storageStats.totalBytes)}
-                                    </div>
-                                </Card.Body>
-                            </Card>
+                                    <span className="kpi-card-icon" aria-hidden="true">
+                                        <i className="bi bi-archive-fill" />
+                                    </span>
+                                </div>
+                            </div>
                         </Col>
 
                         <Col xs={6} lg={3}>
-                            <Card className="border-0 shadow-sm h-100">
-                                <Card.Body className="py-3">
-                                    <div className="text-muted small fw-medium">
-                                        Ukuran Database
+                            <div className="kpi-card kpi-green h-100">
+                                <div className="kpi-card-body">
+                                    <div className="min-w-0">
+                                        <div className="kpi-card-value tabular-nums" style={{ fontSize: "1.3rem" }}>
+                                            {formatBytes(dbStats.totalBytes)}
+                                        </div>
+                                        <p className="kpi-card-label">Ukuran Database</p>
+                                        <div className="kpi-card-meta tabular-nums">
+                                            {dbStats.tableCount || 0} tabel •{" "}
+                                            {(dbStats.totalRows || 0).toLocaleString("id-ID")} baris
+                                        </div>
                                     </div>
-                                    <div className="fs-5 fw-bold text-success tabular-nums mt-1">
-                                        {formatBytes(dbStats.totalBytes)}
-                                    </div>
-                                    <div className="text-muted small tabular-nums">
-                                        {dbStats.tableCount || 0} tabel •{" "}
-                                        {(dbStats.totalRows || 0).toLocaleString(
-                                            "id-ID",
-                                        )}{" "}
-                                        baris
-                                    </div>
-                                </Card.Body>
-                            </Card>
+                                    <span className="kpi-card-icon" aria-hidden="true">
+                                        <i className="bi bi-hdd-stack-fill" />
+                                    </span>
+                                </div>
+                            </div>
                         </Col>
 
                         <Col xs={6} lg={3}>
-                            <Card className="border-0 shadow-sm h-100">
-                                <Card.Body className="py-3">
-                                    <div className="text-muted small fw-medium">
-                                        Jadwal Otomatis
+                            <div
+                                className={`kpi-card ${schedule.backup_auto_enabled ? "kpi-green" : "kpi-orange"} h-100`}
+                            >
+                                <div className="kpi-card-body">
+                                    <div className="min-w-0">
+                                        <div className="kpi-card-value" style={{ fontSize: "1.3rem" }}>
+                                            {schedule.backup_auto_enabled ? "Aktif" : "Nonaktif"}
+                                        </div>
+                                        <p className="kpi-card-label">Jadwal Otomatis</p>
+                                        <div className="kpi-card-meta">
+                                            Retensi: simpan {schedule.backup_retention_count} terakhir
+                                        </div>
                                     </div>
-                                    <div
-                                        className={`fs-5 fw-bold mt-1 ${
-                                            schedule.backup_auto_enabled
-                                                ? "text-success"
-                                                : "text-secondary"
-                                        }`}
-                                    >
-                                        {schedule.backup_auto_enabled
-                                            ? "Aktif"
-                                            : "Nonaktif"}
-                                    </div>
-                                    <div className="text-muted small">
-                                        Retensi: simpan{" "}
-                                        {schedule.backup_retention_count}{" "}
-                                        terakhir
-                                    </div>
-                                </Card.Body>
-                            </Card>
+                                    <span className="kpi-card-icon" aria-hidden="true">
+                                        <i className="bi bi-calendar2-check-fill" />
+                                    </span>
+                                </div>
+                            </div>
                         </Col>
                     </Row>
 

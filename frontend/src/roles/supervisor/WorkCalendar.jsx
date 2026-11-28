@@ -634,20 +634,24 @@ const SupervisorWorkCalendar = () => {
                                         status: "present",
                                     })}
                                     className="cal-kpi-link"
+                                    title="Lihat presensi hadir bulan ini"
                                 >
-                                    <Card className="border-0 shadow-sm h-100">
-                                        <Card.Body className="py-3">
-                                            <div className="text-muted small fw-medium">
-                                                Hadir
+                                    <div className="kpi-card kpi-green h-100">
+                                        <div className="kpi-card-body">
+                                            <div className="min-w-0">
+                                                <div className="kpi-card-value tabular-nums">
+                                                    {summary.totalAttendances || 0}
+                                                </div>
+                                                <p className="kpi-card-label">Hadir</p>
+                                                <div className="kpi-card-meta">
+                                                    {summary.onTimeCount || 0} tepat waktu
+                                                </div>
                                             </div>
-                                            <div className="fs-4 fw-bold text-success tabular-nums">
-                                                {summary.totalAttendances || 0}
-                                            </div>
-                                            <div className="text-muted small">
-                                                {summary.onTimeCount || 0} tepat waktu
-                                            </div>
-                                        </Card.Body>
-                                    </Card>
+                                            <span className="kpi-card-icon" aria-hidden="true">
+                                                <i className="bi bi-check-circle-fill" />
+                                            </span>
+                                        </div>
+                                    </div>
                                 </Link>
                             </Col>
                             <Col xs={6} lg={3}>
@@ -658,20 +662,24 @@ const SupervisorWorkCalendar = () => {
                                         status: "late",
                                     })}
                                     className="cal-kpi-link"
+                                    title="Lihat presensi terlambat bulan ini"
                                 >
-                                    <Card className="border-0 shadow-sm h-100">
-                                        <Card.Body className="py-3">
-                                            <div className="text-muted small fw-medium">
-                                                Terlambat
+                                    <div className="kpi-card kpi-orange h-100">
+                                        <div className="kpi-card-body">
+                                            <div className="min-w-0">
+                                                <div className="kpi-card-value tabular-nums">
+                                                    {summary.lateCount || 0}
+                                                </div>
+                                                <p className="kpi-card-label">Terlambat</p>
+                                                <div className="kpi-card-meta">
+                                                    Logbook: {summary.totalLogbooks || 0}
+                                                </div>
                                             </div>
-                                            <div className="fs-4 fw-bold text-warning tabular-nums">
-                                                {summary.lateCount || 0}
-                                            </div>
-                                            <div className="text-muted small">
-                                                Logbook: {summary.totalLogbooks || 0}
-                                            </div>
-                                        </Card.Body>
-                                    </Card>
+                                            <span className="kpi-card-icon" aria-hidden="true">
+                                                <i className="bi bi-clock-fill" />
+                                            </span>
+                                        </div>
+                                    </div>
                                 </Link>
                             </Col>
                             <Col xs={6} lg={3}>
@@ -682,21 +690,24 @@ const SupervisorWorkCalendar = () => {
                                         status: "absent",
                                     })}
                                     className="cal-kpi-link"
+                                    title="Lihat presensi alpha bulan ini"
                                 >
-                                    <Card className="border-0 shadow-sm h-100">
-                                        <Card.Body className="py-3">
-                                            <div className="text-muted small fw-medium">
-                                                Alpha
+                                    <div className="kpi-card kpi-rose h-100">
+                                        <div className="kpi-card-body">
+                                            <div className="min-w-0">
+                                                <div className="kpi-card-value tabular-nums">
+                                                    {summary.absentCount || 0}
+                                                </div>
+                                                <p className="kpi-card-label">Alpha</p>
+                                                <div className="kpi-card-meta">
+                                                    Dari {summary.expectedWorkingDays || 0} hari kerja
+                                                </div>
                                             </div>
-                                            <div className="fs-4 fw-bold text-danger tabular-nums">
-                                                {summary.absentCount || 0}
-                                            </div>
-                                            <div className="text-muted small">
-                                                Dari {summary.expectedWorkingDays || 0}{" "}
-                                                hari kerja
-                                            </div>
-                                        </Card.Body>
-                                    </Card>
+                                            <span className="kpi-card-icon" aria-hidden="true">
+                                                <i className="bi bi-x-circle-fill" />
+                                            </span>
+                                        </div>
+                                    </div>
                                 </Link>
                             </Col>
                             <Col xs={6} lg={3}>
@@ -707,42 +718,46 @@ const SupervisorWorkCalendar = () => {
                                         status: "approved",
                                     })}
                                     className="cal-kpi-link"
+                                    title="Lihat izin disetujui bulan ini"
                                 >
-                                    <Card className="border-0 shadow-sm h-100">
-                                        <Card.Body className="py-3">
-                                            <div className="text-muted small fw-medium">
-                                                Izin Disetujui
+                                    <div className="kpi-card kpi-blue h-100">
+                                        <div className="kpi-card-body">
+                                            <div className="min-w-0">
+                                                <div className="kpi-card-value tabular-nums">
+                                                    {summary.leaveDays ?? summary.leaveCount ?? 0}
+                                                </div>
+                                                <p className="kpi-card-label">Izin Disetujui</p>
+                                                <div className="kpi-card-meta">
+                                                    Hari izin bulan ini
+                                                </div>
                                             </div>
-                                            <div className="fs-4 fw-bold text-primary tabular-nums">
-                                                {summary.leaveDays ??
-                                                    summary.leaveCount ??
-                                                    0}
-                                            </div>
-                                            <div className="text-muted small">
-                                                Hari izin bulan ini
-                                            </div>
-                                        </Card.Body>
-                                    </Card>
+                                            <span className="kpi-card-icon" aria-hidden="true">
+                                                <i className="bi bi-calendar-check-fill" />
+                                            </span>
+                                        </div>
+                                    </div>
                                 </Link>
                             </Col>
                         </Row>
                     ) : (
                         <Row className="g-3 mb-3">
                             <Col xs={6} lg={3}>
-                                <Card className="border-0 shadow-sm h-100">
-                                    <Card.Body className="py-3">
-                                        <div className="text-muted small fw-medium">
-                                            Anggota Tim
+                                <div className="kpi-card kpi-blue h-100">
+                                    <div className="kpi-card-body">
+                                        <div className="min-w-0">
+                                            <div className="kpi-card-value tabular-nums">
+                                                {summary.totalTeamMembers ?? teamMembers.length}
+                                            </div>
+                                            <p className="kpi-card-label">Anggota Tim</p>
+                                            <div className="kpi-card-meta">
+                                                Aktif di divisi Anda
+                                            </div>
                                         </div>
-                                        <div className="fs-4 fw-bold text-primary tabular-nums">
-                                            {summary.totalTeamMembers ??
-                                                teamMembers.length}
-                                        </div>
-                                        <div className="text-muted small">
-                                            Aktif di divisi Anda
-                                        </div>
-                                    </Card.Body>
-                                </Card>
+                                        <span className="kpi-card-icon" aria-hidden="true">
+                                            <i className="bi bi-people-fill" />
+                                        </span>
+                                    </div>
+                                </div>
                             </Col>
                             <Col xs={6} lg={3}>
                                 <Link
@@ -752,22 +767,22 @@ const SupervisorWorkCalendar = () => {
                                     className="cal-kpi-link"
                                     title="Buka presensi tim bulan ini"
                                 >
-                                    <Card className="border-0 shadow-sm h-100">
-                                        <Card.Body className="py-3">
-                                            <div className="text-muted small fw-medium">
-                                                Total Kehadiran
+                                    <div className="kpi-card kpi-green h-100">
+                                        <div className="kpi-card-body">
+                                            <div className="min-w-0">
+                                                <div className="kpi-card-value tabular-nums">
+                                                    {summary.attendance?.total ?? summary.totalAttendances ?? 0}
+                                                </div>
+                                                <p className="kpi-card-label">Total Kehadiran</p>
+                                                <div className="kpi-card-meta">
+                                                    {summary.attendance?.onTime || 0} tepat • {summary.attendance?.late || 0} telat
+                                                </div>
                                             </div>
-                                            <div className="fs-4 fw-bold text-success tabular-nums">
-                                                {summary.attendance?.total ??
-                                                    summary.totalAttendances ??
-                                                    0}
-                                            </div>
-                                            <div className="text-muted small">
-                                                {summary.attendance?.onTime || 0} tepat •{" "}
-                                                {summary.attendance?.late || 0} telat
-                                            </div>
-                                        </Card.Body>
-                                    </Card>
+                                            <span className="kpi-card-icon" aria-hidden="true">
+                                                <i className="bi bi-calendar-check-fill" />
+                                            </span>
+                                        </div>
+                                    </div>
                                 </Link>
                             </Col>
                             <Col xs={6} lg={3}>
@@ -778,22 +793,22 @@ const SupervisorWorkCalendar = () => {
                                     className="cal-kpi-link"
                                     title="Buka logbook tim bulan ini"
                                 >
-                                    <Card className="border-0 shadow-sm h-100">
-                                        <Card.Body className="py-3">
-                                            <div className="text-muted small fw-medium">
-                                                Logbook Terisi
+                                    <div className="kpi-card kpi-slate h-100">
+                                        <div className="kpi-card-body">
+                                            <div className="min-w-0">
+                                                <div className="kpi-card-value tabular-nums">
+                                                    {summary.logbook?.total ?? summary.totalLogbooks ?? 0}
+                                                </div>
+                                                <p className="kpi-card-label">Logbook Terisi</p>
+                                                <div className="kpi-card-meta">
+                                                    {summary.logbook?.pending || 0} menunggu review
+                                                </div>
                                             </div>
-                                            <div className="fs-4 fw-bold tabular-nums">
-                                                {summary.logbook?.total ??
-                                                    summary.totalLogbooks ??
-                                                    0}
-                                            </div>
-                                            <div className="text-muted small">
-                                                {summary.logbook?.pending || 0} menunggu
-                                                review
-                                            </div>
-                                        </Card.Body>
-                                    </Card>
+                                            <span className="kpi-card-icon" aria-hidden="true">
+                                                <i className="bi bi-journal-text" />
+                                            </span>
+                                        </div>
+                                    </div>
                                 </Link>
                             </Col>
                             <Col xs={6} lg={3}>
@@ -804,20 +819,22 @@ const SupervisorWorkCalendar = () => {
                                     className="cal-kpi-link"
                                     title="Buka perijinan tim bulan ini"
                                 >
-                                    <Card className="border-0 shadow-sm h-100">
-                                        <Card.Body className="py-3">
-                                            <div className="text-muted small fw-medium">
-                                                Pengajuan Izin
+                                    <div className="kpi-card kpi-orange h-100">
+                                        <div className="kpi-card-body">
+                                            <div className="min-w-0">
+                                                <div className="kpi-card-value tabular-nums">
+                                                    {summary.leave?.approved || 0}
+                                                </div>
+                                                <p className="kpi-card-label">Pengajuan Izin</p>
+                                                <div className="kpi-card-meta">
+                                                    Disetujui • {summary.leave?.pending || 0} pending
+                                                </div>
                                             </div>
-                                            <div className="fs-4 fw-bold text-warning tabular-nums">
-                                                {summary.leave?.approved || 0}
-                                            </div>
-                                            <div className="text-muted small">
-                                                Disetujui • {summary.leave?.pending || 0}{" "}
-                                                pending
-                                            </div>
-                                        </Card.Body>
-                                    </Card>
+                                            <span className="kpi-card-icon" aria-hidden="true">
+                                                <i className="bi bi-calendar-event-fill" />
+                                            </span>
+                                        </div>
+                                    </div>
                                 </Link>
                             </Col>
                         </Row>

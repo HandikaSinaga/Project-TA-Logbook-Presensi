@@ -329,7 +329,7 @@
 .cal-dot-present { background-color: #16a34a; }
 .cal-dot-late { background-color: #d97706; }
 .cal-dot-absent { background-color: #dc2626; }
-.cal-dot-leave { background-color: #2563eb; }
+.cal-dot-leave { background-color: var(--primary); }
 .cal-dot-holiday { background-color: #e11d48; }
 .cal-dot-holidayCustom { background-color: #ea580c; }
 .cal-dot-logbook { background-color: #0891b2; }
@@ -597,19 +597,20 @@
     text-decoration: none;
     color: inherit;
     height: 100%;
-    border-radius: 12px;
+    border-radius: var(--radius-lg);
     transition: transform 0.14s ease, box-shadow 0.14s ease;
 }
 
+.cal-kpi-link:hover .kpi-card,
+.cal-kpi-link:focus-visible .kpi-card,
 .cal-kpi-link:hover .card,
 .cal-kpi-link:focus-visible .card {
-    border: 1px solid var(--primary-soft-border) !important;
-    transform: translateY(-1px);
+    transform: translateY(-2px);
     box-shadow: var(--shadow-md) !important;
 }
 
 .cal-kpi-link:focus-visible {
-    outline: 2px solid var(--primary);
+    outline: 3px solid var(--kpi-active-ring);
     outline-offset: 2px;
 }
 

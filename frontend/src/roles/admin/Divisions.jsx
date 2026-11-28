@@ -365,110 +365,80 @@ const AdminDivisions = () => {
                 </button>
             </div>
 
-            {/* 4 Theme-Native KPI Cards */}
+            {/* 4 Unified Solid KPI Cards */}
             <Row className="g-3 mb-3">
                 <Col xs={6} lg={3}>
-                    <div className="div-kpi-card">
-                        <div>
-                            <div className="text-muted small fw-medium">
-                                Total Divisi
+                    <div className="kpi-card kpi-blue h-100">
+                        <div className="kpi-card-body">
+                            <div className="min-w-0">
+                                <div className="kpi-card-value div-tabular">
+                                    {kpis.total}
+                                </div>
+                                <p className="kpi-card-label">Total Divisi</p>
+                                <div className="kpi-card-meta">Terdaftar</div>
                             </div>
-                            <div className="fs-4 fw-bold text-primary div-tabular">
-                                {kpis.total}
-                            </div>
-                            <div className="text-muted small">Terdaftar</div>
+                            <span className="kpi-card-icon" aria-hidden="true">
+                                <i className="bi bi-diagram-3-fill" />
+                            </span>
                         </div>
-                        <span
-                            className="div-kpi-icon"
-                            style={{
-                                backgroundColor: "var(--primary-soft)",
-                                color: "var(--primary-soft-text)",
-                            }}
-                            aria-hidden="true"
-                        >
-                            <i className="bi bi-diagram-3-fill" />
-                        </span>
                     </div>
                 </Col>
                 <Col xs={6} lg={3}>
-                    <div className="div-kpi-card">
-                        <div>
-                            <div className="text-muted small fw-medium">
-                                Divisi Aktif
+                    <div className="kpi-card kpi-green h-100">
+                        <div className="kpi-card-body">
+                            <div className="min-w-0">
+                                <div className="kpi-card-value div-tabular">
+                                    {kpis.active}
+                                </div>
+                                <p className="kpi-card-label">Divisi Aktif</p>
+                                <div className="kpi-card-meta">
+                                    {kpis.total - kpis.active} nonaktif
+                                </div>
                             </div>
-                            <div className="fs-4 fw-bold text-success div-tabular">
-                                {kpis.active}
-                            </div>
-                            <div className="text-muted small">
-                                {kpis.total - kpis.active} nonaktif
-                            </div>
+                            <span className="kpi-card-icon" aria-hidden="true">
+                                <i className="bi bi-check-circle-fill" />
+                            </span>
                         </div>
-                        <span
-                            className="div-kpi-icon"
-                            style={{
-                                backgroundColor: "var(--success-soft)",
-                                color: "var(--success-soft-text)",
-                            }}
-                            aria-hidden="true"
-                        >
-                            <i className="bi bi-check-circle-fill" />
-                        </span>
                     </div>
                 </Col>
                 <Col xs={6} lg={3}>
-                    <div className="div-kpi-card">
-                        <div>
-                            <div className="text-muted small fw-medium">
-                                Anggota Terdaftar
+                    <div className="kpi-card kpi-slate h-100">
+                        <div className="kpi-card-body">
+                            <div className="min-w-0">
+                                <div className="kpi-card-value div-tabular">
+                                    {kpis.totalMembers}
+                                </div>
+                                <p className="kpi-card-label">Anggota Terdaftar</p>
+                                <div className="kpi-card-meta">
+                                    {unassignedUsers.length} belum berdivisi
+                                </div>
                             </div>
-                            <div className="fs-4 fw-bold div-tabular">
-                                {kpis.totalMembers}
-                            </div>
-                            <div className="text-muted small">
-                                {unassignedUsers.length} belum berdivisi
-                            </div>
+                            <span className="kpi-card-icon" aria-hidden="true">
+                                <i className="bi bi-people-fill" />
+                            </span>
                         </div>
-                        <span
-                            className="div-kpi-icon"
-                            style={{
-                                backgroundColor: "var(--neutral-soft)",
-                                color: "var(--neutral-soft-text)",
-                            }}
-                            aria-hidden="true"
-                        >
-                            <i className="bi bi-people-fill" />
-                        </span>
                     </div>
                 </Col>
                 <Col xs={6} lg={3}>
-                    <div className="div-kpi-card">
-                        <div>
-                            <div className="text-muted small fw-medium">
-                                Tanpa Supervisor
+                    <div
+                        className={`kpi-card ${kpis.withoutSup > 0 ? "kpi-orange" : "kpi-green"} h-100`}
+                    >
+                        <div className="kpi-card-body">
+                            <div className="min-w-0">
+                                <div className="kpi-card-value div-tabular">
+                                    {kpis.withoutSup}
+                                </div>
+                                <p className="kpi-card-label">Tanpa Supervisor</p>
+                                <div className="kpi-card-meta">
+                                    {kpis.withoutSup > 0
+                                        ? "Perlu penugasan"
+                                        : "Semua terisi"}
+                                </div>
                             </div>
-                            <div
-                                className={`fs-4 fw-bold div-tabular ${
-                                    kpis.withoutSup > 0 ? "text-warning" : "text-success"
-                                }`}
-                            >
-                                {kpis.withoutSup}
-                            </div>
-                            <div className="text-muted small">
-                                {kpis.withoutSup > 0
-                                    ? "Perlu penugasan"
-                                    : "Semua terisi"}
-                            </div>
+                            <span className="kpi-card-icon" aria-hidden="true">
+                                <i className="bi bi-person-badge-fill" />
+                            </span>
                         </div>
-                        <span
-                            className="div-kpi-icon"
-                            style={{
-                                backgroundColor: "var(--warning-soft)",
-                                color: "var(--warning-soft-text)",
-                            }}
-                            aria-hidden="true"
-                        >
-                            <i className="bi bi-person-badge-fill" />
-                        </span>
                     </div>
                 </Col>
             </Row>
@@ -513,7 +483,7 @@ const AdminDivisions = () => {
 
                     <select
                         className="form-select form-select-sm"
-                        style={{ width: "155px" }}
+                        style={{ width: "auto", minWidth: "178px" }}
                         value={filters.has_supervisor}
                         onChange={(e) =>
                             setFilters((f) => ({
