@@ -315,7 +315,7 @@ const AdminDashboard = () => {
                     data={dashboard.monthly_attendance}
                     year={dashboard.year}
                     title="Presensi Perbulan"
-                    subtitle="Distribusi kehadiran seluruh pegawai per bulan"
+                    subtitle="Distribusi kehadiran seluruh karyawan per bulan"
                 />
             </div>
 

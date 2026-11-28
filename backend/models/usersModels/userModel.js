@@ -84,7 +84,7 @@ const UserModel = (DataTypes) => {
             nip: {
                 type: DataTypes.STRING(50),
                 allowNull: true,
-                comment: "Nomor Induk Pegawai/Peserta",
+                comment: "Nomor Induk Karyawan/Peserta",
             },
             position: {
                 type: DataTypes.STRING(100),

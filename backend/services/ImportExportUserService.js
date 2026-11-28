@@ -137,7 +137,7 @@ class ImportExportUserService {
             },
             {
                 field: "NIP",
-                description: "Nomor Induk Pegawai (opsional, bisa dikosongkan)",
+                description: "Nomor Induk Karyawan (opsional, bisa dikosongkan)",
             },
             {
                 field: "Jabatan",
@@ -640,7 +640,6 @@ class ImportExportUserService {
                         "staff",
                         "employee",
                         "karyawan",
-                        "pegawai",
                     ],
                     supervisor: [
                         "spv",

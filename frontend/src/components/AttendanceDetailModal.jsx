@@ -379,7 +379,7 @@ const AttendanceDetailModal = ({
                     <div className="att-detail-employee">
                         <img
                             src={getAvatarUrl(attendance.user)}
-                            alt={attendance.user?.name || "Pegawai"}
+                            alt={attendance.user?.name || "Karyawan"}
                             className="att-detail-avatar"
                             onError={(e) => {
                                 e.target.src = `https://ui-avatars.com/api/?name=${encodeURIComponent(

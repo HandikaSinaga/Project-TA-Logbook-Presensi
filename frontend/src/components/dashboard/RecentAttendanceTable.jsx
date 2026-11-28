@@ -170,7 +170,7 @@ const RecentAttendanceTable = ({
                         <thead>
                             <tr>
                                 <th style={{ width: "48px" }}>No</th>
-                                {showEmployeeName && <th>Nama Pegawai</th>}
+                                {showEmployeeName && <th>Nama Karyawan</th>}
                                 <th>Tanggal</th>
                                 <th>Masuk</th>
                                 <th>Pulang</th>

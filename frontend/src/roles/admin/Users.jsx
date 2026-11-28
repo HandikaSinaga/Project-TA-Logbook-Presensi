@@ -1321,7 +1321,7 @@ const AdminUsers = () => {
                                                 <input
                                                     type="text"
                                                     className="form-control"
-                                                    placeholder="Nomor Induk Pegawai"
+                                                    placeholder="Nomor Induk Karyawan"
                                                     value={formData.nip}
                                                     onChange={(e) =>
                                                         setFormData({
