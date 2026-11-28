@@ -11,6 +11,7 @@ import {
 } from "react-bootstrap";
 import toast from "react-hot-toast";
 import axiosInstance from "../../utils/axiosInstance";
+import { formatDateTimeDMY } from "../../utils/dateUtils";
 import AppModal from "../../components/common/AppModal";
 import "../../assets/styles/DatabaseBackup.css";
 
@@ -32,19 +33,7 @@ const formatBytes = (bytes) => {
     return `${(num / (1024 * 1024 * 1024)).toFixed(2)} GB`;
 };
 
-const formatDateTime = (iso) => {
-    if (!iso) return "-";
-    const d = new Date(iso);
-    if (Number.isNaN(d.getTime())) return "-";
-    return d.toLocaleString("id-ID", {
-        day: "2-digit",
-        month: "short",
-        year: "numeric",
-        hour: "2-digit",
-        minute: "2-digit",
-        timeZone: "Asia/Jakarta",
-    });
-};
+const formatDateTime = (iso) => formatDateTimeDMY(iso);
 
 const formatRelativeAge = (iso) => {
     if (!iso) return "Belum ada backup";

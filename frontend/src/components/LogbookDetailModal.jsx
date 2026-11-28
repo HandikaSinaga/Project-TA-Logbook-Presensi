@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { getAvatarUrl } from "../utils/Constant";
+import { formatDateDMYWithDay, formatDateTimeDMY } from "../utils/dateUtils";
 import AppModal from "./common/AppModal";
 
 /**
@@ -26,34 +27,9 @@ const LogbookDetailModal = ({
 
     if (!show || !logbook) return null;
 
-    const formatDate = (dateStr) => {
-        if (!dateStr) return "-";
-        const clean = String(dateStr).slice(0, 10);
-        const parts = clean.split("-").map(Number);
-        const d =
-            parts.length === 3 && !parts.some(Number.isNaN)
-                ? new Date(parts[0], parts[1] - 1, parts[2])
-                : new Date(dateStr);
-        if (Number.isNaN(d.getTime())) return clean;
-        return d.toLocaleDateString("id-ID", {
-            weekday: "long",
-            year: "numeric",
-            month: "long",
-            day: "numeric",
-        });
-    };
+    const formatDate = (dateStr) => formatDateDMYWithDay(dateStr);
 
-    const formatDateTime = (dateStr) => {
-        if (!dateStr) return "-";
-        return new Date(dateStr).toLocaleString("id-ID", {
-            weekday: "long",
-            day: "numeric",
-            month: "long",
-            year: "numeric",
-            hour: "2-digit",
-            minute: "2-digit",
-        });
-    };
+    const formatDateTime = (dateStr) => formatDateTimeDMY(dateStr);
 
     const getStatusInfo = (status) => {
         const map = {

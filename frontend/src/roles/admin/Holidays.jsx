@@ -4,6 +4,7 @@ import { Card, Button, Table, Badge, Form, InputGroup, Spinner } from "react-boo
 import toast from "react-hot-toast";
 import axiosInstance from "../../utils/axiosInstance";
 import { parseModuleDeepLink } from "../../utils/calendarDeepLink";
+import { formatDateDMY, getWeekdayLabel } from "../../utils/dateUtils";
 import AppModal from "../../components/common/AppModal";
 import ConfirmModal from "../../components/common/ConfirmModal";
 
@@ -282,25 +283,33 @@ const Holidays = () => {
                     ) : (
                         <div className="table-responsive">
                             <Table hover className="mb-0 align-middle">
-                                <thead className="bg-light text-muted">
+                                <thead className="table-light">
                                     <tr>
-                                        <th className="px-4 py-3 font-weight-normal border-0">Tanggal</th>
-                                        <th className="py-3 font-weight-normal border-0">Nama Libur</th>
-                                        <th className="py-3 font-weight-normal border-0">Tipe</th>
-                                        <th className="py-3 font-weight-normal border-0 text-center">Nasional</th>
-                                        <th className="px-4 py-3 font-weight-normal border-0 text-end">Aksi</th>
+                                        <th className="text-center py-3" style={{ width: "56px" }}>No</th>
+                                        <th className="px-3 py-3">Tanggal</th>
+                                        <th className="py-3">Nama Libur</th>
+                                        <th className="py-3">Tipe</th>
+                                        <th className="py-3 text-center">Nasional</th>
+                                        <th className="px-4 py-3 text-end">Aksi</th>
                                     </tr>
                                 </thead>
                                 <tbody>
-                                    {holidays.map((h) => (
+                                    {holidays.map((h, idx) => (
                                         <tr key={h.id}>
-                                            <td className="px-4 fw-medium">
-                                                {new Date(h.date).toLocaleDateString("id-ID", {
-                                                    weekday: "long",
-                                                    day: "numeric",
-                                                    month: "long",
-                                                    year: "numeric"
-                                                })}
+                                            <td className="text-center">
+                                                <span className="history-row-num">
+                                                    {idx + 1}
+                                                </span>
+                                            </td>
+                                            <td className="px-3 text-nowrap">
+                                                <div className="history-date-dmy">
+                                                    {formatDateDMY(h.date)}
+                                                </div>
+                                                {h.date && (
+                                                    <div className="history-date-day">
+                                                        {getWeekdayLabel(h.date)}
+                                                    </div>
+                                                )}
                                             </td>
                                             <td style={{ maxWidth: "280px" }}>
                                                 <div className="fw-semibold text-break">{h.name}</div>

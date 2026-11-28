@@ -1,242 +1,456 @@
-import React, { useState, useEffect, useRef } from "react";
+import { useState, useEffect, useRef, useMemo } from "react";
 import axiosInstance from "../../utils/axiosInstance";
+import { SUMBER_MAGANG_OPTIONS } from "../../utils/filterUtils";
 
 const AdvancedFilters = ({
     filters,
     setFilters,
-    selectedUserIds,
-    setSelectedUserIds,
+    selectedUserIds = [],
+    setSelectedUserIds = () => {},
     showDivision = true,
     showPeriode = true,
     showUser = true,
     showSumberMagang = true,
     role = "admin", // "admin" or "supervisor"
     externalUsers = null,
-    externalDivisions = null
+    externalDivisions = null,
+    onFilterChange = null, // Optional callback (e.g. reset page to 1)
 }) => {
-    const [divisions, setDivisions] = useState([]);
-    const [users, setUsers] = useState([]);
+    const [divisions, setDivisions] = useState(
+        Array.isArray(externalDivisions) ? externalDivisions : [],
+    );
+    const [users, setUsers] = useState(
+        Array.isArray(externalUsers) ? externalUsers : [],
+    );
 
-    // Multi-select user filter
+    // Multi-select user combobox
     const [userSearch, setUserSearch] = useState("");
     const [userDropdownOpen, setUserDropdownOpen] = useState(false);
     const userRef = useRef(null);
+    const userInputRef = useRef(null);
 
-    // Single-select division filter
+    // Single-select division combobox
     const [divisionSearch, setDivisionSearch] = useState("");
     const [divisionDropdownOpen, setDivisionDropdownOpen] = useState(false);
-    const [selectedDivision, setSelectedDivision] = useState(null);
     const divisionRef = useRef(null);
+    const divisionInputRef = useRef(null);
 
-    // Single-select periode filter
+    // Single-select periode combobox
     const [periodeSearch, setPeriodeSearch] = useState("");
     const [periodeDropdownOpen, setPeriodeDropdownOpen] = useState(false);
     const periodeRef = useRef(null);
+    const periodeInputRef = useRef(null);
+
+    // Keep external props in sync without re-fetching
+    useEffect(() => {
+        if (Array.isArray(externalUsers)) {
+            setUsers(externalUsers);
+        }
+    }, [externalUsers]);
 
     useEffect(() => {
-        fetchData();
-        
-        // Setup click outside listeners
+        if (Array.isArray(externalDivisions)) {
+            setDivisions(externalDivisions);
+        }
+    }, [externalDivisions]);
+
+    // Fetch users/divisions ONCE on mount only when not supplied externally
+    useEffect(() => {
+        let cancelled = false;
+
+        const loadMissingData = async () => {
+            try {
+                if (
+                    (showUser || showPeriode || showSumberMagang) &&
+                    externalUsers === null
+                ) {
+                    const userEndpoint =
+                        role === "admin"
+                            ? "/admin/users"
+                            : "/supervisor/division/members";
+                    const userResponse = await axiosInstance.get(userEndpoint);
+                    let fetchedUsers =
+                        userResponse.data?.data || userResponse.data || [];
+                    if (role === "supervisor" && fetchedUsers?.users) {
+                        fetchedUsers = fetchedUsers.users;
+                    }
+                    if (!cancelled) {
+                        setUsers(
+                            Array.isArray(fetchedUsers) ? fetchedUsers : [],
+                        );
+                    }
+                }
+
+                if (
+                    showDivision &&
+                    role === "admin" &&
+                    externalDivisions === null
+                ) {
+                    const divResponse =
+                        await axiosInstance.get("/admin/divisions");
+                    const fetchedDivs =
+                        divResponse.data?.data || divResponse.data || [];
+                    if (!cancelled) {
+                        setDivisions(
+                            Array.isArray(fetchedDivs) ? fetchedDivs : [],
+                        );
+                    }
+                }
+            } catch (error) {
+                console.error("Error fetching filter data:", error);
+            }
+        };
+
+        loadMissingData();
+        return () => {
+            cancelled = true;
+        };
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [role, showDivision, showUser, showPeriode, showSumberMagang]);
+
+    // Click-outside & Escape-key close handler (isolated from API fetching)
+    useEffect(() => {
         const handleClickOutside = (event) => {
             if (userRef.current && !userRef.current.contains(event.target)) {
                 setUserDropdownOpen(false);
             }
-            if (divisionRef.current && !divisionRef.current.contains(event.target)) {
+            if (
+                divisionRef.current &&
+                !divisionRef.current.contains(event.target)
+            ) {
                 setDivisionDropdownOpen(false);
-                if (!selectedDivision) setDivisionSearch("");
+                setDivisionSearch("");
             }
-            if (periodeRef.current && !periodeRef.current.contains(event.target)) {
+            if (
+                periodeRef.current &&
+                !periodeRef.current.contains(event.target)
+            ) {
                 setPeriodeDropdownOpen(false);
-                if (!filters.periode) setPeriodeSearch("");
+                setPeriodeSearch("");
+            }
+        };
+
+        const handleKeyDown = (event) => {
+            if (event.key === "Escape") {
+                setUserDropdownOpen(false);
+                setDivisionDropdownOpen(false);
+                setPeriodeDropdownOpen(false);
             }
         };
 
         document.addEventListener("mousedown", handleClickOutside);
-        return () => document.removeEventListener("mousedown", handleClickOutside);
-    }, [filters.periode, selectedDivision]);
+        document.addEventListener("keydown", handleKeyDown);
+        return () => {
+            document.removeEventListener("mousedown", handleClickOutside);
+            document.removeEventListener("keydown", handleKeyDown);
+        };
+    }, []);
 
-    // Sync selectedDivision with filters.division_id if passed down from outside
-    useEffect(() => {
-        if (filters.division_id && divisions.length > 0) {
-            const div = divisions.find(d => d.id === parseInt(filters.division_id));
-            if (div) setSelectedDivision(div);
-        } else if (!filters.division_id) {
-            setSelectedDivision(null);
-        }
+    // Derived selected division (always in sync with filters.division_id)
+    const selectedDivision = useMemo(() => {
+        if (!filters.division_id) return null;
+        return (
+            divisions.find(
+                (d) => Number(d.id) === Number(filters.division_id),
+            ) || null
+        );
     }, [filters.division_id, divisions]);
 
-    const fetchData = async () => {
-        try {
-            // Fetch users based on role
-            if (showUser || showPeriode || showSumberMagang) {
-                if (externalUsers !== null) {
-                    setUsers(externalUsers);
-                } else {
-                    const userEndpoint = role === "admin" ? "/admin/users" : "/supervisor/division/members";
-                    const userResponse = await axiosInstance.get(userEndpoint);
-                    let fetchedUsers = userResponse.data?.data || userResponse.data || [];
-                    if (role === "supervisor" && fetchedUsers.users) {
-                        fetchedUsers = fetchedUsers.users;
-                    }
-                    setUsers(Array.isArray(fetchedUsers) ? fetchedUsers : []);
-                }
-            }
+    // Normalized numeric IDs for safe comparison
+    const normalizedSelectedIds = useMemo(
+        () => (selectedUserIds || []).map(Number).filter(Boolean),
+        [selectedUserIds],
+    );
 
-            // Fetch divisions if admin
-            if (showDivision && role === "admin") {
-                if (externalDivisions !== null) {
-                    setDivisions(externalDivisions);
-                } else {
-                    const divResponse = await axiosInstance.get("/admin/divisions");
-                    setDivisions(divResponse.data?.data || divResponse.data || []);
+    // Helper: update filters safely (functional update) + prune orphaned users + notify parent
+    const updateFilterField = (key, value) => {
+        setFilters((prev) => {
+            const next = { ...prev, [key]: value };
+            // Prune selected users that no longer match the updated cohort filters
+            if (
+                showUser &&
+                normalizedSelectedIds.length > 0 &&
+                ["division_id", "periode", "sumber_magang"].includes(key) &&
+                users.length > 0
+            ) {
+                const kept = normalizedSelectedIds.filter((uid) => {
+                    const u = users.find((x) => Number(x.id) === uid);
+                    if (!u) return true;
+                    if (
+                        next.division_id &&
+                        Number(u.division_id) !== Number(next.division_id)
+                    ) {
+                        return false;
+                    }
+                    if (
+                        next.periode &&
+                        String(u.periode ?? "") !== String(next.periode)
+                    ) {
+                        return false;
+                    }
+                    if (
+                        next.sumber_magang &&
+                        String(u.sumber_magang ?? "") !==
+                            String(next.sumber_magang)
+                    ) {
+                        return false;
+                    }
+                    return true;
+                });
+                if (kept.length !== normalizedSelectedIds.length) {
+                    setSelectedUserIds(kept);
                 }
             }
-        } catch (error) {
-            console.error("Error fetching filter data:", error);
-        }
+            return next;
+        });
+        onFilterChange?.(key, value);
     };
 
-    // Keep data in sync if external props change
-    useEffect(() => {
-        if (externalUsers !== null) setUsers(externalUsers);
-    }, [externalUsers]);
+    const updateSelectedUsers = (updater) => {
+        setSelectedUserIds((prev) => {
+            const next =
+                typeof updater === "function" ? updater(prev) : updater;
+            return next;
+        });
+        onFilterChange?.("user_ids");
+    };
 
-    useEffect(() => {
-        if (externalDivisions !== null) setDivisions(externalDivisions);
-    }, [externalDivisions]);
+    // Natural-sorted unique periods
+    const allPeriods = useMemo(() => {
+        const vals = [
+            ...new Set(
+                users
+                    .map((u) => u.periode)
+                    .filter((p) => p !== null && p !== undefined && p !== "")
+                    .map(String),
+            ),
+        ];
+        return vals.sort((a, b) =>
+            b.localeCompare(a, undefined, { numeric: true, sensitivity: "base" }),
+        );
+    }, [users]);
+
+    const filteredUsers = useMemo(() => {
+        const term = userSearch.toLowerCase().trim();
+        return users.filter((u) => {
+            const matchSearch =
+                !term ||
+                u.name?.toLowerCase().includes(term) ||
+                u.nip?.toLowerCase().includes(term) ||
+                u.email?.toLowerCase().includes(term);
+            const notSelected = !normalizedSelectedIds.includes(Number(u.id));
+            const matchDivision =
+                !filters.division_id ||
+                Number(u.division_id) === Number(filters.division_id);
+            const matchPeriode =
+                !filters.periode ||
+                String(u.periode ?? "") === String(filters.periode);
+            const matchSumber =
+                !filters.sumber_magang ||
+                String(u.sumber_magang ?? "") === String(filters.sumber_magang);
+            const isUser = u.role === "user";
+            return (
+                matchSearch &&
+                notSelected &&
+                matchDivision &&
+                matchPeriode &&
+                matchSumber &&
+                isUser
+            );
+        });
+    }, [
+        users,
+        userSearch,
+        normalizedSelectedIds,
+        filters.division_id,
+        filters.periode,
+        filters.sumber_magang,
+    ]);
+
+    const filteredPeriods = useMemo(() => {
+        const term = periodeSearch.toLowerCase().trim();
+        return allPeriods.filter(
+            (p) => !term || p.toLowerCase().includes(term),
+        );
+    }, [allPeriods, periodeSearch]);
+
+    const filteredDivisions = useMemo(() => {
+        const term = divisionSearch.toLowerCase().trim();
+        return divisions.filter(
+            (d) => !term || d.name?.toLowerCase().includes(term),
+        );
+    }, [divisions, divisionSearch]);
+
+    // Determine balanced Bootstrap column widths for cohort row
+    const cohortVisibleCount = [
+        showSumberMagang,
+        showPeriode,
+        showDivision && role === "admin",
+    ].filter(Boolean).length;
+
+    const cohortColClass =
+        cohortVisibleCount === 3
+            ? "col-12 col-sm-6 col-md-4"
+            : cohortVisibleCount === 2
+              ? "col-12 col-sm-6"
+              : "col-12";
 
     return (
         <div className="advanced-filters">
             {showUser && (
-                <div className="row g-3 mb-3">
+                <div className="row g-2 mb-2">
                     <div className="col-12">
-                        <label className="form-label fw-bold">
-                            <i className="bi bi-people me-2"></i>
-                            Filter User Spesifik
-                            {selectedUserIds.length > 0 && (
-                                <span className="badge bg-primary ms-2">{selectedUserIds.length} dipilih</span>
+                        <label className="form-label small fw-semibold mb-1 d-flex align-items-center gap-2">
+                            <span>
+                                <i
+                                    className="bi bi-people me-1 text-primary"
+                                    aria-hidden="true"
+                                />
+                                Filter User Spesifik
+                            </span>
+                            {normalizedSelectedIds.length > 0 && (
+                                <span className="badge text-bg-primary">
+                                    {normalizedSelectedIds.length} dipilih
+                                </span>
                             )}
                         </label>
                         <div className="position-relative" ref={userRef}>
                             <div
-                                className="form-control d-flex flex-wrap gap-1 align-items-center"
-                                style={{ minHeight: "42px", cursor: "text", height: "auto" }}
+                                className="form-control form-control-sm af-control d-flex flex-wrap gap-1 align-items-center"
                                 onClick={() => {
                                     setUserDropdownOpen(true);
-                                    document.getElementById("af-user-search")?.focus();
+                                    userInputRef.current?.focus();
                                 }}
                             >
-                                {selectedUserIds.map((id) => {
-                                    const u = users.find((x) => x.id === id);
-                                    if (!u) return null;
+                                {normalizedSelectedIds.map((id) => {
+                                    const u = users.find(
+                                        (x) => Number(x.id) === id,
+                                    );
                                     return (
                                         <span
                                             key={id}
-                                            className="badge bg-primary d-inline-flex align-items-center gap-1 py-1 px-2"
-                                            style={{ fontSize: "0.8rem", fontWeight: 500 }}
+                                            className="badge text-bg-primary d-inline-flex align-items-center gap-1 py-1 px-2 af-chip"
                                         >
-                                            <i className="bi bi-person-fill" style={{ fontSize: "0.7rem" }}></i>
-                                            {u.name}
+                                            <i
+                                                className="bi bi-person-fill"
+                                                aria-hidden="true"
+                                            />
+                                            {u ? u.name : `User #${id}`}
                                             <button
                                                 type="button"
-                                                className="btn-close btn-close-white"
-                                                style={{ fontSize: "0.5rem" }}
+                                                className="btn-close btn-close-white af-chip-close"
+                                                aria-label={`Hapus ${u ? u.name : `User #${id}`}`}
                                                 onClick={(e) => {
                                                     e.stopPropagation();
-                                                    setSelectedUserIds((prev) => prev.filter((x) => x !== id));
+                                                    updateSelectedUsers((prev) =>
+                                                        prev.filter(
+                                                            (x) =>
+                                                                Number(x) !== id,
+                                                        ),
+                                                    );
                                                 }}
-                                            ></button>
+                                            />
                                         </span>
                                     );
                                 })}
                                 <input
-                                    id="af-user-search"
+                                    ref={userInputRef}
                                     type="text"
-                                    className="border-0 flex-grow-1"
-                                    style={{ outline: "none", minWidth: "140px", background: "transparent" }}
-                                    placeholder={selectedUserIds.length === 0 ? "Ketik nama/NIP untuk mencari user..." : "Tambah user..."}
+                                    className="af-inline-input flex-grow-1"
+                                    placeholder={
+                                        normalizedSelectedIds.length === 0
+                                            ? "Ketik nama, NIP, atau email untuk memilih user..."
+                                            : "Tambah user lain..."
+                                    }
                                     value={userSearch}
+                                    aria-label="Cari dan pilih user spesifik"
+                                    aria-expanded={userDropdownOpen}
                                     onChange={(e) => {
                                         setUserSearch(e.target.value);
                                         setUserDropdownOpen(true);
                                     }}
                                     onFocus={() => setUserDropdownOpen(true)}
                                 />
-                                {(selectedUserIds.length > 0 || userSearch) && (
+                                {(normalizedSelectedIds.length > 0 ||
+                                    userSearch) && (
                                     <button
                                         type="button"
-                                        className="btn btn-link p-0 ms-auto text-muted"
-                                        style={{ fontSize: "0.85rem" }}
+                                        className="btn btn-link p-0 ms-auto text-muted af-clear-btn"
+                                        aria-label="Hapus semua pilihan user"
+                                        title="Bersihkan pilihan user"
                                         onClick={(e) => {
                                             e.stopPropagation();
-                                            setSelectedUserIds([]);
+                                            updateSelectedUsers([]);
                                             setUserSearch("");
                                             setUserDropdownOpen(false);
                                         }}
                                     >
-                                        <i className="bi bi-x-circle"></i>
+                                        <i
+                                            className="bi bi-x-circle"
+                                            aria-hidden="true"
+                                        />
                                     </button>
                                 )}
                             </div>
 
                             {userDropdownOpen && (
-                                <div
-                                    className="position-absolute w-100 bg-white border rounded shadow-sm"
-                                    style={{ zIndex: 1050, maxHeight: "220px", overflowY: "auto", top: "100%", left: 0 }}
-                                >
-                                    {(() => {
-                                        const term = userSearch.toLowerCase().trim();
-                                        const filtered = users.filter((u) => {
-                                            const matchSearch = !term ||
-                                                u.name?.toLowerCase().includes(term) ||
-                                                u.nip?.toLowerCase().includes(term) ||
-                                                u.email?.toLowerCase().includes(term);
-                                            const notSelected = !selectedUserIds.includes(u.id);
-                                            const matchDivision = !filters.division_id || u.division_id === parseInt(filters.division_id);
-                                            const matchPeriode = !filters.periode || u.periode === filters.periode;
-                                            const matchSumber = !filters.sumber_magang || u.sumber_magang === filters.sumber_magang;
-                                            const isUser = u.role === "user";
-                                            return matchSearch && notSelected && matchDivision && matchPeriode && matchSumber && isUser;
-                                        });
-
-                                        if (filtered.length === 0) {
-                                            return (
-                                                <div className="px-3 py-2 text-muted small">
-                                                    <i className="bi bi-search me-2"></i>
-                                                    {userSearch ? `Tidak ada user "${userSearch}"` : "Semua user sudah dipilih / tidak ada data"}
-                                                </div>
-                                            );
-                                        }
-
-                                        return filtered.slice(0, 50).map((u) => (
-                                            <div
+                                <div className="af-dropdown shadow-sm">
+                                    {filteredUsers.length === 0 ? (
+                                        <div className="px-3 py-2 text-muted small">
+                                            <i
+                                                className="bi bi-search me-2"
+                                                aria-hidden="true"
+                                            />
+                                            {userSearch
+                                                ? `Tidak ada user "${userSearch}"`
+                                                : "Semua user yang cocok sudah dipilih / tidak ada data"}
+                                        </div>
+                                    ) : (
+                                        filteredUsers.slice(0, 50).map((u) => (
+                                            <button
                                                 key={u.id}
-                                                className="px-3 py-2 d-flex align-items-center gap-2"
-                                                style={{ cursor: "pointer" }}
+                                                type="button"
+                                                className="af-option"
                                                 onClick={() => {
-                                                    setSelectedUserIds((prev) => [...prev, u.id]);
+                                                    updateSelectedUsers(
+                                                        (prev) => [
+                                                            ...prev,
+                                                            Number(u.id),
+                                                        ],
+                                                    );
                                                     setUserSearch("");
-                                                    document.getElementById("af-user-search")?.focus();
+                                                    userInputRef.current?.focus();
                                                 }}
-                                                onMouseEnter={(e) => e.currentTarget.style.background = "#f0f4ff"}
-                                                onMouseLeave={(e) => e.currentTarget.style.background = "transparent"}
                                             >
-                                                <div
-                                                    className="rounded-circle bg-primary bg-opacity-10 d-flex align-items-center justify-content-center flex-shrink-0"
-                                                    style={{ width: 32, height: 32 }}
+                                                <span
+                                                    className="af-option-avatar"
+                                                    aria-hidden="true"
                                                 >
-                                                    <i className="bi bi-person-fill text-primary" style={{ fontSize: "0.85rem" }}></i>
-                                                </div>
-                                                <div>
-                                                    <div className="fw-semibold" style={{ fontSize: "0.875rem" }}>{u.name}</div>
-                                                    <div className="text-muted" style={{ fontSize: "0.75rem" }}>
-                                                        {u.nip && <span className="me-2"><i className="bi bi-card-text me-1"></i>{u.nip}</span>}
-                                                        {u.division?.name && <span><i className="bi bi-diagram-3 me-1"></i>{u.division.name}</span>}
-                                                    </div>
-                                                </div>
-                                            </div>
-                                        ));
-                                    })()}
+                                                    <i className="bi bi-person-fill" />
+                                                </span>
+                                                <span className="text-start overflow-hidden">
+                                                    <span className="d-block fw-semibold small text-truncate">
+                                                        {u.name}
+                                                    </span>
+                                                    <span className="d-block text-muted af-option-sub text-truncate">
+                                                        {u.nip && (
+                                                            <span className="me-2">
+                                                                {u.nip}
+                                                            </span>
+                                                        )}
+                                                        {u.division?.name && (
+                                                            <span>
+                                                                {
+                                                                    u.division
+                                                                        .name
+                                                                }
+                                                            </span>
+                                                        )}
+                                                    </span>
+                                                </span>
+                                            </button>
+                                        ))
+                                    )}
                                 </div>
                             )}
                         </div>
@@ -244,319 +458,354 @@ const AdvancedFilters = ({
                 </div>
             )}
 
-            <div className="row g-3 mb-3">
-                {showSumberMagang && (
-                    <div className={showDivision && role === "admin" ? "col-md-4" : "col-md-6"}>
-                        <label className="form-label fw-bold">
-                            <i className="bi bi-building me-2"></i>
-                            Sumber Magang
-                        </label>
-                        <select
-                            className="form-select"
-                            value={filters.sumber_magang || ""}
-                            onChange={(e) => setFilters({ ...filters, sumber_magang: e.target.value })}
-                        >
-                            <option value="">Semua Sumber</option>
-                            <option value="kampus">Kampus</option>
-                            <option value="pemerintah">Pemerintah</option>
-                            <option value="swasta">Swasta</option>
-                            <option value="internal">Internal</option>
-                            <option value="umum">Umum</option>
-                        </select>
-                    </div>
-                )}
-
-                {showPeriode && (
-                    <div className={showDivision && role === "admin" ? "col-md-4" : "col-md-6"}>
-                        <label className="form-label fw-bold">
-                            <i className="bi bi-calendar3 me-2"></i>
-                            Periode/Batch
-                            {filters.periode && (
-                                <span className="badge bg-primary ms-2">1 dipilih</span>
-                            )}
-                        </label>
-                        <div className="position-relative" ref={periodeRef}>
+            {cohortVisibleCount > 0 && (
+                <div className="row g-2 mb-2">
+                    {showDivision && role === "admin" && (
+                        <div className={cohortColClass}>
+                            <label className="form-label small fw-semibold mb-1 d-flex align-items-center gap-2">
+                                <span>
+                                    <i
+                                        className="bi bi-diagram-3 me-1 text-primary"
+                                        aria-hidden="true"
+                                    />
+                                    Divisi
+                                </span>
+                            </label>
                             <div
-                                className="form-control d-flex align-items-center gap-1"
-                                style={{ minHeight: "42px", cursor: "text", height: "auto" }}
-                                onClick={() => {
-                                    setPeriodeDropdownOpen(true);
-                                    document.getElementById("af-periode-search")?.focus();
-                                }}
+                                className="position-relative"
+                                ref={divisionRef}
                             >
-                                {filters.periode ? (
-                                    <span
-                                        className="badge bg-primary d-inline-flex align-items-center gap-1 py-1 px-2"
-                                        style={{ fontSize: "0.8rem", fontWeight: 500 }}
-                                    >
-                                        <i className="bi bi-calendar3" style={{ fontSize: "0.7rem" }}></i>
-                                        Periode {filters.periode}
+                                <div
+                                    className="form-control form-control-sm af-control d-flex align-items-center gap-1"
+                                    onClick={() => {
+                                        setDivisionDropdownOpen(true);
+                                        divisionInputRef.current?.focus();
+                                    }}
+                                >
+                                    {selectedDivision && (
+                                        <span className="badge text-bg-primary d-inline-flex align-items-center gap-1 py-1 px-2 af-chip">
+                                            {selectedDivision.name}
+                                            <button
+                                                type="button"
+                                                className="btn-close btn-close-white af-chip-close"
+                                                aria-label={`Hapus divisi ${selectedDivision.name}`}
+                                                onClick={(e) => {
+                                                    e.stopPropagation();
+                                                    setDivisionSearch("");
+                                                    updateFilterField(
+                                                        "division_id",
+                                                        "",
+                                                    );
+                                                }}
+                                            />
+                                        </span>
+                                    )}
+                                    <input
+                                        ref={divisionInputRef}
+                                        type="text"
+                                        className="af-inline-input flex-grow-1"
+                                        placeholder={
+                                            selectedDivision
+                                                ? ""
+                                                : "Semua Divisi..."
+                                        }
+                                        value={divisionSearch}
+                                        aria-label="Filter divisi"
+                                        aria-expanded={divisionDropdownOpen}
+                                        onChange={(e) => {
+                                            setDivisionSearch(e.target.value);
+                                            setDivisionDropdownOpen(true);
+                                            if (selectedDivision) {
+                                                updateFilterField(
+                                                    "division_id",
+                                                    "",
+                                                );
+                                            }
+                                        }}
+                                        onFocus={() =>
+                                            setDivisionDropdownOpen(true)
+                                        }
+                                    />
+                                    {(selectedDivision || divisionSearch) && (
                                         <button
                                             type="button"
-                                            className="btn-close btn-close-white"
-                                            style={{ fontSize: "0.5rem" }}
+                                            className="btn btn-link p-0 ms-auto text-muted af-clear-btn"
+                                            aria-label="Reset filter divisi"
+                                            onClick={(e) => {
+                                                e.stopPropagation();
+                                                setDivisionSearch("");
+                                                setDivisionDropdownOpen(false);
+                                                updateFilterField(
+                                                    "division_id",
+                                                    "",
+                                                );
+                                            }}
+                                        >
+                                            <i
+                                                className="bi bi-x-circle"
+                                                aria-hidden="true"
+                                            />
+                                        </button>
+                                    )}
+                                </div>
+
+                                {divisionDropdownOpen && (
+                                    <div className="af-dropdown shadow-sm">
+                                        <button
+                                            type="button"
+                                            className={`af-option af-option-divider ${!filters.division_id ? "is-selected" : ""}`}
+                                            onClick={() => {
+                                                setDivisionSearch("");
+                                                setDivisionDropdownOpen(false);
+                                                updateFilterField(
+                                                    "division_id",
+                                                    "",
+                                                );
+                                            }}
+                                        >
+                                            <i
+                                                className="bi bi-grid-3x3-gap text-muted"
+                                                aria-hidden="true"
+                                            />
+                                            <span className="small">
+                                                Semua Divisi
+                                            </span>
+                                        </button>
+                                        {filteredDivisions.length === 0 ? (
+                                            <div className="px-3 py-2 text-muted small">
+                                                Tidak ada divisi "
+                                                {divisionSearch}"
+                                            </div>
+                                        ) : (
+                                            filteredDivisions.map((d) => {
+                                                const active =
+                                                    Number(
+                                                        filters.division_id,
+                                                    ) === Number(d.id);
+                                                return (
+                                                    <button
+                                                        key={d.id}
+                                                        type="button"
+                                                        className={`af-option ${active ? "is-selected" : ""}`}
+                                                        onClick={() => {
+                                                            setDivisionSearch(
+                                                                "",
+                                                            );
+                                                            setDivisionDropdownOpen(
+                                                                false,
+                                                            );
+                                                            updateFilterField(
+                                                                "division_id",
+                                                                String(d.id),
+                                                            );
+                                                        }}
+                                                    >
+                                                        <span
+                                                            className="af-option-avatar"
+                                                            aria-hidden="true"
+                                                        >
+                                                            <i className="bi bi-diagram-3" />
+                                                        </span>
+                                                        <span className="small fw-medium text-truncate">
+                                                            {d.name}
+                                                        </span>
+                                                    </button>
+                                                );
+                                            })
+                                        )}
+                                    </div>
+                                )}
+                            </div>
+                        </div>
+                    )}
+
+                    {showPeriode && (
+                        <div className={cohortColClass}>
+                            <label className="form-label small fw-semibold mb-1 d-flex align-items-center gap-2">
+                                <span>
+                                    <i
+                                        className="bi bi-calendar3 me-1 text-primary"
+                                        aria-hidden="true"
+                                    />
+                                    Periode / Batch
+                                </span>
+                            </label>
+                            <div className="position-relative" ref={periodeRef}>
+                                <div
+                                    className="form-control form-control-sm af-control d-flex align-items-center gap-1"
+                                    onClick={() => {
+                                        setPeriodeDropdownOpen(true);
+                                        periodeInputRef.current?.focus();
+                                    }}
+                                >
+                                    {filters.periode && (
+                                        <span className="badge text-bg-primary d-inline-flex align-items-center gap-1 py-1 px-2 af-chip">
+                                            Periode {filters.periode}
+                                            <button
+                                                type="button"
+                                                className="btn-close btn-close-white af-chip-close"
+                                                aria-label={`Hapus periode ${filters.periode}`}
+                                                onClick={(e) => {
+                                                    e.stopPropagation();
+                                                    setPeriodeSearch("");
+                                                    updateFilterField(
+                                                        "periode",
+                                                        "",
+                                                    );
+                                                }}
+                                            />
+                                        </span>
+                                    )}
+                                    <input
+                                        ref={periodeInputRef}
+                                        type="text"
+                                        className="af-inline-input flex-grow-1"
+                                        placeholder={
+                                            filters.periode
+                                                ? ""
+                                                : "Semua Periode..."
+                                        }
+                                        value={periodeSearch}
+                                        aria-label="Filter periode"
+                                        aria-expanded={periodeDropdownOpen}
+                                        onChange={(e) => {
+                                            setPeriodeSearch(e.target.value);
+                                            setPeriodeDropdownOpen(true);
+                                            if (filters.periode) {
+                                                updateFilterField(
+                                                    "periode",
+                                                    "",
+                                                );
+                                            }
+                                        }}
+                                        onFocus={() =>
+                                            setPeriodeDropdownOpen(true)
+                                        }
+                                    />
+                                    {(filters.periode || periodeSearch) && (
+                                        <button
+                                            type="button"
+                                            className="btn btn-link p-0 ms-auto text-muted af-clear-btn"
+                                            aria-label="Reset filter periode"
                                             onClick={(e) => {
                                                 e.stopPropagation();
                                                 setPeriodeSearch("");
-                                                setFilters({ ...filters, periode: "" });
+                                                setPeriodeDropdownOpen(false);
+                                                updateFilterField(
+                                                    "periode",
+                                                    "",
+                                                );
                                             }}
-                                        ></button>
-                                    </span>
-                                ) : null}
-                                <input
-                                    id="af-periode-search"
-                                    type="text"
-                                    className="border-0 flex-grow-1"
-                                    style={{ outline: "none", minWidth: "120px", background: "transparent" }}
-                                    placeholder={filters.periode ? "" : "Ketik periode..."}
-                                    value={periodeSearch}
-                                    onChange={(e) => {
-                                        setPeriodeSearch(e.target.value);
-                                        setPeriodeDropdownOpen(true);
-                                        if (filters.periode) {
-                                            setFilters({ ...filters, periode: "" });
-                                        }
-                                    }}
-                                    onFocus={() => setPeriodeDropdownOpen(true)}
-                                />
-                                {(filters.periode || periodeSearch) && (
-                                    <button
-                                        type="button"
-                                        className="btn btn-link p-0 ms-auto text-muted"
-                                        style={{ fontSize: "0.85rem" }}
-                                        onClick={(e) => {
-                                            e.stopPropagation();
-                                            setPeriodeSearch("");
-                                            setPeriodeDropdownOpen(false);
-                                            setFilters({ ...filters, periode: "" });
-                                        }}
-                                    >
-                                        <i className="bi bi-x-circle"></i>
-                                    </button>
-                                )}
-                            </div>
-
-                            {periodeDropdownOpen && (
-                                <div
-                                    className="position-absolute w-100 bg-white border rounded shadow-sm"
-                                    style={{ zIndex: 1050, maxHeight: "220px", overflowY: "auto", top: "100%", left: 0 }}
-                                >
-                                    <div
-                                        className="px-3 py-2 d-flex align-items-center gap-2"
-                                        style={{ cursor: "pointer", borderBottom: "1px solid #f0f0f0" }}
-                                        onClick={() => {
-                                            setPeriodeSearch("");
-                                            setPeriodeDropdownOpen(false);
-                                            setFilters({ ...filters, periode: "" });
-                                        }}
-                                        onMouseEnter={(e) => e.currentTarget.style.background = "#f0f4ff"}
-                                        onMouseLeave={(e) => e.currentTarget.style.background = "transparent"}
-                                    >
-                                        <i className="bi bi-calendar-event text-muted"></i>
-                                        <span className="text-muted" style={{ fontSize: "0.875rem" }}>Semua Periode</span>
-                                    </div>
-
-                                    {(() => {
-                                        const term = periodeSearch.toLowerCase().trim();
-                                        const allPeriods = [...new Set(users.map((u) => u.periode))].filter(Boolean).sort((a, b) => b - a);
-                                        const filtered = allPeriods.filter((p) => !term || p.toString().toLowerCase().includes(term));
-                                        
-                                        if (filtered.length === 0) {
-                                            return (
-                                                <div className="px-3 py-2 text-muted small">
-                                                    <i className="bi bi-search me-2"></i>
-                                                    Tidak ada periode "{periodeSearch}"
-                                                </div>
-                                            );
-                                        }
-                                        return filtered.map((period) => (
-                                            <div
-                                                key={period}
-                                                className="px-3 py-2 d-flex align-items-center gap-2"
-                                                style={{
-                                                    cursor: "pointer",
-                                                    background: filters.periode === period ? "#e8f0fe" : "transparent"
-                                                }}
-                                                onClick={() => {
-                                                    setPeriodeSearch("");
-                                                    setPeriodeDropdownOpen(false);
-                                                    setFilters({ ...filters, periode: period });
-                                                }}
-                                                onMouseEnter={(e) => {
-                                                    if (filters.periode !== period)
-                                                        e.currentTarget.style.background = "#f0f4ff";
-                                                }}
-                                                onMouseLeave={(e) => {
-                                                    if (filters.periode !== period)
-                                                        e.currentTarget.style.background = "transparent";
-                                                }}
-                                            >
-                                                <div
-                                                    className="rounded-circle bg-primary bg-opacity-10 d-flex align-items-center justify-content-center flex-shrink-0"
-                                                    style={{ width: 30, height: 30 }}
-                                                >
-                                                    <i className="bi bi-calendar3 text-primary" style={{ fontSize: "0.8rem" }}></i>
-                                                </div>
-                                                <div>
-                                                    <div className="fw-medium" style={{ fontSize: "0.875rem" }}>Periode {period}</div>
-                                                </div>
-                                            </div>
-                                        ));
-                                    })()}
+                                        >
+                                            <i
+                                                className="bi bi-x-circle"
+                                                aria-hidden="true"
+                                            />
+                                        </button>
+                                    )}
                                 </div>
-                            )}
-                        </div>
-                    </div>
-                )}
 
-                {showDivision && role === "admin" && (
-                    <div className="col-md-4">
-                        <label className="form-label fw-bold">
-                            <i className="bi bi-diagram-3 me-2"></i>
-                            Divisi
-                            {selectedDivision && (
-                                <span className="badge bg-primary ms-2">1 dipilih</span>
-                            )}
-                        </label>
-                        <div className="position-relative" ref={divisionRef}>
-                            <div
-                                className="form-control d-flex align-items-center gap-1"
-                                style={{ minHeight: "42px", cursor: "text", height: "auto" }}
-                                onClick={() => {
-                                    setDivisionDropdownOpen(true);
-                                    document.getElementById("af-division-search")?.focus();
-                                }}
-                            >
-                                {selectedDivision ? (
-                                    <span
-                                        className="badge bg-primary d-inline-flex align-items-center gap-1 py-1 px-2"
-                                        style={{ fontSize: "0.8rem", fontWeight: 500 }}
-                                    >
-                                        <i className="bi bi-diagram-3-fill" style={{ fontSize: "0.7rem" }}></i>
-                                        {selectedDivision.name}
+                                {periodeDropdownOpen && (
+                                    <div className="af-dropdown shadow-sm">
                                         <button
                                             type="button"
-                                            className="btn-close btn-close-white"
-                                            style={{ fontSize: "0.5rem" }}
-                                            onClick={(e) => {
-                                                e.stopPropagation();
-                                                setSelectedDivision(null);
-                                                setDivisionSearch("");
-                                                setFilters({ ...filters, division_id: "" });
+                                            className={`af-option af-option-divider ${!filters.periode ? "is-selected" : ""}`}
+                                            onClick={() => {
+                                                setPeriodeSearch("");
+                                                setPeriodeDropdownOpen(false);
+                                                updateFilterField(
+                                                    "periode",
+                                                    "",
+                                                );
                                             }}
-                                        ></button>
-                                    </span>
-                                ) : null}
-                                <input
-                                    id="af-division-search"
-                                    type="text"
-                                    className="border-0 flex-grow-1"
-                                    style={{ outline: "none", minWidth: "120px", background: "transparent" }}
-                                    placeholder={selectedDivision ? "" : "Ketik nama divisi..."}
-                                    value={divisionSearch}
-                                    onChange={(e) => {
-                                        setDivisionSearch(e.target.value);
-                                        setDivisionDropdownOpen(true);
-                                        if (selectedDivision) {
-                                            setSelectedDivision(null);
-                                            setFilters({ ...filters, division_id: "" });
-                                        }
-                                    }}
-                                    onFocus={() => setDivisionDropdownOpen(true)}
-                                />
-                                {(selectedDivision || divisionSearch) && (
-                                    <button
-                                        type="button"
-                                        className="btn btn-link p-0 ms-auto text-muted"
-                                        style={{ fontSize: "0.85rem" }}
-                                        onClick={(e) => {
-                                            e.stopPropagation();
-                                            setSelectedDivision(null);
-                                            setDivisionSearch("");
-                                            setDivisionDropdownOpen(false);
-                                            setFilters({ ...filters, division_id: "" });
-                                        }}
-                                    >
-                                        <i className="bi bi-x-circle"></i>
-                                    </button>
+                                        >
+                                            <i
+                                                className="bi bi-calendar-event text-muted"
+                                                aria-hidden="true"
+                                            />
+                                            <span className="small">
+                                                Semua Periode
+                                            </span>
+                                        </button>
+                                        {filteredPeriods.length === 0 ? (
+                                            <div className="px-3 py-2 text-muted small">
+                                                {periodeSearch
+                                                    ? `Tidak ada periode "${periodeSearch}"`
+                                                    : "Belum ada data periode"}
+                                            </div>
+                                        ) : (
+                                            filteredPeriods.map((period) => {
+                                                const active =
+                                                    String(
+                                                        filters.periode ?? "",
+                                                    ) === period;
+                                                return (
+                                                    <button
+                                                        key={period}
+                                                        type="button"
+                                                        className={`af-option ${active ? "is-selected" : ""}`}
+                                                        onClick={() => {
+                                                            setPeriodeSearch(
+                                                                "",
+                                                            );
+                                                            setPeriodeDropdownOpen(
+                                                                false,
+                                                            );
+                                                            updateFilterField(
+                                                                "periode",
+                                                                period,
+                                                            );
+                                                        }}
+                                                    >
+                                                        <span
+                                                            className="af-option-avatar"
+                                                            aria-hidden="true"
+                                                        >
+                                                            <i className="bi bi-calendar3" />
+                                                        </span>
+                                                        <span className="small fw-medium">
+                                                            Periode {period}
+                                                        </span>
+                                                    </button>
+                                                );
+                                            })
+                                        )}
+                                    </div>
                                 )}
                             </div>
-
-                            {divisionDropdownOpen && (
-                                <div
-                                    className="position-absolute w-100 bg-white border rounded shadow-sm"
-                                    style={{ zIndex: 1050, maxHeight: "220px", overflowY: "auto", top: "100%", left: 0 }}
-                                >
-                                    <div
-                                        className="px-3 py-2 d-flex align-items-center gap-2"
-                                        style={{ cursor: "pointer", borderBottom: "1px solid #f0f0f0" }}
-                                        onClick={() => {
-                                            setSelectedDivision(null);
-                                            setDivisionSearch("");
-                                            setDivisionDropdownOpen(false);
-                                            setFilters({ ...filters, division_id: "" });
-                                        }}
-                                        onMouseEnter={(e) => e.currentTarget.style.background = "#f0f4ff"}
-                                        onMouseLeave={(e) => e.currentTarget.style.background = "transparent"}
-                                    >
-                                        <i className="bi bi-grid-3x3-gap-fill text-muted"></i>
-                                        <span className="text-muted" style={{ fontSize: "0.875rem" }}>Semua Divisi</span>
-                                    </div>
-
-                                    {(() => {
-                                        const term = divisionSearch.toLowerCase().trim();
-                                        const filtered = divisions.filter((d) =>
-                                            !term || d.name?.toLowerCase().includes(term)
-                                        );
-                                        if (filtered.length === 0) {
-                                            return (
-                                                <div className="px-3 py-2 text-muted small">
-                                                    <i className="bi bi-search me-2"></i>
-                                                    Tidak ada divisi "{divisionSearch}"
-                                                </div>
-                                            );
-                                        }
-                                        return filtered.map((d) => (
-                                            <div
-                                                key={d.id}
-                                                className="px-3 py-2 d-flex align-items-center gap-2"
-                                                style={{
-                                                    cursor: "pointer",
-                                                    background: parseInt(filters.division_id) === d.id ? "#e8f0fe" : "transparent"
-                                                }}
-                                                onClick={() => {
-                                                    setSelectedDivision(d);
-                                                    setDivisionSearch("");
-                                                    setDivisionDropdownOpen(false);
-                                                    setFilters({ ...filters, division_id: d.id });
-                                                }}
-                                                onMouseEnter={(e) => {
-                                                    if (parseInt(filters.division_id) !== d.id)
-                                                        e.currentTarget.style.background = "#f0f4ff";
-                                                }}
-                                                onMouseLeave={(e) => {
-                                                    if (parseInt(filters.division_id) !== d.id)
-                                                        e.currentTarget.style.background = "transparent";
-                                                }}
-                                            >
-                                                <div
-                                                    className="rounded-circle bg-primary bg-opacity-10 d-flex align-items-center justify-content-center flex-shrink-0"
-                                                    style={{ width: 30, height: 30 }}
-                                                >
-                                                    <i className="bi bi-diagram-3 text-primary" style={{ fontSize: "0.8rem" }}></i>
-                                                </div>
-                                                <div>
-                                                    <div className="fw-medium" style={{ fontSize: "0.875rem" }}>{d.name}</div>
-                                                </div>
-                                            </div>
-                                        ));
-                                    })()}
-                                </div>
-                            )}
                         </div>
-                    </div>
-                )}
-            </div>
+                    )}
+
+                    {showSumberMagang && (
+                        <div className={cohortColClass}>
+                            <label className="form-label small fw-semibold mb-1">
+                                <i
+                                    className="bi bi-building me-1 text-primary"
+                                    aria-hidden="true"
+                                />
+                                Sumber Magang
+                            </label>
+                            <select
+                                className="form-select form-select-sm"
+                                value={filters.sumber_magang || ""}
+                                onChange={(e) =>
+                                    updateFilterField(
+                                        "sumber_magang",
+                                        e.target.value,
+                                    )
+                                }
+                            >
+                                <option value="">Semua Sumber</option>
+                                {SUMBER_MAGANG_OPTIONS.map((opt) => (
+                                    <option key={opt.value} value={opt.value}>
+                                        {opt.label}
+                                    </option>
+                                ))}
+                            </select>
+                        </div>
+                    )}
+                </div>
+            )}
         </div>
     );
 };

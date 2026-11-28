@@ -2,12 +2,28 @@ import React, { useState, useEffect, useRef } from "react";
 import { useSearchParams } from "react-router-dom";
 import axiosInstance from "../../utils/axiosInstance";
 import { getAvatarUrl, getImageUrl } from "../../utils/Constant";
-import { getJakartaDate } from "../../utils/dateUtils";
+import {
+    getJakartaDate,
+    formatDateDMY,
+    getWeekdayLabel,
+    getRowNumber,
+} from "../../utils/dateUtils";
 import { parseModuleDeepLink } from "../../utils/calendarDeepLink";
+import {
+    DATE_PRESETS_ADMIN,
+    getDatePresetRange,
+    detectDatePreset,
+    normalizeDateBounds,
+    formatShortDateRange,
+    SUMBER_MAGANG_LABELS,
+    useDebounce,
+} from "../../utils/filterUtils";
 import toast from "react-hot-toast";
 import { Button, Badge, Form, OverlayTrigger, Tooltip } from "react-bootstrap";
 import AttendanceDetailModal from "../../components/AttendanceDetailModal";
 import AdvancedFilters from "../../components/common/AdvancedFilters";
+import FilterBar from "../../components/common/FilterBar";
+import HistoryPagination from "../../components/common/HistoryPagination";
 
 const Attendance = () => {
     const [searchParams, setSearchParams] = useSearchParams();
@@ -42,7 +58,8 @@ const Attendance = () => {
     // Pagination state
     const [page, setPage] = useState(1);
     const [pagination, setPagination] = useState(null);
-    const [activeQuickDate, setActiveQuickDate] = useState("");
+    const [searchTerm, setSearchTerm] = useState("");
+    const debouncedSearch = useDebounce(searchTerm, 320);
 
     // Stats
     const [stats, setStats] = useState({
@@ -96,6 +113,7 @@ const Attendance = () => {
 
     useEffect(() => {
         fetchAttendances();
+        // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [
         filters.work_type,
         filters.status,
@@ -103,6 +121,7 @@ const Attendance = () => {
         filters.date_to,
         filters.periode,
         filters.sumber_magang,
+        debouncedSearch,
         selectedUserIds,
         page,
     ]);
@@ -132,6 +151,9 @@ const Attendance = () => {
             }
             if (filters.sumber_magang) {
                 params.sumber_magang = filters.sumber_magang;
+            }
+            if (debouncedSearch.trim()) {
+                params.search = debouncedSearch.trim();
             }
             if (selectedUserIds.length > 0) {
                 params.user_ids = selectedUserIds.join(",");
@@ -184,10 +206,20 @@ const Attendance = () => {
     };
 
     const handleFilterChange = (key, value) => {
-        setFilters((prev) => ({ ...prev, [key]: value }));
         if (key === "date_from" || key === "date_to") {
-            setActiveQuickDate("");
+            setFilters((prev) => {
+                const { from, to } = normalizeDateBounds(
+                    key === "date_from" ? "from" : "to",
+                    value,
+                    prev.date_from,
+                    prev.date_to,
+                );
+                return { ...prev, date_from: from, date_to: to };
+            });
+            setPage(1);
+            return;
         }
+        setFilters((prev) => ({ ...prev, [key]: value }));
         if (key !== "user_name") {
             setPage(1); // Reset to page 1 when changing filters
         }
@@ -203,7 +235,7 @@ const Attendance = () => {
             sumber_magang: "",
         });
         setSelectedUserIds([]);
-        setActiveQuickDate("");
+        setSearchTerm("");
         setPage(1);
         if (searchParams.toString()) {
             setSearchParams({}, { replace: true });
@@ -223,48 +255,89 @@ const Attendance = () => {
         setPage(1);
     };
 
-    // Quick date filters
+    // Quick date filters (WIB-safe)
     const handleQuickDate = (type) => {
-        const today = new Date();
-        let startDate, endDate;
-
-        switch (type) {
-            case "today":
-                startDate = endDate = new Date();
-                break;
-            case "thisWeek": {
-                const dayOfWeek = today.getDay();
-                const diffToMonday = dayOfWeek === 0 ? -6 : 1 - dayOfWeek;
-                startDate = new Date(today);
-                startDate.setDate(today.getDate() + diffToMonday);
-                endDate = new Date(startDate);
-                endDate.setDate(startDate.getDate() + 6);
-                break;
-            }
-            case "thisMonth":
-                startDate = new Date(today.getFullYear(), today.getMonth(), 1);
-                endDate = new Date(
-                    today.getFullYear(),
-                    today.getMonth() + 1,
-                    0,
-                );
-                break;
-            case "thisYear":
-                startDate = new Date(today.getFullYear(), 0, 1);
-                endDate = new Date(today.getFullYear(), 11, 31);
-                break;
-            default:
-                return;
-        }
-
+        const { from, to } = getDatePresetRange(type);
         setFilters((prev) => ({
             ...prev,
-            date_from: getJakartaDate(startDate),
-            date_to: getJakartaDate(endDate),
+            date_from: from,
+            date_to: to,
         }));
-        setActiveQuickDate(type);
         setPage(1);
     };
+
+    const activePreset = detectDatePreset(
+        filters.date_from,
+        filters.date_to,
+        DATE_PRESETS_ADMIN,
+    );
+
+    const activeFilterChips = (() => {
+        const chips = [];
+        if (filters.periode) {
+            chips.push({
+                key: "periode",
+                label: `Periode: ${filters.periode}`,
+                onRemove: () => handleFilterChange("periode", ""),
+            });
+        }
+        if (filters.sumber_magang) {
+            chips.push({
+                key: "sumber",
+                label: `Sumber: ${SUMBER_MAGANG_LABELS[filters.sumber_magang] || filters.sumber_magang}`,
+                onRemove: () => handleFilterChange("sumber_magang", ""),
+            });
+        }
+        if (selectedUserIds.length > 0) {
+            chips.push({
+                key: "users",
+                label: `User: ${selectedUserIds.length} dipilih`,
+                onRemove: () => {
+                    setSelectedUserIds([]);
+                    setPage(1);
+                },
+            });
+        }
+        if (filters.work_type && filters.work_type !== "all") {
+            chips.push({
+                key: "work_type",
+                label: `Tipe: ${filters.work_type === "onsite" ? "Onsite" : "Offsite"}`,
+                onRemove: () => handleFilterChange("work_type", "all"),
+            });
+        }
+        if (filters.status && filters.status !== "all") {
+            const st = {
+                present: "Hadir",
+                late: "Terlambat",
+                no_checkout: "Tidak Checkout",
+                absent: "Tidak Hadir",
+                holiday: "Hari Libur",
+            };
+            chips.push({
+                key: "status",
+                label: `Status: ${st[filters.status] || filters.status}`,
+                onRemove: () => handleFilterChange("status", "all"),
+            });
+        }
+        if (searchTerm.trim()) {
+            chips.push({
+                key: "search",
+                label: `Cari: "${searchTerm.trim()}"`,
+                onRemove: () => {
+                    setSearchTerm("");
+                    setPage(1);
+                },
+            });
+        }
+        if (filters.date_from || filters.date_to) {
+            chips.push({
+                key: "date",
+                label: `Tanggal: ${formatShortDateRange(filters.date_from, filters.date_to)}`,
+                onRemove: () => handleQuickDate("all"),
+            });
+        }
+        return chips;
+    })();
 
     const getWorkTypeBadge = (workType) => {
         const badges = {
@@ -441,149 +514,127 @@ const Attendance = () => {
                 </div>
             </div>
 
-            {/* Filters */}
-            <div className="card border-0 shadow-sm mb-4">
-                <div className="card-body">
-                    <div className="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
-                        <h5 className="card-title mb-0 fs-6 fw-bold">
-                            <i className="bi bi-funnel text-primary me-2" aria-hidden="true"></i>
-                            Filter Data
-                        </h5>
-                        <div className="d-flex gap-2 flex-wrap">
-                            <OverlayTrigger placement="top" overlay={<Tooltip>Tampilkan data hari ini</Tooltip>}>
-                                <button
-                                    type="button"
-                                    className={`btn btn-sm ${activeQuickDate === "today" ? "btn-primary" : "btn-outline-primary"}`}
-                                    onClick={() => handleQuickDate("today")}
-                                >
-                                    <i className="bi bi-calendar-day me-1"></i> Hari Ini
-                                </button>
-                            </OverlayTrigger>
-                            <OverlayTrigger placement="top" overlay={<Tooltip>Tampilkan data minggu ini</Tooltip>}>
-                                <button
-                                    type="button"
-                                    className={`btn btn-sm ${activeQuickDate === "thisWeek" ? "btn-primary" : "btn-outline-primary"}`}
-                                    onClick={() => handleQuickDate("thisWeek")}
-                                >
-                                    <i className="bi bi-calendar-week me-1"></i> Minggu Ini
-                                </button>
-                            </OverlayTrigger>
-                            <OverlayTrigger placement="top" overlay={<Tooltip>Tampilkan data bulan ini</Tooltip>}>
-                                <button
-                                    type="button"
-                                    className={`btn btn-sm ${activeQuickDate === "thisMonth" ? "btn-primary" : "btn-outline-primary"}`}
-                                    onClick={() => handleQuickDate("thisMonth")}
-                                >
-                                    <i className="bi bi-calendar-month me-1"></i> Bulan Ini
-                                </button>
-                            </OverlayTrigger>
-                            <OverlayTrigger placement="top" overlay={<Tooltip>Tampilkan data tahun ini</Tooltip>}>
-                                <button
-                                    type="button"
-                                    className={`btn btn-sm ${activeQuickDate === "thisYear" ? "btn-primary" : "btn-outline-primary"}`}
-                                    onClick={() => handleQuickDate("thisYear")}
-                                >
-                                    <i className="bi bi-calendar-range me-1"></i> Tahun Ini
-                                </button>
-                            </OverlayTrigger>
-                        </div>
-                    </div>
-                    
-                    <AdvancedFilters
-                        filters={filters}
-                        setFilters={setFilters}
-                        selectedUserIds={selectedUserIds}
-                        setSelectedUserIds={setSelectedUserIds}
-                        showDivision={false}
-                        showPeriode={true}
-                        showUser={true}
-                        showSumberMagang={true}
-                        role="supervisor"
-                    />
+            {/* Unified Filter Bar */}
+            <FilterBar
+                presets={DATE_PRESETS_ADMIN}
+                activePreset={activePreset}
+                onPresetSelect={handleQuickDate}
+                activeChips={activeFilterChips}
+                onReset={handleResetFilters}
+            >
+                <AdvancedFilters
+                    filters={filters}
+                    setFilters={setFilters}
+                    selectedUserIds={selectedUserIds}
+                    setSelectedUserIds={setSelectedUserIds}
+                    onFilterChange={() => setPage(1)}
+                    showDivision={false}
+                    showPeriode={true}
+                    showUser={true}
+                    showSumberMagang={true}
+                    role="supervisor"
+                />
 
-                    <div className="row g-2 g-md-3 mt-2 align-items-end">
-                        <div className="col-6 col-md-2">
-                            <label className="form-label small fw-semibold mb-1">
-                                Tipe Kerja
-                            </label>
-                            <Form.Select
-                                size="sm"
-                                value={filters.work_type}
-                                onChange={(e) =>
-                                    handleFilterChange(
-                                        "work_type",
-                                        e.target.value
-                                    )
-                                }
-                            >
-                                <option value="all">Semua</option>
-                                <option value="onsite">Onsite</option>
-                                <option value="offsite">Offsite</option>
-                            </Form.Select>
-                        </div>
-                        <div className="col-6 col-md-2">
-                            <label className="form-label small fw-semibold mb-1">
-                                Status Kehadiran
-                            </label>
-                            <Form.Select
-                                size="sm"
-                                value={filters.status}
-                                onChange={(e) =>
-                                    handleFilterChange("status", e.target.value)
-                                }
-                            >
-                                <option value="all">Semua</option>
-                                <option value="present">Hadir</option>
-                                <option value="late">Terlambat</option>
-                                <option value="absent">Tidak Hadir</option>
-                            </Form.Select>
-                        </div>
-                        <div className="col-6 col-md-3">
-                            <label className="form-label small fw-semibold mb-1">
-                                Dari Tanggal
-                            </label>
-                            <Form.Control
-                                size="sm"
-                                type="date"
-                                value={filters.date_from}
-                                onChange={(e) =>
-                                    handleFilterChange(
-                                        "date_from",
-                                        e.target.value
-                                    )
-                                }
-                            />
-                        </div>
-                        <div className="col-6 col-md-3">
-                            <label className="form-label small fw-semibold mb-1">
-                                Sampai Tanggal
-                            </label>
-                            <Form.Control
-                                size="sm"
-                                type="date"
-                                value={filters.date_to}
-                                onChange={(e) =>
-                                    handleFilterChange(
-                                        "date_to",
-                                        e.target.value
-                                    )
-                                }
-                            />
-                        </div>
-                        <div className="col-12 col-md-2">
-                            <Button
-                                variant="outline-danger"
-                                size="sm"
-                                className="w-100"
-                                onClick={handleResetFilters}
-                            >
-                                <i className="bi bi-arrow-counterclockwise" aria-hidden="true"></i>
-                                Reset Filter
-                            </Button>
-                        </div>
+                <div className="row g-2 align-items-end">
+                    <div className="col-12 col-md-3">
+                        <label
+                            htmlFor="sup-att-search"
+                            className="form-label small fw-semibold mb-1"
+                        >
+                            Cari Anggota
+                        </label>
+                        <Form.Control
+                            id="sup-att-search"
+                            size="sm"
+                            type="text"
+                            placeholder="Nama, NIP, email..."
+                            value={searchTerm}
+                            onChange={(e) => {
+                                setSearchTerm(e.target.value);
+                                setPage(1);
+                            }}
+                        />
+                    </div>
+                    <div className="col-6 col-md-2">
+                        <label
+                            htmlFor="sup-att-worktype"
+                            className="form-label small fw-semibold mb-1"
+                        >
+                            Tipe Kerja
+                        </label>
+                        <Form.Select
+                            id="sup-att-worktype"
+                            size="sm"
+                            value={filters.work_type}
+                            onChange={(e) =>
+                                handleFilterChange("work_type", e.target.value)
+                            }
+                        >
+                            <option value="all">Semua Tipe</option>
+                            <option value="onsite">Onsite</option>
+                            <option value="offsite">Offsite</option>
+                        </Form.Select>
+                    </div>
+                    <div className="col-6 col-md-2">
+                        <label
+                            htmlFor="sup-att-status"
+                            className="form-label small fw-semibold mb-1"
+                        >
+                            Status Kehadiran
+                        </label>
+                        <Form.Select
+                            id="sup-att-status"
+                            size="sm"
+                            value={filters.status}
+                            onChange={(e) =>
+                                handleFilterChange("status", e.target.value)
+                            }
+                        >
+                            <option value="all">Semua Status</option>
+                            <option value="present">Hadir</option>
+                            <option value="late">Terlambat</option>
+                            <option value="no_checkout">Tidak Checkout</option>
+                            <option value="absent">Tidak Hadir</option>
+                            <option value="holiday">Hari Libur</option>
+                        </Form.Select>
+                    </div>
+                    <div className="col-6 col-md-2">
+                        <label
+                            htmlFor="sup-att-from"
+                            className="form-label small fw-semibold mb-1"
+                        >
+                            Dari Tanggal
+                        </label>
+                        <Form.Control
+                            id="sup-att-from"
+                            size="sm"
+                            type="date"
+                            value={filters.date_from}
+                            onChange={(e) =>
+                                handleFilterChange("date_from", e.target.value)
+                            }
+                        />
+                    </div>
+                    <div className="col-6 col-md-3">
+                        <label
+                            htmlFor="sup-att-to"
+                            className="form-label small fw-semibold mb-1"
+                        >
+                            Sampai Tanggal
+                        </label>
+                        <Form.Control
+                            id="sup-att-to"
+                            size="sm"
+                            type="date"
+                            value={filters.date_to}
+                            min={filters.date_from || undefined}
+                            onChange={(e) =>
+                                handleFilterChange("date_to", e.target.value)
+                            }
+                        />
                     </div>
                 </div>
-            </div>
+            </FilterBar>
 
             {/* Table */}
             <div className="card border-0 shadow-sm">
@@ -603,22 +654,22 @@ const Attendance = () => {
                             </p>
                         </div>
                     ) : attendances.length === 0 ? (
-                        <div className="text-center py-5">
-                            <i className="bi bi-inbox display-1 text-muted"></i>
-                            <p className="text-muted mt-3">
-                                Tidak ada data presensi
+                        <div className="text-center py-5 px-3">
+                            <i className="bi bi-inbox display-1 text-muted opacity-50"></i>
+                            <p className="text-muted mt-3 mb-2">
+                                {activeFilterChips.length > 0
+                                    ? "Tidak ada data presensi yang sesuai dengan filter."
+                                    : "Belum ada data presensi."}
                             </p>
-                            {(filters.user_name ||
-                                filters.date_from ||
-                                filters.date_to) && (
-                                    <Button
-                                        variant="outline-primary"
-                                        size="sm"
-                                        onClick={handleResetFilters}
-                                    >
-                                        Reset Filter
-                                    </Button>
-                                )}
+                            {activeFilterChips.length > 0 && (
+                                <Button
+                                    variant="outline-primary"
+                                    size="sm"
+                                    onClick={handleResetFilters}
+                                >
+                                    Reset Filter
+                                </Button>
+                            )}
                         </div>
                     ) : (
                         <>
@@ -626,6 +677,7 @@ const Attendance = () => {
                                 <table className="table table-hover align-middle mb-0">
                                     <thead className="table-light">
                                         <tr>
+                                            <th className="text-center" style={{ width: "54px" }}>No</th>
                                             <th>Karyawan</th>
                                             <th>Tanggal</th>
                                             <th>Waktu</th>
@@ -638,12 +690,26 @@ const Attendance = () => {
                                         </tr>
                                     </thead>
                                     <tbody>
-                                        {attendances.map((attendance) => {
+                                        {attendances.map((attendance, idx) => {
+                                            const rowNum = getRowNumber(
+                                                page,
+                                                pagination?.limit || 20,
+                                                idx,
+                                            );
                                             const statusBadge = getStatusBadge(
                                                 attendance.status
                                             );
                                             return (
-                                                <tr key={attendance.id}>
+                                                <tr
+                                                    key={attendance.id}
+                                                    className="history-clickable-row"
+                                                    onClick={() => handleShowDetail(attendance)}
+                                                >
+                                                    <td className="text-center">
+                                                        <span className="history-row-num">
+                                                            {rowNum}
+                                                        </span>
+                                                    </td>
                                                     <td>
                                                         <div className="d-flex align-items-center">
                                                             <img
@@ -689,23 +755,15 @@ const Attendance = () => {
                                                             </div>
                                                         </div>
                                                     </td>
-                                                    <td>
-                                                        <div>
-                                                            <div className="fw-semibold">
-                                                                {new Date(
-                                                                    attendance.date
-                                                                ).toLocaleDateString(
-                                                                    "id-ID",
-                                                                    {
-                                                                        weekday:
-                                                                            "short",
-                                                                        day: "2-digit",
-                                                                        month: "short",
-                                                                        year: "numeric",
-                                                                    }
-                                                                )}
-                                                            </div>
+                                                    <td className="text-nowrap">
+                                                        <div className="history-date-dmy">
+                                                            {formatDateDMY(attendance.date)}
                                                         </div>
+                                                        {attendance.date && (
+                                                            <div className="history-date-day">
+                                                                {getWeekdayLabel(attendance.date)}
+                                                            </div>
+                                                        )}
                                                     </td>
                                                     <td>
                                                         <div>
@@ -792,8 +850,12 @@ const Attendance = () => {
                                                             {statusBadge.text}
                                                         </Badge>
                                                     </td>
-                                                    <td className="text-center">
+                                                    <td
+                                                        className="text-center"
+                                                        onClick={(e) => e.stopPropagation()}
+                                                    >
                                                         <Button
+                                                            type="button"
                                                             variant="outline-primary"
                                                             size="sm"
                                                             onClick={() =>
@@ -815,7 +877,12 @@ const Attendance = () => {
 
                             {/* Mobile Card List (Zero Horizontal Scroll on Phone) */}
                             <div className="attendance-mobile-list d-md-none">
-                                {attendances.map((attendance) => {
+                                {attendances.map((attendance, idx) => {
+                                    const rowNum = getRowNumber(
+                                        page,
+                                        pagination?.limit || 20,
+                                        idx,
+                                    );
                                     const statusBadge = getStatusBadge(
                                         attendance.status
                                     );
@@ -826,6 +893,9 @@ const Attendance = () => {
                                         >
                                             <div className="d-flex justify-content-between align-items-start gap-2 mb-2">
                                                 <div className="d-flex align-items-center gap-2 min-w-0">
+                                                    <span className="history-row-num">
+                                                        #{rowNum}
+                                                    </span>
                                                     <img
                                                         src={getAvatarUrl(
                                                             attendance.user
@@ -847,16 +917,10 @@ const Attendance = () => {
                                                         <div className="fw-semibold text-truncate">
                                                             {attendance.user?.name || "-"}
                                                         </div>
-                                                        <small className="text-muted">
-                                                            {new Date(
-                                                                attendance.date
-                                                            ).toLocaleDateString("id-ID", {
-                                                                weekday: "short",
-                                                                day: "2-digit",
-                                                                month: "short",
-                                                                year: "numeric",
-                                                            })}
-                                                        </small>
+                                                        <div className="history-date-dmy small text-muted">
+                                                            {formatDateDMY(attendance.date)}
+                                                            {attendance.date && ` · ${getWeekdayLabel(attendance.date, true)}`}
+                                                        </div>
                                                     </div>
                                                 </div>
                                                 <Badge bg={statusBadge.bg}>
@@ -900,113 +964,17 @@ const Attendance = () => {
                                 })}
                             </div>
 
-                            {/* Pagination */}
-                            {pagination && pagination.total_pages > 1 && (
-                                <div className="d-flex flex-wrap justify-content-between align-items-center gap-2 px-3 py-3 border-top">
-                                    <div className="text-muted small">
-                                        Menampilkan{" "}
-                                        {(page - 1) * pagination.limit + 1} -{" "}
-                                        {Math.min(
-                                            page * pagination.limit,
-                                            pagination.total_records
-                                        )}{" "}
-                                        dari {pagination.total_records} data
-                                    </div>
-                                    <nav>
-                                        <ul className="pagination mb-0">
-                                            <li
-                                                className={`page-item ${!pagination.has_prev
-                                                        ? "disabled"
-                                                        : ""
-                                                    }`}
-                                            >
-                                                <button
-                                                    className="page-link"
-                                                    onClick={() =>
-                                                        setPage(page - 1)
-                                                    }
-                                                    disabled={
-                                                        !pagination.has_prev
-                                                    }
-                                                >
-                                                    <i className="bi bi-chevron-left"></i>
-                                                </button>
-                                            </li>
-
-                                            {/* Page Numbers */}
-                                            {Array.from(
-                                                {
-                                                    length: Math.min(
-                                                        5,
-                                                        pagination.total_pages
-                                                    ),
-                                                },
-                                                (_, i) => {
-                                                    let pageNum;
-                                                    if (
-                                                        pagination.total_pages <=
-                                                        5
-                                                    ) {
-                                                        pageNum = i + 1;
-                                                    } else if (page <= 3) {
-                                                        pageNum = i + 1;
-                                                    } else if (
-                                                        page >=
-                                                        pagination.total_pages -
-                                                        2
-                                                    ) {
-                                                        pageNum =
-                                                            pagination.total_pages -
-                                                            4 +
-                                                            i;
-                                                    } else {
-                                                        pageNum = page - 2 + i;
-                                                    }
-
-                                                    return (
-                                                        <li
-                                                            key={pageNum}
-                                                            className={`page-item ${page === pageNum
-                                                                    ? "active"
-                                                                    : ""
-                                                                }`}
-                                                        >
-                                                            <button
-                                                                className="page-link"
-                                                                onClick={() =>
-                                                                    setPage(
-                                                                        pageNum
-                                                                    )
-                                                                }
-                                                            >
-                                                                {pageNum}
-                                                            </button>
-                                                        </li>
-                                                    );
-                                                }
-                                            )}
-
-                                            <li
-                                                className={`page-item ${!pagination.has_next
-                                                        ? "disabled"
-                                                        : ""
-                                                    }`}
-                                            >
-                                                <button
-                                                    className="page-link"
-                                                    onClick={() =>
-                                                        setPage(page + 1)
-                                                    }
-                                                    disabled={
-                                                        !pagination.has_next
-                                                    }
-                                                >
-                                                    <i className="bi bi-chevron-right"></i>
-                                                </button>
-                                            </li>
-                                        </ul>
-                                    </nav>
-                                </div>
+                            {/* Unified Pagination */}
+                            {pagination && pagination.total_records > 0 && (
+                                <HistoryPagination
+                                    page={page}
+                                    totalPages={pagination.total_pages}
+                                    totalRecords={pagination.total_records}
+                                    limit={pagination.limit || 20}
+                                    onPageChange={setPage}
+                                    itemLabel="presensi"
+                                    ariaLabel="Navigasi halaman riwayat presensi tim"
+                                />
                             )}
                         </>
                     )}

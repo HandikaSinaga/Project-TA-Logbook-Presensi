@@ -32,9 +32,12 @@ const normalizeAttDateStr = (val) => {
     return ATT_DATE_RE.test(str) ? str : null;
 };
 
-const buildAttDateWhere = ({ date_from, date_to, date, month, year }) => {
-    const fromStr = normalizeAttDateStr(date_from);
-    const toStr = normalizeAttDateStr(date_to);
+const buildAttDateWhere = ({ date_from, date_to, start_date, end_date, date, month, year }) => {
+    let fromStr = normalizeAttDateStr(date_from || start_date);
+    let toStr = normalizeAttDateStr(date_to || end_date);
+    if (fromStr && toStr && fromStr > toStr) {
+        [fromStr, toStr] = [toStr, fromStr];
+    }
     if (fromStr || toStr) {
         const filter = {};
         if (fromStr) filter[Op.gte] = fromStr;
@@ -83,15 +86,20 @@ class AttendanceController {
             // Priority: date_from/date_to over month/year (DATEONLY string-safe)
             let backfillStart = null;
             let backfillEnd = null;
-            if (date_from || date_to) {
+            let normFrom = normalizeAttDateStr(date_from);
+            let normTo = normalizeAttDateStr(date_to);
+            if (normFrom && normTo && normFrom > normTo) {
+                [normFrom, normTo] = [normTo, normFrom];
+            }
+            if (normFrom || normTo) {
                 baseWhere.date = {};
-                if (date_from) {
-                    baseWhere.date[Op.gte] = date_from;
-                    backfillStart = new Date(`${date_from}T00:00:00`);
+                if (normFrom) {
+                    baseWhere.date[Op.gte] = normFrom;
+                    backfillStart = new Date(`${normFrom}T00:00:00`);
                 }
-                if (date_to) {
-                    baseWhere.date[Op.lte] = date_to;
-                    backfillEnd = new Date(`${date_to}T23:59:59`);
+                if (normTo) {
+                    baseWhere.date[Op.lte] = normTo;
+                    backfillEnd = new Date(`${normTo}T23:59:59`);
                 } else {
                     backfillEnd = new Date();
                 }
@@ -803,8 +811,9 @@ class AttendanceController {
 
             if (userIdsList.length > 0) {
                 whereClause.user_id = { [Op.in]: userIdsList };
-            } else if (search && search.trim() !== "") {
-                // Server-side search for user name, email, NIP
+            }
+            if (search && search.trim() !== "") {
+                // Server-side search for user name, email, NIP (works alongside user_ids)
                 const searchTerm = `%${search.trim()}%`;
                 userWhereClause[Op.or] = [
                     { name: { [Op.like]: searchTerm } },
@@ -833,9 +842,10 @@ class AttendanceController {
             // Base where (for accurate aggregated stats across ALL pages)
             const statsBaseWhere = { ...whereClause };
 
-            // Filter by work type
+            // Filter by work type (only actual check-ins, matching stats.onsite/offsite)
             if (work_type && work_type !== "all") {
                 whereClause.work_type = work_type;
+                whereClause.check_in_time = { [Op.ne]: null };
             }
 
             // Filter by status
@@ -856,6 +866,14 @@ class AttendanceController {
                             ? { [Op.and]: [whereClause.date, { [Op.notIn]: holidayDates }] }
                             : { [Op.notIn]: holidayDates };
                     }
+                } else if (status === "no_checkout") {
+                    const todayStr = formatDateToString(getTodayJakarta());
+                    whereClause.check_in_time = { [Op.ne]: null };
+                    whereClause.check_out_time = { [Op.is]: null };
+                    whereClause.status = { [Op.in]: ["present", "late"] };
+                    whereClause.date = whereClause.date
+                        ? { [Op.and]: [whereClause.date, { [Op.lt]: todayStr }] }
+                        : { [Op.lt]: todayStr };
                 } else {
                     whereClause.status = status;
                 }
@@ -1099,8 +1117,9 @@ class AttendanceController {
 
             if (userIdsList.length > 0) {
                 whereClause.user_id = { [Op.in]: userIdsList };
-            } else if (search && search.trim() !== "") {
-                // Server-side search for user name, email, NIP
+            }
+            if (search && search.trim() !== "") {
+                // Server-side search for user name, email, NIP (works alongside user_ids)
                 const searchTerm = `%${search.trim()}%`;
                 userWhereClause[Op.or] = [
                     { name: { [Op.like]: searchTerm } },
@@ -1153,6 +1172,14 @@ class AttendanceController {
                             ? { [Op.and]: [whereClause.date, { [Op.notIn]: holidayDates }] }
                             : { [Op.notIn]: holidayDates };
                     }
+                } else if (status === "no_checkout") {
+                    const todayStr = formatDateToString(getTodayJakarta());
+                    whereClause.check_in_time = { [Op.ne]: null };
+                    whereClause.check_out_time = { [Op.is]: null };
+                    whereClause.status = { [Op.in]: ["present", "late"] };
+                    whereClause.date = whereClause.date
+                        ? { [Op.and]: [whereClause.date, { [Op.lt]: todayStr }] }
+                        : { [Op.lt]: todayStr };
                 } else {
                     whereClause.status = status;
                 }
@@ -1160,6 +1187,7 @@ class AttendanceController {
 
             if (work_type && work_type !== "all") {
                 whereClause.work_type = work_type;
+                whereClause.check_in_time = { [Op.ne]: null };
             }
 
             const hasUserFilter = Object.keys(userWhereClause).length > 0;

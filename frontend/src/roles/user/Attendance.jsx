@@ -4,11 +4,25 @@ import axiosInstance from "../../utils/axiosInstance";
 import toast from "react-hot-toast";
 import { getImageUrl } from "../../utils/Constant";
 import { parseModuleDeepLink } from "../../utils/calendarDeepLink";
+import {
+    DATE_PRESETS_USER,
+    getDatePresetRange,
+    detectDatePreset,
+    normalizeDateBounds,
+    formatShortDateRange,
+} from "../../utils/filterUtils";
+import {
+    formatDateDMY,
+    formatDateDMYWithDay,
+    getWeekdayLabel,
+    getRowNumber,
+} from "../../utils/dateUtils";
 import AttendanceDetailModal from "../../components/AttendanceDetailModal";
 import LiveCameraCapture from "../../components/attendance/LiveCameraCapture";
+import HistoryPagination from "../../components/common/HistoryPagination";
 
 const Attendance = () => {
-    const [searchParams] = useSearchParams();
+    const [searchParams, setSearchParams] = useSearchParams();
     const initialDeepLink = parseModuleDeepLink(searchParams, [
         "present",
         "late",
@@ -456,21 +470,7 @@ const Attendance = () => {
     };
 
     const applyDatePreset = (preset) => {
-        const now = new Date();
-        let from = "";
-        let to = "";
-        if (preset === "7d") {
-            const start = new Date(now);
-            start.setDate(now.getDate() - 6);
-            from = toLocalDateStr(start);
-            to = toLocalDateStr(now);
-        } else if (preset === "this_month") {
-            from = toLocalDateStr(new Date(now.getFullYear(), now.getMonth(), 1));
-            to = toLocalDateStr(now);
-        } else if (preset === "last_month") {
-            from = toLocalDateStr(new Date(now.getFullYear(), now.getMonth() - 1, 1));
-            to = toLocalDateStr(new Date(now.getFullYear(), now.getMonth(), 0));
-        }
+        const { from, to } = getDatePresetRange(preset);
         setActivePreset(preset);
         setFilterDateFrom(from);
         setFilterDateTo(to);
@@ -484,28 +484,24 @@ const Attendance = () => {
         setFilterDateTo("");
         setActivePreset("all");
         setPage(1);
+        if (searchParams.toString()) {
+            setSearchParams({}, { replace: true });
+        }
         toast.success("Filter direset", { id: "history-filter-reset" });
     };
 
+    const detectedPreset = detectDatePreset(
+        filterDateFrom,
+        filterDateTo,
+        DATE_PRESETS_USER,
+    );
+
     const formatShortDateParts = (dateStr) => {
         if (!dateStr) return { dayShort: "-", dayFull: "-", dateText: "-" };
-        const clean = String(dateStr).slice(0, 10);
-        const parts = clean.split("-").map(Number);
-        const d =
-            parts.length === 3 && !parts.some(Number.isNaN)
-                ? new Date(parts[0], parts[1] - 1, parts[2])
-                : new Date(dateStr);
-        if (Number.isNaN(d.getTime())) {
-            return { dayShort: "-", dayFull: "-", dateText: clean };
-        }
         return {
-            dayShort: d.toLocaleDateString("id-ID", { weekday: "short" }),
-            dayFull: d.toLocaleDateString("id-ID", { weekday: "long" }),
-            dateText: d.toLocaleDateString("id-ID", {
-                day: "2-digit",
-                month: "short",
-                year: "numeric",
-            }),
+            dayShort: getWeekdayLabel(dateStr, true) || "-",
+            dayFull: getWeekdayLabel(dateStr, false) || "-",
+            dateText: formatDateDMY(dateStr),
         };
     };
 
@@ -913,15 +909,7 @@ const Attendance = () => {
         }
     };
 
-    const formatDate = (date) => {
-        if (!date) return "-";
-        return new Date(date).toLocaleDateString("id-ID", {
-            weekday: "long",
-            year: "numeric",
-            month: "long",
-            day: "numeric",
-        });
-    };
+    const formatDate = (date) => formatDateDMYWithDay(date);
 
     const formatTime = (time) => {
         if (!time) return "-";
@@ -1931,23 +1919,22 @@ const Attendance = () => {
                     {/* Row A: Quick Date Presets */}
                     <div className="d-flex flex-wrap justify-content-between align-items-center gap-2">
                         <div className="history-preset-group" role="group" aria-label="Filter cepat periode">
-                            {[
-                                { id: "all", label: "Semua" },
-                                { id: "7d", label: "7 Hari" },
-                                { id: "this_month", label: "Bulan Ini" },
-                                { id: "last_month", label: "Bulan Lalu" },
-                            ].map((preset) => (
-                                <button
-                                    key={preset.id}
-                                    type="button"
-                                    className={`history-preset-btn ${
-                                        activePreset === preset.id ? "is-active" : ""
-                                    }`}
-                                    onClick={() => applyDatePreset(preset.id)}
-                                >
-                                    {preset.label}
-                                </button>
-                            ))}
+                            {DATE_PRESETS_USER.map((preset) => {
+                                const isActive = detectedPreset === preset.id;
+                                return (
+                                    <button
+                                        key={preset.id}
+                                        type="button"
+                                        className={`history-preset-btn ${
+                                            isActive ? "is-active" : ""
+                                        }`}
+                                        aria-pressed={isActive}
+                                        onClick={() => applyDatePreset(preset.id)}
+                                    >
+                                        {preset.label}
+                                    </button>
+                                );
+                            })}
                         </div>
 
                         {hasActiveFilters && (
@@ -2057,7 +2044,14 @@ const Attendance = () => {
                                     className="form-control form-control-sm dashboard-compact-input"
                                     value={filterDateFrom}
                                     onChange={(e) => {
-                                        setFilterDateFrom(e.target.value);
+                                        const { from, to } = normalizeDateBounds(
+                                            "from",
+                                            e.target.value,
+                                            filterDateFrom,
+                                            filterDateTo,
+                                        );
+                                        setFilterDateFrom(from);
+                                        setFilterDateTo(to);
                                         setActivePreset("custom");
                                         setPage(1);
                                     }}
@@ -2071,8 +2065,16 @@ const Attendance = () => {
                                     type="date"
                                     className="form-control form-control-sm dashboard-compact-input"
                                     value={filterDateTo}
+                                    min={filterDateFrom || undefined}
                                     onChange={(e) => {
-                                        setFilterDateTo(e.target.value);
+                                        const { from, to } = normalizeDateBounds(
+                                            "to",
+                                            e.target.value,
+                                            filterDateFrom,
+                                            filterDateTo,
+                                        );
+                                        setFilterDateFrom(from);
+                                        setFilterDateTo(to);
                                         setActivePreset("custom");
                                         setPage(1);
                                     }}
@@ -2080,6 +2082,79 @@ const Attendance = () => {
                             </div>
                         </div>
                     </div>
+
+                    {/* Removable Active Filter Chips */}
+                    {hasActiveFilters && (() => {
+                        const chips = [];
+                        if (filterWorkType !== "all") {
+                            chips.push({
+                                key: "work_type",
+                                label: `Tipe: ${filterWorkType === "onsite" ? "Onsite" : "Offsite"}`,
+                                onRemove: () => {
+                                    setFilterWorkType("all");
+                                    setPage(1);
+                                },
+                            });
+                        }
+                        if (filterStatus !== "all") {
+                            const stMap = {
+                                present: "Tepat Waktu",
+                                late: "Terlambat",
+                                no_checkout: "Tidak Checkout",
+                                absent: "Tidak Hadir",
+                                holiday: "Hari Libur",
+                            };
+                            chips.push({
+                                key: "status",
+                                label: `Status: ${stMap[filterStatus] || filterStatus}`,
+                                onRemove: () => {
+                                    setFilterStatus("all");
+                                    setPage(1);
+                                },
+                            });
+                        }
+                        if (filterDateFrom || filterDateTo) {
+                            chips.push({
+                                key: "date",
+                                label: `Tanggal: ${formatShortDateRange(filterDateFrom, filterDateTo)}`,
+                                onRemove: () => applyDatePreset("all"),
+                            });
+                        }
+                        if (chips.length === 0) return null;
+                        return (
+                            <div
+                                className="filter-chips-bar pt-2"
+                                role="region"
+                                aria-label="Filter yang sedang aktif"
+                            >
+                                <span className="filter-chips-label">
+                                    <i
+                                        className="bi bi-funnel-fill me-1 text-primary"
+                                        aria-hidden="true"
+                                    />
+                                    Aktif ({chips.length}):
+                                </span>
+                                <div className="d-flex flex-wrap gap-1 flex-grow-1">
+                                    {chips.map((chip) => (
+                                        <span key={chip.key} className="filter-chip">
+                                            <span className="filter-chip-text">
+                                                {chip.label}
+                                            </span>
+                                            <button
+                                                type="button"
+                                                className="filter-chip-remove"
+                                                onClick={chip.onRemove}
+                                                aria-label={`Hapus filter ${chip.label}`}
+                                                title={`Hapus ${chip.label}`}
+                                            >
+                                                <i className="bi bi-x" aria-hidden="true" />
+                                            </button>
+                                        </span>
+                                    ))}
+                                </div>
+                            </div>
+                        );
+                    })()}
                 </div>
 
                 <div className="card-body p-0">
@@ -2118,6 +2193,7 @@ const Attendance = () => {
                                 <table className="table table-hover mb-0 align-middle">
                                     <thead>
                                         <tr>
+                                            <th className="text-center" style={{ width: "54px" }}>No</th>
                                             <th>Tanggal</th>
                                             <th>Masuk</th>
                                             <th>Pulang</th>
@@ -2129,6 +2205,7 @@ const Attendance = () => {
                                     </thead>
                                     <tbody>
                                         {filteredHistory.map((item, index) => {
+                                            const rowNum = getRowNumber(page, pagination?.limit || historyLimit, index);
                                             const st = getStatusBadge(item.status);
                                             const dateParts = formatShortDateParts(item.date);
                                             const duration = calculateDuration(
@@ -2154,13 +2231,18 @@ const Attendance = () => {
                                                         setShowDetailModal(true);
                                                     }}
                                                 >
+                                                    <td className="text-center">
+                                                        <span className="history-row-num">
+                                                            {rowNum}
+                                                        </span>
+                                                    </td>
                                                     <td className="text-nowrap">
-                                                        <div className="fw-semibold">
+                                                        <div className="history-date-dmy">
                                                             {dateParts.dateText}
                                                         </div>
-                                                        <small className="text-muted">
+                                                        <div className="history-date-day">
                                                             {dateParts.dayFull}
-                                                        </small>
+                                                        </div>
                                                     </td>
                                                     <td className="text-nowrap">
                                                         <div
@@ -2326,11 +2408,17 @@ const Attendance = () => {
                                                 }
                                             }}
                                         >
-                                            {/* Card Top: Date + Status */}
+                                            {/* Card Top: Row # + Date + Status */}
                                             <div className="d-flex justify-content-between align-items-center gap-2 mb-2">
-                                                <div className="min-w-0">
-                                                    <span className="fw-bold small">
-                                                        {dateParts.dayShort}, {dateParts.dateText}
+                                                <div className="d-flex align-items-center gap-2 min-w-0">
+                                                    <span className="history-row-num">
+                                                        #{getRowNumber(page, pagination?.limit || historyLimit, index)}
+                                                    </span>
+                                                    <span className="history-date-dmy small">
+                                                        {dateParts.dateText}
+                                                        <span className="text-muted fw-normal ms-1">
+                                                            ({dateParts.dayShort})
+                                                        </span>
                                                     </span>
                                                 </div>
                                                 <div className="d-flex align-items-center gap-1 flex-shrink-0">
@@ -2434,101 +2522,15 @@ const Attendance = () => {
 
                     {/* Footer Info & Pagination */}
                     {!historyLoading && pagination && pagination.total_records > 0 && (
-                        <div className="d-flex flex-wrap justify-content-between align-items-center gap-2 px-3 py-3 border-top">
-                            <div className="text-muted small">
-                                Menampilkan{" "}
-                                <strong>
-                                    {(page - 1) * pagination.limit + 1}–
-                                    {Math.min(
-                                        page * pagination.limit,
-                                        pagination.total_records,
-                                    )}
-                                </strong>{" "}
-                                dari <strong>{pagination.total_records}</strong> data
-                            </div>
-                            {pagination.total_pages > 1 && (
-                                <nav aria-label="Navigasi halaman riwayat presensi">
-                                    <ul className="pagination pagination-sm mb-0">
-                                        <li
-                                            className={`page-item ${
-                                                !pagination.has_prev ? "disabled" : ""
-                                            }`}
-                                        >
-                                            <button
-                                                type="button"
-                                                className="page-link"
-                                                onClick={() => setPage(page - 1)}
-                                                disabled={!pagination.has_prev}
-                                                aria-label="Halaman sebelumnya"
-                                            >
-                                                <i className="bi bi-chevron-left" aria-hidden="true"></i>
-                                            </button>
-                                        </li>
-                                        {Array.from(
-                                            {
-                                                length: Math.min(
-                                                    pagination.total_pages,
-                                                    5,
-                                                ),
-                                            },
-                                            (_, i) => {
-                                                let pageNum;
-                                                if (pagination.total_pages <= 5) {
-                                                    pageNum = i + 1;
-                                                } else if (page <= 3) {
-                                                    pageNum = i + 1;
-                                                } else if (
-                                                    page >=
-                                                    pagination.total_pages - 2
-                                                ) {
-                                                    pageNum =
-                                                        pagination.total_pages -
-                                                        4 +
-                                                        i;
-                                                } else {
-                                                    pageNum = page - 2 + i;
-                                                }
-                                                return (
-                                                    <li
-                                                        key={pageNum}
-                                                        className={`page-item ${
-                                                            page === pageNum
-                                                                ? "active"
-                                                                : ""
-                                                        }`}
-                                                    >
-                                                        <button
-                                                            type="button"
-                                                            className="page-link"
-                                                            onClick={() =>
-                                                                setPage(pageNum)
-                                                            }
-                                                        >
-                                                            {pageNum}
-                                                        </button>
-                                                    </li>
-                                                );
-                                            },
-                                        )}
-                                        <li
-                                            className={`page-item ${
-                                                !pagination.has_next ? "disabled" : ""
-                                            }`}
-                                        >
-                                            <button
-                                                type="button"
-                                                className="page-link"
-                                                onClick={() => setPage(page + 1)}
-                                                disabled={!pagination.has_next}
-                                                aria-label="Halaman selanjutnya"
-                                            >
-                                                <i className="bi bi-chevron-right" aria-hidden="true"></i>
-                                            </button>
-                                        </li>
-                                    </ul>
-                                </nav>
-                            )}
-                        </div>
+                        <HistoryPagination
+                            page={page}
+                            totalPages={pagination.total_pages}
+                            totalRecords={pagination.total_records}
+                            limit={pagination.limit || historyLimit}
+                            onPageChange={setPage}
+                            itemLabel="presensi"
+                            ariaLabel="Navigasi halaman riwayat presensi"
+                        />
                     )}
                 </div>
             </div>

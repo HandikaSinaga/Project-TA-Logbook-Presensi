@@ -21,8 +21,11 @@ const normalizeDateStr = (val) => {
 };
 
 const buildDateRange = ({ date_from, date_to, start_date, end_date, month, year }) => {
-    const fromStr = normalizeDateStr(date_from || start_date);
-    const toStr = normalizeDateStr(date_to || end_date);
+    let fromStr = normalizeDateStr(date_from || start_date);
+    let toStr = normalizeDateStr(date_to || end_date);
+    if (fromStr && toStr && fromStr > toStr) {
+        [fromStr, toStr] = [toStr, fromStr];
+    }
 
     if (fromStr || toStr) {
         const filter = {};

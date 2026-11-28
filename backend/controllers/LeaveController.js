@@ -28,8 +28,11 @@ const normalizeLeaveType = (type) => {
 };
 
 const applyOverlapDateFilter = (whereClause, dateFromRaw, dateToRaw) => {
-    const fromStr = normalizeDateStr(dateFromRaw);
-    const toStr = normalizeDateStr(dateToRaw);
+    let fromStr = normalizeDateStr(dateFromRaw);
+    let toStr = normalizeDateStr(dateToRaw);
+    if (fromStr && toStr && fromStr > toStr) {
+        [fromStr, toStr] = [toStr, fromStr];
+    }
     if (fromStr && toStr) {
         whereClause[Op.and] = [
             ...(whereClause[Op.and] || []),
@@ -82,7 +85,7 @@ class LeaveController {
     async getUserLeaves(req, res) {
         try {
             const userId = req.user.id;
-            const { status, date_from, date_to, search, page = 1, limit = 20 } = req.query;
+            const { status, type, date_from, date_to, search, page = 1, limit = 20 } = req.query;
 
             const baseWhere = { user_id: userId };
             applyOverlapDateFilter(baseWhere, date_from, date_to);
@@ -90,6 +93,10 @@ class LeaveController {
             const whereClause = { ...baseWhere };
             if (status && status !== "all") {
                 whereClause.status = status;
+            }
+            const normalizedType = normalizeLeaveType(type);
+            if (normalizedType) {
+                whereClause.type = normalizedType;
             }
             if (search && search.trim() !== "") {
                 const term = `%${search.trim()}%`;
@@ -563,13 +570,16 @@ class LeaveController {
 
             if (userIdsList.length > 0) {
                 whereClause.user_id = { [Op.in]: userIdsList };
-            } else if (search && search.trim() !== "") {
-                // Server-side search for user name, email, NIP
+            }
+            if (search && search.trim() !== "") {
+                // Server-side search across user identity & leave reason/notes
                 const searchTerm = `%${search.trim()}%`;
-                userWhereClause[Op.or] = [
-                    { name: { [Op.like]: searchTerm } },
-                    { email: { [Op.like]: searchTerm } },
-                    { nip: { [Op.like]: searchTerm } },
+                whereClause[Op.or] = [
+                    { reason: { [Op.like]: searchTerm } },
+                    { review_notes: { [Op.like]: searchTerm } },
+                    { "$user.name$": { [Op.like]: searchTerm } },
+                    { "$user.email$": { [Op.like]: searchTerm } },
+                    { "$user.nip$": { [Op.like]: searchTerm } },
                 ];
             }
 
@@ -985,13 +995,16 @@ class LeaveController {
 
             if (userIdsList.length > 0) {
                 whereClause.user_id = { [Op.in]: userIdsList };
-            } else if (search && search.trim() !== "") {
-                // Server-side search for user name, email, NIP
+            }
+            if (search && search.trim() !== "") {
+                // Server-side search across user identity & leave reason/notes
                 const searchTerm = `%${search.trim()}%`;
-                userWhereClause[Op.or] = [
-                    { name: { [Op.like]: searchTerm } },
-                    { email: { [Op.like]: searchTerm } },
-                    { nip: { [Op.like]: searchTerm } },
+                whereClause[Op.or] = [
+                    { reason: { [Op.like]: searchTerm } },
+                    { review_notes: { [Op.like]: searchTerm } },
+                    { "$user.name$": { [Op.like]: searchTerm } },
+                    { "$user.email$": { [Op.like]: searchTerm } },
+                    { "$user.nip$": { [Op.like]: searchTerm } },
                 ];
             }
 
@@ -1018,14 +1031,15 @@ class LeaveController {
                 whereClause.type = normalizedType;
             }
 
+            const hasSearch = Boolean(search && search.trim() !== "");
+            const hasUserFilter = Object.keys(userWhereClause).length > 0;
+            const requireUserJoin = hasUserFilter || hasSearch;
+
             const userIncludeCount = {
                 model: User,
                 as: "user",
-                where:
-                    Object.keys(userWhereClause).length > 0
-                        ? userWhereClause
-                        : undefined,
-                required: Object.keys(userWhereClause).length > 0,
+                where: hasUserFilter ? userWhereClause : undefined,
+                required: requireUserJoin,
                 attributes: [],
             };
 
@@ -1033,10 +1047,8 @@ class LeaveController {
                 {
                     model: User,
                     as: "user",
-                    where:
-                        Object.keys(userWhereClause).length > 0
-                            ? userWhereClause
-                            : undefined,
+                    where: hasUserFilter ? userWhereClause : undefined,
+                    required: requireUserJoin,
                     attributes: [
                         "id",
                         "name",

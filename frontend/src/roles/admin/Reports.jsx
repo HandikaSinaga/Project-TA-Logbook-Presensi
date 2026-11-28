@@ -3,10 +3,25 @@ import axiosInstance from "../../utils/axiosInstance";
 import {
     getJakartaDate,
     getJakartaFirstDayOfMonth,
+    formatDateDMY,
+    getWeekdayLabel,
 } from "../../utils/dateUtils";
+import {
+    getDatePresetRange,
+    detectDatePreset,
+    normalizeDateBounds,
+} from "../../utils/filterUtils";
 import toast from "react-hot-toast";
 import { OverlayTrigger, Tooltip, Spinner } from "react-bootstrap";
 import AdvancedFilters from "../../components/common/AdvancedFilters";
+
+const REPORT_DATE_PRESETS = [
+    { id: "today", label: "Hari Ini" },
+    { id: "thisWeek", label: "Minggu Ini" },
+    { id: "thisMonth", label: "Bulan Ini" },
+    { id: "lastMonth", label: "Bulan Lalu" },
+    { id: "thisYear", label: "Tahun Ini" },
+];
 
 const AdminReports = () => {
     const [loading, setLoading] = useState(false);
@@ -133,42 +148,11 @@ const AdminReports = () => {
     };
 
     const handleQuickDate = (type) => {
-        const today = new Date();
-        let startDate, endDate;
-
-        switch (type) {
-            case "today":
-                startDate = endDate = new Date();
-                break;
-            case "thisWeek": {
-                const dayOfWeek = today.getDay();
-                const diffToMonday = dayOfWeek === 0 ? -6 : 1 - dayOfWeek;
-                startDate = new Date(today);
-                startDate.setDate(today.getDate() + diffToMonday);
-                endDate = new Date(startDate);
-                endDate.setDate(startDate.getDate() + 6);
-                break;
-            }
-            case "thisMonth":
-                startDate = new Date(today.getFullYear(), today.getMonth(), 1);
-                endDate = new Date(
-                    today.getFullYear(),
-                    today.getMonth() + 1,
-                    0
-                );
-                break;
-            case "thisYear":
-                startDate = new Date(today.getFullYear(), 0, 1);
-                endDate = new Date(today.getFullYear(), 11, 31);
-                break;
-            default:
-                return;
-        }
-
+        const { from, to } = getDatePresetRange(type);
         const nextFilters = {
             ...filters,
-            start_date: getJakartaDate(startDate),
-            end_date: getJakartaDate(endDate),
+            start_date: from,
+            end_date: to,
         };
         setFilters(nextFilters);
         setActiveQuickDate(type);
@@ -176,6 +160,12 @@ const AdminReports = () => {
             generateReport(nextFilters);
         }
     };
+
+    const detectedQuickDate = detectDatePreset(
+        filters.start_date,
+        filters.end_date,
+        REPORT_DATE_PRESETS,
+    );
 
     const resetFilters = () => {
         setFilters({
@@ -562,94 +552,48 @@ const AdminReports = () => {
                 </div>
                 <div className="card-body">
                     {/* Quick Date Actions */}
-                    <div className="mb-4 pb-3 border-bottom">
-                        <label className="form-label fw-bold mb-2">
-                            <i className="bi bi-calendar-check me-2"></i>
-                            Quick Actions
-                        </label>
-                        <div className="d-flex gap-2 flex-wrap">
-                            <OverlayTrigger
-                                placement="top"
-                                overlay={
-                                    <Tooltip>Filter data hari ini</Tooltip>
-                                }
-                            >
-                                <button
-                                    type="button"
-                                    className={`btn btn-sm ${activeQuickDate === "today" ? "btn-primary" : "btn-outline-primary"}`}
-                                    onClick={() => handleQuickDate("today")}
-                                >
-                                    <i className="bi bi-calendar-day me-1"></i>
-                                    Hari Ini
-                                </button>
-                            </OverlayTrigger>
-                            <OverlayTrigger
-                                placement="top"
-                                overlay={
-                                    <Tooltip>
-                                        Filter data minggu ini (Senin-Minggu)
-                                    </Tooltip>
-                                }
-                            >
-                                <button
-                                    type="button"
-                                    className={`btn btn-sm ${activeQuickDate === "thisWeek" ? "btn-primary" : "btn-outline-primary"}`}
-                                    onClick={() => handleQuickDate("thisWeek")}
-                                >
-                                    <i className="bi bi-calendar-week me-1"></i>
-                                    Minggu Ini
-                                </button>
-                            </OverlayTrigger>
-                            <OverlayTrigger
-                                placement="top"
-                                overlay={
-                                    <Tooltip>Filter data bulan ini</Tooltip>
-                                }
-                            >
-                                <button
-                                    type="button"
-                                    className={`btn btn-sm ${activeQuickDate === "thisMonth" ? "btn-primary" : "btn-outline-primary"}`}
-                                    onClick={() => handleQuickDate("thisMonth")}
-                                >
-                                    <i className="bi bi-calendar-month me-1"></i>
-                                    Bulan Ini
-                                </button>
-                            </OverlayTrigger>
-                            <OverlayTrigger
-                                placement="top"
-                                overlay={
-                                    <Tooltip>Filter data tahun ini</Tooltip>
-                                }
-                            >
-                                <button
-                                    type="button"
-                                    className={`btn btn-sm ${activeQuickDate === "thisYear" ? "btn-primary" : "btn-outline-primary"}`}
-                                    onClick={() => handleQuickDate("thisYear")}
-                                >
-                                    <i className="bi bi-calendar3 me-1"></i>
-                                    Tahun Ini
-                                </button>
-                            </OverlayTrigger>
-                            <button
-                                type="button"
-                                className="btn btn-sm btn-outline-danger"
-                                onClick={resetFilters}
-                            >
-                                <i className="bi bi-arrow-counterclockwise me-1"></i>
-                                Reset Filter
-                            </button>
+                    <div className="mb-3 pb-3 border-bottom d-flex flex-wrap justify-content-between align-items-center gap-2">
+                        <div
+                            className="history-preset-group"
+                            role="group"
+                            aria-label="Filter periode cepat laporan"
+                        >
+                            {REPORT_DATE_PRESETS.map((p) => {
+                                const isActive = detectedQuickDate === p.id;
+                                return (
+                                    <button
+                                        key={p.id}
+                                        type="button"
+                                        className={`history-preset-btn ${
+                                            isActive ? "is-active" : ""
+                                        }`}
+                                        aria-pressed={isActive}
+                                        onClick={() => handleQuickDate(p.id)}
+                                    >
+                                        {p.label}
+                                    </button>
+                                );
+                            })}
                         </div>
+                        <button
+                            type="button"
+                            className="btn btn-sm btn-outline-danger"
+                            onClick={resetFilters}
+                        >
+                            <i className="bi bi-arrow-counterclockwise me-1"></i>
+                            Reset Filter
+                        </button>
                     </div>
 
                     {/* Report Type and Date Range */}
-                    <div className="row g-3 mb-3">
+                    <div className="row g-2 mb-3">
                         <div className="col-md-4">
-                            <label className="form-label fw-bold">
-                                <i className="bi bi-file-text me-2"></i>
+                            <label className="form-label small fw-semibold mb-1">
+                                <i className="bi bi-file-text me-1 text-primary"></i>
                                 Jenis Laporan
                             </label>
                             <select
-                                className="form-select"
+                                className="form-select form-select-sm"
                                 value={reportType}
                                 onChange={(e) => {
                                     setReportType(e.target.value);
@@ -662,39 +606,50 @@ const AdminReports = () => {
                                 <option value="summary">Laporan Summary</option>
                             </select>
                         </div>
-                        <div className="col-md-4">
-                            <label className="form-label fw-bold">
-                                <i className="bi bi-calendar-range me-2"></i>
-                                Tanggal Mulai
+                        <div className="col-6 col-md-4">
+                            <label className="form-label small fw-semibold mb-1">
+                                <i className="bi bi-calendar-range me-1 text-primary"></i>
+                                Dari Tanggal
                             </label>
                             <input
                                 type="date"
-                                className="form-control"
+                                className="form-control form-control-sm"
                                 value={filters.start_date}
                                 onChange={(e) => {
                                     setActiveQuickDate("");
-                                    setFilters((prev) => ({
-                                        ...prev,
-                                        start_date: e.target.value,
-                                    }));
+                                    setFilters((prev) => {
+                                        const { from, to } = normalizeDateBounds(
+                                            "from",
+                                            e.target.value,
+                                            prev.start_date,
+                                            prev.end_date,
+                                        );
+                                        return { ...prev, start_date: from, end_date: to };
+                                    });
                                 }}
                             />
                         </div>
-                        <div className="col-md-4">
-                            <label className="form-label fw-bold">
-                                <i className="bi bi-calendar-range me-2"></i>
-                                Tanggal Akhir
+                        <div className="col-6 col-md-4">
+                            <label className="form-label small fw-semibold mb-1">
+                                <i className="bi bi-calendar-range me-1 text-primary"></i>
+                                Sampai Tanggal
                             </label>
                             <input
                                 type="date"
-                                className="form-control"
+                                className="form-control form-control-sm"
                                 value={filters.end_date}
+                                min={filters.start_date || undefined}
                                 onChange={(e) => {
                                     setActiveQuickDate("");
-                                    setFilters((prev) => ({
-                                        ...prev,
-                                        end_date: e.target.value,
-                                    }));
+                                    setFilters((prev) => {
+                                        const { from, to } = normalizeDateBounds(
+                                            "to",
+                                            e.target.value,
+                                            prev.start_date,
+                                            prev.end_date,
+                                        );
+                                        return { ...prev, start_date: from, end_date: to };
+                                    });
                                 }}
                             />
                         </div>
@@ -885,15 +840,10 @@ const AdminReports = () => {
                                         Export Laporan
                                     </h6>
                                     <div className="d-flex flex-wrap gap-2 align-items-center">
-                                        <span className="badge bg-light text-dark border">
-                                            <i className="bi bi-calendar-range me-1"></i>
-                                            {new Date(
-                                                filters.start_date
-                                            ).toLocaleDateString("id-ID")}{" "}
-                                            -{" "}
-                                            {new Date(
-                                                filters.end_date
-                                            ).toLocaleDateString("id-ID")}
+                                        <span className="badge text-bg-light border text-body history-date-dmy">
+                                            <i className="bi bi-calendar-range me-1 text-primary"></i>
+                                            {formatDateDMY(filters.start_date)} s/d{" "}
+                                            {formatDateDMY(filters.end_date)}
                                         </span>
                                         {filters.division_id && (
                                             <span className="badge bg-light text-dark border">
@@ -1118,11 +1068,41 @@ const AdminReports = () => {
                                                                     >
                                                                         No
                                                                     </th>
-                                                                     <th style={{minWidth:"100px"}}>Check In</th>
-                                                                     <th style={{minWidth:"100px"}}>Check Out</th>
-                                                                     <th style={{minWidth:"130px"}}>Tipe Kerja</th>
-                                                                     <th style={{minWidth:"200px"}}>Lokasi Check-In</th>
-                                                                     <th style={{minWidth:"200px"}}>Lokasi Check-Out</th>
+                                                                    <th
+                                                                        style={{
+                                                                            minWidth: "120px",
+                                                                            cursor: "pointer",
+                                                                        }}
+                                                                        onClick={() =>
+                                                                            handleSort("date")
+                                                                        }
+                                                                    >
+                                                                        Tanggal{" "}
+                                                                        {getSortIcon("date")}
+                                                                    </th>
+                                                                    <th
+                                                                        style={{
+                                                                            minWidth: "180px",
+                                                                            cursor: "pointer",
+                                                                        }}
+                                                                        onClick={() =>
+                                                                            handleSort("user.name")
+                                                                        }
+                                                                    >
+                                                                        User{" "}
+                                                                        {getSortIcon("user.name")}
+                                                                    </th>
+                                                                    <th style={{ minWidth: "130px" }}>
+                                                                        Divisi
+                                                                    </th>
+                                                                    <th style={{ minWidth: "120px" }}>
+                                                                        Status
+                                                                    </th>
+                                                                    <th style={{ minWidth: "100px" }}>Check In</th>
+                                                                    <th style={{ minWidth: "100px" }}>Check Out</th>
+                                                                    <th style={{ minWidth: "130px" }}>Tipe Kerja</th>
+                                                                    <th style={{ minWidth: "200px" }}>Lokasi Check-In</th>
+                                                                    <th style={{ minWidth: "200px" }}>Lokasi Check-Out</th>
                                                                 </tr>
                                                             </thead>
                                                             <tbody>
@@ -1149,25 +1129,19 @@ const AdminReports = () => {
                                                                                 }`}
                                                                             >
                                                                                 <td className="text-center">
-                                                                                    {
-                                                                                        globalIndex
-                                                                                    }
+                                                                                    <span className="history-row-num">
+                                                                                        {globalIndex}
+                                                                                    </span>
                                                                                 </td>
                                                                                 <td>
-                                                                                    <small className="text-nowrap">
-                                                                                        {new Date(
-                                                                                            item.date
-                                                                                        ).toLocaleDateString(
-                                                                                            "id-ID",
-                                                                                            {
-                                                                                                weekday:
-                                                                                                    "short",
-                                                                                                year: "numeric",
-                                                                                                month: "short",
-                                                                                                day: "numeric",
-                                                                                            }
-                                                                                        )}
-                                                                                    </small>
+                                                                                    <div className="history-date-dmy small">
+                                                                                        {formatDateDMY(item.date)}
+                                                                                    </div>
+                                                                                    {item.date && (
+                                                                                        <div className="history-date-day">
+                                                                                            {getWeekdayLabel(item.date, true)}
+                                                                                        </div>
+                                                                                    )}
                                                                                 </td>
                                                                                 <td>
                                                                                     <div className="fw-semibold">
@@ -1436,25 +1410,19 @@ const AdminReports = () => {
                                                                                 }`}
                                                                             >
                                                                                 <td className="text-center">
-                                                                                    {
-                                                                                        globalIndex
-                                                                                    }
+                                                                                    <span className="history-row-num">
+                                                                                        {globalIndex}
+                                                                                    </span>
                                                                                 </td>
                                                                                 <td>
-                                                                                    <small className="text-nowrap">
-                                                                                        {new Date(
-                                                                                            item.date
-                                                                                        ).toLocaleDateString(
-                                                                                            "id-ID",
-                                                                                            {
-                                                                                                weekday:
-                                                                                                    "short",
-                                                                                                year: "numeric",
-                                                                                                month: "short",
-                                                                                                day: "numeric",
-                                                                                            }
-                                                                                        )}
-                                                                                    </small>
+                                                                                    <div className="history-date-dmy small">
+                                                                                        {formatDateDMY(item.date)}
+                                                                                    </div>
+                                                                                    {item.date && (
+                                                                                        <div className="history-date-day">
+                                                                                            {getWeekdayLabel(item.date, true)}
+                                                                                        </div>
+                                                                                    )}
                                                                                 </td>
                                                                                 <td>
                                                                                     <div className="fw-semibold">
@@ -1715,41 +1683,29 @@ const AdminReports = () => {
                                                                                 }`}
                                                                             >
                                                                                 <td className="text-center">
-                                                                                    {
-                                                                                        globalIndex
-                                                                                    }
+                                                                                    <span className="history-row-num">
+                                                                                        {globalIndex}
+                                                                                    </span>
                                                                                 </td>
                                                                                 <td>
-                                                                                    <small className="text-nowrap">
-                                                                                        {new Date(
-                                                                                            item.start_date
-                                                                                        ).toLocaleDateString(
-                                                                                            "id-ID",
-                                                                                            {
-                                                                                                weekday:
-                                                                                                    "short",
-                                                                                                year: "numeric",
-                                                                                                month: "short",
-                                                                                                day: "numeric",
-                                                                                            }
-                                                                                        )}
-                                                                                    </small>
+                                                                                    <div className="history-date-dmy small">
+                                                                                        {formatDateDMY(item.start_date)}
+                                                                                    </div>
+                                                                                    {item.start_date && (
+                                                                                        <div className="history-date-day">
+                                                                                            {getWeekdayLabel(item.start_date, true)}
+                                                                                        </div>
+                                                                                    )}
                                                                                 </td>
                                                                                 <td>
-                                                                                    <small className="text-nowrap">
-                                                                                        {new Date(
-                                                                                            item.end_date
-                                                                                        ).toLocaleDateString(
-                                                                                            "id-ID",
-                                                                                            {
-                                                                                                weekday:
-                                                                                                    "short",
-                                                                                                year: "numeric",
-                                                                                                month: "short",
-                                                                                                day: "numeric",
-                                                                                            }
-                                                                                        )}
-                                                                                    </small>
+                                                                                    <div className="history-date-dmy small">
+                                                                                        {formatDateDMY(item.end_date)}
+                                                                                    </div>
+                                                                                    {item.end_date && (
+                                                                                        <div className="history-date-day">
+                                                                                            {getWeekdayLabel(item.end_date, true)}
+                                                                                        </div>
+                                                                                    )}
                                                                                 </td>
                                                                                 <td>
                                                                                     <div className="fw-semibold">
@@ -1978,23 +1934,18 @@ const AdminReports = () => {
                                                                     index
                                                                 }`}
                                                             >
-                                                                <td>
-                                                                    {
-                                                                        globalIndex
-                                                                    }
+                                                                <td className="text-center">
+                                                                    <span className="history-row-num">
+                                                                        {globalIndex}
+                                                                    </span>
                                                                 </td>
                                                                 <td>
-                                                                    <small>
-                                                                        {item.date ||
-                                                                        item.start_date
-                                                                            ? new Date(
-                                                                                  item.date ||
-                                                                                      item.start_date
-                                                                              ).toLocaleDateString(
-                                                                                  "id-ID"
-                                                                              )
-                                                                            : "-"}
-                                                                    </small>
+                                                                    <span className="history-date-dmy small">
+                                                                        {formatDateDMY(
+                                                                            item.date ||
+                                                                                item.start_date,
+                                                                        )}
+                                                                    </span>
                                                                 </td>
                                                                 <td>
                                                                     <div>

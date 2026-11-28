@@ -12,11 +12,25 @@ import { getAvatarUrl, getImageUrl } from "../../utils/Constant";
 import {
     getJakartaDate,
     getJakartaFirstDayOfMonth,
+    formatDateDMY,
+    getWeekdayLabel,
+    getRowNumber,
 } from "../../utils/dateUtils";
 import { parseModuleDeepLink } from "../../utils/calendarDeepLink";
+import {
+    DATE_PRESETS_ADMIN,
+    getDatePresetRange,
+    detectDatePreset,
+    normalizeDateBounds,
+    formatShortDateRange,
+    SUMBER_MAGANG_LABELS,
+    useDebounce,
+} from "../../utils/filterUtils";
 import toast from "react-hot-toast";
 import AttendanceDetailModal from "../../components/AttendanceDetailModal";
 import AdvancedFilters from "../../components/common/AdvancedFilters";
+import FilterBar from "../../components/common/FilterBar";
+import HistoryPagination from "../../components/common/HistoryPagination";
 
 const AdminAttendance = () => {
     const [searchParams, setSearchParams] = useSearchParams();
@@ -46,7 +60,8 @@ const AdminAttendance = () => {
         absentPercentage: 0,
         onLeavePercentage: 0,
     });
-    const [activeQuickDate, setActiveQuickDate] = useState("");
+    const [searchTerm, setSearchTerm] = useState("");
+    const debouncedSearch = useDebounce(searchTerm, 320);
 
     // Filters - Default to Bulan Ini, overridden by Calendar/URL deep-link params
     const [filters, setFilters] = useState({
@@ -131,6 +146,7 @@ const AdminAttendance = () => {
 
     useEffect(() => {
         fetchAttendances();
+        // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [
         filters.start_date,
         filters.end_date,
@@ -139,6 +155,7 @@ const AdminAttendance = () => {
         filters.sumber_magang,
         filters.status,
         filters.work_type,
+        debouncedSearch,
         selectedUserIds,
         page,
     ]);
@@ -159,7 +176,8 @@ const AdminAttendance = () => {
                 clearInterval(refreshInterval.current);
             }
         };
-    }, [autoRefresh, filters, selectedUserIds, page]);
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [autoRefresh, filters, debouncedSearch, selectedUserIds, page]);
 
     const fetchDivisions = async () => {
         try {
@@ -198,6 +216,7 @@ const AdminAttendance = () => {
             if (filters.sumber_magang) params.sumber_magang = filters.sumber_magang;
             if (filters.status) params.status = filters.status;
             if (filters.work_type) params.work_type = filters.work_type;
+            if (debouncedSearch.trim()) params.search = debouncedSearch.trim();
             if (selectedUserIds.length > 0) {
                 params.user_ids = selectedUserIds.join(",");
             }
@@ -270,10 +289,20 @@ const AdminAttendance = () => {
     };
 
     const handleFilterChange = (key, value) => {
-        setFilters((prev) => ({ ...prev, [key]: value }));
         if (key === "start_date" || key === "end_date") {
-            setActiveQuickDate("");
+            setFilters((prev) => {
+                const { from, to } = normalizeDateBounds(
+                    key === "start_date" ? "from" : "to",
+                    value,
+                    prev.start_date,
+                    prev.end_date,
+                );
+                return { ...prev, start_date: from, end_date: to };
+            });
+            setPage(1);
+            return;
         }
+        setFilters((prev) => ({ ...prev, [key]: value }));
         if (key !== "search") {
             setPage(1);
         }
@@ -295,7 +324,7 @@ const AdminAttendance = () => {
             work_type: "",
         });
         setSelectedUserIds([]);
-        setActiveQuickDate("");
+        setSearchTerm("");
         setPage(1);
         if (searchParams.toString()) {
             setSearchParams({}, { replace: true });
@@ -316,48 +345,99 @@ const AdminAttendance = () => {
         setPage(1);
     };
 
-    // Quick date filters
+    // Quick date filters (WIB-safe)
     const handleQuickDate = (type) => {
-        const today = new Date();
-        let startDate, endDate;
-
-        switch (type) {
-            case "today":
-                startDate = endDate = new Date();
-                break;
-            case "thisWeek": {
-                const dayOfWeek = today.getDay();
-                const diffToMonday = dayOfWeek === 0 ? -6 : 1 - dayOfWeek;
-                startDate = new Date(today);
-                startDate.setDate(today.getDate() + diffToMonday);
-                endDate = new Date(startDate);
-                endDate.setDate(startDate.getDate() + 6);
-                break;
-            }
-            case "thisMonth":
-                startDate = new Date(today.getFullYear(), today.getMonth(), 1);
-                endDate = new Date(
-                    today.getFullYear(),
-                    today.getMonth() + 1,
-                    0,
-                );
-                break;
-            case "thisYear":
-                startDate = new Date(today.getFullYear(), 0, 1);
-                endDate = new Date(today.getFullYear(), 11, 31);
-                break;
-            default:
-                return;
-        }
-
+        const { from, to } = getDatePresetRange(type);
         setFilters((prev) => ({
             ...prev,
-            start_date: getJakartaDate(startDate),
-            end_date: getJakartaDate(endDate),
+            start_date: from,
+            end_date: to,
         }));
-        setActiveQuickDate(type);
         setPage(1);
     };
+
+    const activePreset = detectDatePreset(
+        filters.start_date,
+        filters.end_date,
+        DATE_PRESETS_ADMIN,
+    );
+
+    const activeFilterChips = (() => {
+        const chips = [];
+        if (filters.division_id) {
+            const d = divisions.find(
+                (x) => Number(x.id) === Number(filters.division_id),
+            );
+            chips.push({
+                key: "division",
+                label: `Divisi: ${d?.name || `#${filters.division_id}`}`,
+                onRemove: () => handleFilterChange("division_id", ""),
+            });
+        }
+        if (filters.periode) {
+            chips.push({
+                key: "periode",
+                label: `Periode: ${filters.periode}`,
+                onRemove: () => handleFilterChange("periode", ""),
+            });
+        }
+        if (filters.sumber_magang) {
+            chips.push({
+                key: "sumber",
+                label: `Sumber: ${SUMBER_MAGANG_LABELS[filters.sumber_magang] || filters.sumber_magang}`,
+                onRemove: () => handleFilterChange("sumber_magang", ""),
+            });
+        }
+        if (selectedUserIds.length > 0) {
+            chips.push({
+                key: "users",
+                label: `User: ${selectedUserIds.length} dipilih`,
+                onRemove: () => {
+                    setSelectedUserIds([]);
+                    setPage(1);
+                },
+            });
+        }
+        if (filters.status) {
+            const statusLabels = {
+                present: "Hadir",
+                late: "Terlambat",
+                no_checkout: "Tidak Checkout",
+                absent: "Tidak Hadir",
+                holiday: "Hari Libur",
+            };
+            chips.push({
+                key: "status",
+                label: `Status: ${statusLabels[filters.status] || filters.status}`,
+                onRemove: () => handleFilterChange("status", ""),
+            });
+        }
+        if (filters.work_type) {
+            chips.push({
+                key: "work_type",
+                label: `Tipe: ${filters.work_type === "onsite" ? "Onsite" : "Offsite"}`,
+                onRemove: () => handleFilterChange("work_type", ""),
+            });
+        }
+        if (searchTerm.trim()) {
+            chips.push({
+                key: "search",
+                label: `Cari: "${searchTerm.trim()}"`,
+                onRemove: () => {
+                    setSearchTerm("");
+                    setPage(1);
+                },
+            });
+        }
+        if (filters.start_date || filters.end_date) {
+            chips.push({
+                key: "date",
+                label: `Tanggal: ${formatShortDateRange(filters.start_date, filters.end_date)}`,
+                onRemove: () => handleQuickDate("all"),
+            });
+        }
+        return chips;
+    })();
 
     const handleViewDetail = (attendance) => {
         setSelectedAttendance(attendance);
@@ -423,14 +503,7 @@ const AdminAttendance = () => {
         );
     };
 
-    const formatDate = (dateString) => {
-        if (!dateString) return "-";
-        return new Date(dateString).toLocaleDateString("id-ID", {
-            year: "numeric",
-            month: "long",
-            day: "numeric",
-        });
-    };
+    const formatDate = (dateString) => formatDateDMY(dateString);
 
     // Pagination component
     const renderPagination = () => {
@@ -680,182 +753,129 @@ const AdminAttendance = () => {
                 </div>
             </div>
 
-            {/* Filters */}
-            <div className="card border-0 shadow-sm mb-4">
-                <div className="card-body">
-                    <div className="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
-                        <h5 className="card-title mb-0 fs-6 fw-bold">
-                            <i className="bi bi-funnel text-primary me-2" aria-hidden="true"></i>
-                            Filter Data
-                        </h5>
-                        <div className="d-flex flex-wrap gap-2">
-                            <OverlayTrigger
-                                placement="top"
-                                overlay={
-                                    <Tooltip>Tampilkan data hari ini</Tooltip>
-                                }
-                            >
-                                <button
-                                    type="button"
-                                    className={`btn btn-sm ${activeQuickDate === "today" ? "btn-primary" : "btn-outline-primary"}`}
-                                    onClick={() => handleQuickDate("today")}
-                                >
-                                    <i className="bi bi-calendar-day me-1"></i>
-                                    Hari Ini
-                                </button>
-                            </OverlayTrigger>
-                            <OverlayTrigger
-                                placement="top"
-                                overlay={
-                                    <Tooltip>
-                                        Tampilkan data minggu ini (Senin -
-                                        Minggu)
-                                    </Tooltip>
-                                }
-                            >
-                                <button
-                                    type="button"
-                                    className={`btn btn-sm ${activeQuickDate === "thisWeek" ? "btn-primary" : "btn-outline-primary"}`}
-                                    onClick={() => handleQuickDate("thisWeek")}
-                                >
-                                    <i className="bi bi-calendar-week me-1"></i>
-                                    Minggu Ini
-                                </button>
-                            </OverlayTrigger>
-                            <OverlayTrigger
-                                placement="top"
-                                overlay={
-                                    <Tooltip>Tampilkan data bulan ini</Tooltip>
-                                }
-                            >
-                                <button
-                                    type="button"
-                                    className={`btn btn-sm ${activeQuickDate === "thisMonth" ? "btn-primary" : "btn-outline-primary"}`}
-                                    onClick={() => handleQuickDate("thisMonth")}
-                                >
-                                    <i className="bi bi-calendar-month me-1"></i>
-                                    Bulan Ini
-                                </button>
-                            </OverlayTrigger>
-                            <OverlayTrigger
-                                placement="top"
-                                overlay={
-                                    <Tooltip>Tampilkan data tahun ini</Tooltip>
-                                }
-                            >
-                                <button
-                                    type="button"
-                                    className={`btn btn-sm ${activeQuickDate === "thisYear" ? "btn-primary" : "btn-outline-primary"}`}
-                                    onClick={() => handleQuickDate("thisYear")}
-                                >
-                                    <i className="bi bi-calendar-range me-1"></i>
-                                    Tahun Ini
-                                </button>
-                            </OverlayTrigger>
-                        </div>
+            {/* Unified Filter Bar */}
+            <FilterBar
+                presets={DATE_PRESETS_ADMIN}
+                activePreset={activePreset}
+                onPresetSelect={handleQuickDate}
+                activeChips={activeFilterChips}
+                onReset={handleResetFilters}
+            >
+                <AdvancedFilters
+                    filters={filters}
+                    setFilters={setFilters}
+                    selectedUserIds={selectedUserIds}
+                    setSelectedUserIds={setSelectedUserIds}
+                    onFilterChange={() => setPage(1)}
+                    showDivision={true}
+                    showPeriode={true}
+                    showUser={true}
+                    showSumberMagang={true}
+                    role="admin"
+                    externalUsers={users}
+                    externalDivisions={divisions}
+                />
+
+                <div className="row g-2 align-items-end">
+                    <div className="col-12 col-md-3">
+                        <label
+                            htmlFor="admin-att-search"
+                            className="form-label small fw-semibold mb-1"
+                        >
+                            Cari Karyawan
+                        </label>
+                        <input
+                            id="admin-att-search"
+                            type="text"
+                            className="form-control form-control-sm"
+                            placeholder="Nama, NIP, email..."
+                            value={searchTerm}
+                            onChange={(e) => {
+                                setSearchTerm(e.target.value);
+                                setPage(1);
+                            }}
+                        />
                     </div>
-
-                    <AdvancedFilters
-                        filters={filters}
-                        setFilters={setFilters}
-                        selectedUserIds={selectedUserIds}
-                        setSelectedUserIds={setSelectedUserIds}
-                        showDivision={true}
-                        showPeriode={true}
-                        showUser={true}
-                        showSumberMagang={true}
-                        role="admin"
-                        externalUsers={users}
-                        externalDivisions={divisions}
-                    />
-
-                    <div className="row g-2 g-md-3 align-items-end mt-2">
-                        <div className="col-6 col-md-3">
-                            <label className="form-label small fw-semibold mb-1">
-                                Tanggal Mulai
-                                <span className="text-danger">*</span>
-                            </label>
-                            <input
-                                type="date"
-                                className="form-control form-control-sm"
-                                value={filters.start_date}
-                                onChange={(e) =>
-                                    handleFilterChange(
-                                        "start_date",
-                                        e.target.value,
-                                    )
-                                }
-                            />
-                        </div>
-                        <div className="col-6 col-md-3">
-                            <label className="form-label small fw-semibold mb-1">
-                                Tanggal Akhir
-                                <span className="text-danger">*</span>
-                            </label>
-                            <input
-                                type="date"
-                                className="form-control form-control-sm"
-                                value={filters.end_date}
-                                onChange={(e) =>
-                                    handleFilterChange(
-                                        "end_date",
-                                        e.target.value,
-                                    )
-                                }
-                                min={filters.start_date}
-                            />
-                        </div>
-                        <div className="col-6 col-md-2">
-                            <label className="form-label small fw-semibold mb-1">
-                                Status Kehadiran
-                            </label>
-                            <select
-                                className="form-select form-select-sm"
-                                value={filters.status}
-                                onChange={(e) =>
-                                    handleFilterChange("status", e.target.value)
-                                }
-                            >
-                                <option value="">Semua Status</option>
-                                <option value="present">Hadir</option>
-                                <option value="late">Terlambat</option>
-                                <option value="absent">Tidak Hadir</option>
-                                <option value="leave">Izin</option>
-                                <option value="sick">Sakit</option>
-                            </select>
-                        </div>
-                        <div className="col-6 col-md-2">
-                            <label className="form-label small fw-semibold mb-1">
-                                Tipe Kerja
-                            </label>
-                            <select
-                                className="form-select form-select-sm"
-                                value={filters.work_type}
-                                onChange={(e) =>
-                                    handleFilterChange(
-                                        "work_type",
-                                        e.target.value,
-                                    )
-                                }
-                            >
-                                <option value="">Semua Tipe</option>
-                                <option value="onsite">Onsite</option>
-                                <option value="offsite">Offsite</option>
-                            </select>
-                        </div>
-                        <div className="col-12 col-md-2">
-                            <button
-                                type="button"
-                                className="btn btn-sm btn-outline-danger w-100"
-                                onClick={handleResetFilters}
-                            >
-                                <i className="bi bi-arrow-counterclockwise" aria-hidden="true"></i>
-                                Reset
-                            </button>
-                        </div>
+                    <div className="col-6 col-md-2">
+                        <label
+                            htmlFor="admin-att-status"
+                            className="form-label small fw-semibold mb-1"
+                        >
+                            Status Kehadiran
+                        </label>
+                        <select
+                            id="admin-att-status"
+                            className="form-select form-select-sm"
+                            value={filters.status}
+                            onChange={(e) =>
+                                handleFilterChange("status", e.target.value)
+                            }
+                        >
+                            <option value="">Semua Status</option>
+                            <option value="present">Hadir</option>
+                            <option value="late">Terlambat</option>
+                            <option value="no_checkout">Tidak Checkout</option>
+                            <option value="absent">Tidak Hadir</option>
+                            <option value="holiday">Hari Libur</option>
+                        </select>
+                    </div>
+                    <div className="col-6 col-md-2">
+                        <label
+                            htmlFor="admin-att-worktype"
+                            className="form-label small fw-semibold mb-1"
+                        >
+                            Tipe Kerja
+                        </label>
+                        <select
+                            id="admin-att-worktype"
+                            className="form-select form-select-sm"
+                            value={filters.work_type}
+                            onChange={(e) =>
+                                handleFilterChange("work_type", e.target.value)
+                            }
+                        >
+                            <option value="">Semua Tipe</option>
+                            <option value="onsite">Onsite</option>
+                            <option value="offsite">Offsite</option>
+                        </select>
+                    </div>
+                    <div className="col-6 col-md-2">
+                        <label
+                            htmlFor="admin-att-start"
+                            className="form-label small fw-semibold mb-1"
+                        >
+                            Dari Tanggal
+                        </label>
+                        <input
+                            id="admin-att-start"
+                            type="date"
+                            className="form-control form-control-sm"
+                            value={filters.start_date}
+                            onChange={(e) =>
+                                handleFilterChange("start_date", e.target.value)
+                            }
+                        />
+                    </div>
+                    <div className="col-6 col-md-3">
+                        <label
+                            htmlFor="admin-att-end"
+                            className="form-label small fw-semibold mb-1"
+                        >
+                            Sampai Tanggal
+                        </label>
+                        <input
+                            id="admin-att-end"
+                            type="date"
+                            className="form-control form-control-sm"
+                            value={filters.end_date}
+                            min={filters.start_date || undefined}
+                            onChange={(e) =>
+                                handleFilterChange("end_date", e.target.value)
+                            }
+                        />
                     </div>
                 </div>
-            </div>
+            </FilterBar>
 
             {/* Content - Table View (Desktop Zebra Table + Mobile Card List) */}
             {viewMode === "table" && (
@@ -865,6 +885,7 @@ const AdminAttendance = () => {
                             <table className="table table-hover align-middle mb-0">
                                 <thead>
                                     <tr>
+                                        <th className="text-center" style={{ width: "54px" }}>No</th>
                                         <th>Karyawan</th>
                                         <th>Divisi</th>
                                         <th>Tanggal</th>
@@ -877,13 +898,27 @@ const AdminAttendance = () => {
                                 </thead>
                                 <tbody>
                                     {attendances.length > 0 ? (
-                                        attendances.map((attendance) => {
+                                        attendances.map((attendance, idx) => {
+                                            const rowNum = getRowNumber(
+                                                page,
+                                                pagination?.limit || 20,
+                                                idx,
+                                            );
                                             const statusBadge = getStatusBadge(
                                                 attendance.status,
                                             );
 
                                             return (
-                                                <tr key={attendance.id}>
+                                                <tr
+                                                    key={attendance.id}
+                                                    className="history-clickable-row"
+                                                    onClick={() => handleViewDetail(attendance)}
+                                                >
+                                                    <td className="text-center">
+                                                        <span className="history-row-num">
+                                                            {rowNum}
+                                                        </span>
+                                                    </td>
                                                     <td>
                                                         <div className="d-flex align-items-center gap-2">
                                                             <img
@@ -932,8 +967,15 @@ const AdminAttendance = () => {
                                                         </span>
                                                     </td>
                                                     <td className="text-nowrap">
-                                                        {formatDate(
-                                                            attendance.date,
+                                                        <div className="history-date-dmy">
+                                                            {formatDate(
+                                                                attendance.date,
+                                                            )}
+                                                        </div>
+                                                        {attendance.date && (
+                                                            <div className="history-date-day">
+                                                                {getWeekdayLabel(attendance.date)}
+                                                            </div>
                                                         )}
                                                     </td>
                                                     <td className="text-nowrap">
@@ -1025,8 +1067,12 @@ const AdminAttendance = () => {
                                                             <span className="text-muted">-</span>
                                                         )}
                                                     </td>
-                                                    <td>
+                                                    <td
+                                                        className="text-center"
+                                                        onClick={(e) => e.stopPropagation()}
+                                                    >
                                                         <button
+                                                            type="button"
                                                             className="btn btn-sm btn-outline-primary"
                                                             onClick={() =>
                                                                 handleViewDetail(
@@ -1044,7 +1090,7 @@ const AdminAttendance = () => {
                                     ) : (
                                         <tr>
                                             <td
-                                                colSpan="8"
+                                                colSpan="9"
                                                 className="text-center py-5"
                                             >
                                                 <div className="text-muted">
@@ -1068,7 +1114,12 @@ const AdminAttendance = () => {
                         {/* Mobile Card List (Zero Horizontal Scroll on Phone) */}
                         <div className="attendance-mobile-list d-md-none">
                             {attendances.length > 0 ? (
-                                attendances.map((attendance) => {
+                                attendances.map((attendance, idx) => {
+                                    const rowNum = getRowNumber(
+                                        page,
+                                        pagination?.limit || 20,
+                                        idx,
+                                    );
                                     const statusBadge = getStatusBadge(
                                         attendance.status,
                                     );
@@ -1079,6 +1130,9 @@ const AdminAttendance = () => {
                                         >
                                             <div className="d-flex justify-content-between align-items-start gap-2 mb-2">
                                                 <div className="d-flex align-items-center gap-2 min-w-0">
+                                                    <span className="history-row-num">
+                                                        #{rowNum}
+                                                    </span>
                                                     <img
                                                         src={getAvatarUrl(
                                                             attendance.user,
@@ -1095,7 +1149,7 @@ const AdminAttendance = () => {
                                                         <div className="fw-semibold text-truncate">
                                                             {attendance.user?.name}
                                                         </div>
-                                                        <small className="text-muted">
+                                                        <small className="history-date-dmy text-muted">
                                                             {attendance.user?.division?.name || "-"} ·{" "}
                                                             {formatDate(attendance.date)}
                                                         </small>
@@ -1155,7 +1209,12 @@ const AdminAttendance = () => {
             {viewMode === "grid" && (
                 <div className="row g-3 mb-4">
                     {attendances.length > 0 ? (
-                        attendances.map((attendance) => {
+                        attendances.map((attendance, idx) => {
+                            const rowNum = getRowNumber(
+                                page,
+                                pagination?.limit || 20,
+                                idx,
+                            );
                             const statusBadge = getStatusBadge(
                                 attendance.status,
                             );
@@ -1179,21 +1238,24 @@ const AdminAttendance = () => {
                                         }
                                     >
                                         <div className="card-body">
-                                            <div className="d-flex align-items-start mb-3">
+                                            <div className="d-flex align-items-start gap-2 mb-3">
+                                                <span className="history-row-num mt-1">
+                                                    #{rowNum}
+                                                </span>
                                                 <img
                                                     src={getAvatarUrl(
                                                         attendance.user,
                                                     )}
                                                     alt={attendance.user?.name}
-                                                    className="rounded-circle me-2"
+                                                    className="rounded-circle"
                                                     style={{
-                                                        width: "50px",
-                                                        height: "50px",
+                                                        width: "44px",
+                                                        height: "44px",
                                                         objectFit: "cover",
                                                     }}
                                                 />
-                                                <div className="flex-grow-1">
-                                                    <h6 className="mb-1 fw-semibold">
+                                                <div className="flex-grow-1 min-w-0">
+                                                    <h6 className="mb-1 fw-semibold text-truncate">
                                                         {attendance.user?.name}
                                                     </h6>
                                                     {attendance.user?.nip && (
@@ -1205,7 +1267,7 @@ const AdminAttendance = () => {
                                                             }
                                                         </small>
                                                     )}
-                                                    <small className="text-primary">
+                                                    <small className="history-date-dmy text-primary">
                                                         <i className="bi bi-calendar-event me-1"></i>
                                                         {formatDate(
                                                             attendance.date,
@@ -1280,10 +1342,18 @@ const AdminAttendance = () => {
                 </div>
             )}
 
-            {/* Pagination */}
-            {pagination && pagination.total_pages > 1 && (
-                <div className="card border-0 shadow-sm">
-                    <div className="card-body">{renderPagination()}</div>
+            {/* Unified Pagination */}
+            {pagination && pagination.total_records > 0 && (
+                <div className="card border-0 shadow-sm overflow-hidden">
+                    <HistoryPagination
+                        page={page}
+                        totalPages={pagination.total_pages}
+                        totalRecords={pagination.total_records}
+                        limit={pagination.limit || 20}
+                        onPageChange={setPage}
+                        itemLabel="presensi"
+                        ariaLabel="Navigasi halaman presensi admin"
+                    />
                 </div>
             )}
 

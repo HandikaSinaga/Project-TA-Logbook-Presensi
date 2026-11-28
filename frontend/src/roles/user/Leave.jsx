@@ -3,12 +3,28 @@ import { useSearchParams } from "react-router-dom";
 import axiosInstance from "../../utils/axiosInstance";
 import toast from "react-hot-toast";
 import { parseModuleDeepLink } from "../../utils/calendarDeepLink";
+import {
+    DATE_PRESETS_USER,
+    getDatePresetRange,
+    detectDatePreset,
+    normalizeDateBounds,
+    formatShortDateRange,
+    useDebounce,
+} from "../../utils/filterUtils";
+import {
+    formatDateDMY,
+    formatDateDMYWithDay,
+    formatDateRangeDMY,
+    getRowNumber,
+} from "../../utils/dateUtils";
 import LeaveDetailModal from "../../components/LeaveDetailModal";
 import AppModal from "../../components/common/AppModal";
 import ConfirmModal from "../../components/common/ConfirmModal";
+import FilterBar from "../../components/common/FilterBar";
+import HistoryPagination from "../../components/common/HistoryPagination";
 
 const Leave = () => {
-    const [searchParams] = useSearchParams();
+    const [searchParams, setSearchParams] = useSearchParams();
     const initialDeepLink = parseModuleDeepLink(searchParams, [
         "pending",
         "approved",
@@ -51,11 +67,13 @@ const Leave = () => {
     const [filterStatus, setFilterStatus] = useState(
         initialDeepLink.status || "all",
     );
+    const [filterType, setFilterType] = useState("all");
     const [filterDateFrom, setFilterDateFrom] = useState(
         initialDeepLink.dateFrom,
     );
     const [filterDateTo, setFilterDateTo] = useState(initialDeepLink.dateTo);
     const [searchQuery, setSearchQuery] = useState("");
+    const debouncedSearch = useDebounce(searchQuery, 320);
 
     // Pagination state
     const [page, setPage] = useState(1);
@@ -128,7 +146,7 @@ const Leave = () => {
     useEffect(() => {
         fetchLeaveHistory().finally(() => setLoading(false));
         // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [page, filterStatus, filterDateFrom, filterDateTo, searchQuery]);
+    }, [page, filterStatus, filterType, filterDateFrom, filterDateTo, debouncedSearch]);
 
     // Recalculate remaining whenever leaveQuota or used days change (including 0 leaves!)
     useEffect(() => {
@@ -199,14 +217,17 @@ const Leave = () => {
             if (filterStatus && filterStatus !== "all") {
                 params.status = filterStatus;
             }
+            if (filterType && filterType !== "all") {
+                params.type = filterType;
+            }
             if (filterDateFrom) {
                 params.date_from = filterDateFrom;
             }
             if (filterDateTo) {
                 params.date_to = filterDateTo;
             }
-            if (searchQuery) {
-                params.search = searchQuery;
+            if (debouncedSearch.trim()) {
+                params.search = debouncedSearch.trim();
             }
 
             const response = await axiosInstance.get("/user/izin", { params });
@@ -456,22 +477,9 @@ const Leave = () => {
         return icons[type] || "bi-question-circle";
     };
 
-    const formatDate = (date) => {
-        return new Date(date).toLocaleDateString("id-ID", {
-            weekday: "long",
-            day: "numeric",
-            month: "long",
-            year: "numeric",
-        });
-    };
+    const formatDate = (date) => formatDateDMYWithDay(date);
 
-    const formatDateShort = (date) => {
-        return new Date(date).toLocaleDateString("id-ID", {
-            day: "numeric",
-            month: "short",
-            year: "numeric",
-        });
-    };
+    const formatDateShort = (date) => formatDateDMY(date);
 
     const calculateDays = (start, end) => {
         const diffTime = Math.abs(new Date(end) - new Date(start));
@@ -673,120 +681,213 @@ const Leave = () => {
                 </div>
             )}
 
-            {/* Filter Section */}
-            <div className="card border-0 shadow-sm mb-4">
-                <div className="card-body">
-                    <h6 className="mb-3">
-                        <i className="bi bi-funnel me-2"></i>
-                        Filter & Pencarian
-                    </h6>
-                    <div className="row g-3">
-                        <div className="col-md-3">
-                            <label className="form-label small text-muted">
-                                Status
-                            </label>
-                            <select
-                                className="form-select"
-                                value={filterStatus}
-                                onChange={(e) => {
-                                    setFilterStatus(e.target.value);
-                                    setPage(1);
-                                }}
-                            >
-                                <option value="all">Semua Status</option>
-                                <option value="pending">Pending</option>
-                                <option value="approved">Disetujui</option>
-                                <option value="rejected">Ditolak</option>
-                            </select>
-                        </div>
-                        <div className="col-md-3">
-                            <label className="form-label small text-muted">
-                                Dari Tanggal
-                            </label>
-                            <input
-                                type="date"
-                                className="form-control"
-                                value={filterDateFrom}
-                                onChange={(e) => {
-                                    setFilterDateFrom(e.target.value);
-                                    setPage(1);
-                                }}
-                            />
-                        </div>
-                        <div className="col-md-3">
-                            <label className="form-label small text-muted">
-                                Sampai Tanggal
-                            </label>
-                            <input
-                                type="date"
-                                className="form-control"
-                                value={filterDateTo}
-                                onChange={(e) => {
-                                    setFilterDateTo(e.target.value);
-                                    setPage(1);
-                                }}
-                            />
-                        </div>
-                        <div className="col-md-3">
-                            <label className="form-label small text-muted">
-                                Cari Alasan
-                            </label>
-                            <div className="input-group">
-                                <span className="input-group-text bg-white">
-                                    <i className="bi bi-search"></i>
-                                </span>
-                                <input
-                                    type="text"
-                                    className="form-control"
-                                    placeholder="Ketik untuk mencari..."
-                                    value={searchQuery}
-                                    onChange={(e) => {
-                                        setSearchQuery(e.target.value);
-                                        setPage(1);
-                                    }}
-                                />
-                            </div>
-                        </div>
+            {/* Unified Filter Section */}
+            <FilterBar
+                presets={DATE_PRESETS_USER}
+                activePreset={detectDatePreset(
+                    filterDateFrom,
+                    filterDateTo,
+                    DATE_PRESETS_USER,
+                )}
+                onPresetSelect={(presetId) => {
+                    const { from, to } = getDatePresetRange(presetId);
+                    setFilterDateFrom(from);
+                    setFilterDateTo(to);
+                    setPage(1);
+                }}
+                activeChips={(() => {
+                    const chips = [];
+                    if (filterStatus && filterStatus !== "all") {
+                        const st = {
+                            pending: "Menunggu",
+                            approved: "Disetujui",
+                            rejected: "Ditolak",
+                        };
+                        chips.push({
+                            key: "status",
+                            label: `Status: ${st[filterStatus] || filterStatus}`,
+                            onRemove: () => {
+                                setFilterStatus("all");
+                                setPage(1);
+                            },
+                        });
+                    }
+                    if (filterType && filterType !== "all") {
+                        chips.push({
+                            key: "type",
+                            label: `Tipe: ${filterType === "izin_sakit" ? "Sakit" : "Izin Keperluan"}`,
+                            onRemove: () => {
+                                setFilterType("all");
+                                setPage(1);
+                            },
+                        });
+                    }
+                    if (searchQuery.trim()) {
+                        chips.push({
+                            key: "search",
+                            label: `Cari: "${searchQuery.trim()}"`,
+                            onRemove: () => {
+                                setSearchQuery("");
+                                setPage(1);
+                            },
+                        });
+                    }
+                    if (filterDateFrom || filterDateTo) {
+                        chips.push({
+                            key: "date",
+                            label: `Tanggal: ${formatShortDateRange(filterDateFrom, filterDateTo)}`,
+                            onRemove: () => {
+                                setFilterDateFrom("");
+                                setFilterDateTo("");
+                                setPage(1);
+                            },
+                        });
+                    }
+                    return chips;
+                })()}
+                onReset={() => {
+                    setFilterStatus("all");
+                    setFilterType("all");
+                    setFilterDateFrom("");
+                    setFilterDateTo("");
+                    setSearchQuery("");
+                    setPage(1);
+                    if (searchParams.toString()) {
+                        setSearchParams({}, { replace: true });
+                    }
+                }}
+            >
+                <div className="row g-2 align-items-end">
+                    <div className="col-12 col-md-3">
+                        <label
+                            htmlFor="user-leave-search"
+                            className="form-label small fw-semibold mb-1"
+                        >
+                            Cari Alasan / Catatan
+                        </label>
+                        <input
+                            id="user-leave-search"
+                            type="text"
+                            className="form-control form-control-sm"
+                            placeholder="Ketik kata kunci..."
+                            value={searchQuery}
+                            onChange={(e) => {
+                                setSearchQuery(e.target.value);
+                                setPage(1);
+                            }}
+                        />
                     </div>
-                    {(filterStatus ||
-                        filterDateFrom ||
-                        filterDateTo ||
-                        searchQuery) && (
-                        <div className="mt-3 d-flex justify-content-between align-items-center">
-                            <span className="badge bg-primary">
-                                <i className="bi bi-funnel-fill me-1"></i>
-                                Filter aktif
-                            </span>
-                            <button
-                                className="btn btn-sm btn-outline-secondary"
-                                onClick={() => {
-                                    setFilterStatus("");
-                                    setFilterDateFrom("");
-                                    setFilterDateTo("");
-                                    setSearchQuery("");
-                                    setPage(1);
-                                }}
-                            >
-                                <i className="bi bi-x-circle me-1"></i>
-                                Reset Filter
-                            </button>
-                        </div>
-                    )}
+                    <div className="col-6 col-md-2">
+                        <label
+                            htmlFor="user-leave-type"
+                            className="form-label small fw-semibold mb-1"
+                        >
+                            Tipe Izin
+                        </label>
+                        <select
+                            id="user-leave-type"
+                            className="form-select form-select-sm"
+                            value={filterType}
+                            onChange={(e) => {
+                                setFilterType(e.target.value);
+                                setPage(1);
+                            }}
+                        >
+                            <option value="all">Semua Tipe</option>
+                            <option value="izin_sakit">Sakit</option>
+                            <option value="izin_keperluan">Izin Keperluan</option>
+                        </select>
+                    </div>
+                    <div className="col-6 col-md-2">
+                        <label
+                            htmlFor="user-leave-status"
+                            className="form-label small fw-semibold mb-1"
+                        >
+                            Status
+                        </label>
+                        <select
+                            id="user-leave-status"
+                            className="form-select form-select-sm"
+                            value={filterStatus}
+                            onChange={(e) => {
+                                setFilterStatus(e.target.value);
+                                setPage(1);
+                            }}
+                        >
+                            <option value="all">Semua Status</option>
+                            <option value="pending">Menunggu</option>
+                            <option value="approved">Disetujui</option>
+                            <option value="rejected">Ditolak</option>
+                        </select>
+                    </div>
+                    <div className="col-6 col-md-2">
+                        <label
+                            htmlFor="user-leave-from"
+                            className="form-label small fw-semibold mb-1"
+                        >
+                            Dari Tanggal
+                        </label>
+                        <input
+                            id="user-leave-from"
+                            type="date"
+                            className="form-control form-control-sm"
+                            value={filterDateFrom}
+                            onChange={(e) => {
+                                const { from, to } = normalizeDateBounds(
+                                    "from",
+                                    e.target.value,
+                                    filterDateFrom,
+                                    filterDateTo,
+                                );
+                                setFilterDateFrom(from);
+                                setFilterDateTo(to);
+                                setPage(1);
+                            }}
+                        />
+                    </div>
+                    <div className="col-6 col-md-3">
+                        <label
+                            htmlFor="user-leave-to"
+                            className="form-label small fw-semibold mb-1"
+                        >
+                            Sampai Tanggal
+                        </label>
+                        <input
+                            id="user-leave-to"
+                            type="date"
+                            className="form-control form-control-sm"
+                            value={filterDateTo}
+                            min={filterDateFrom || undefined}
+                            onChange={(e) => {
+                                const { from, to } = normalizeDateBounds(
+                                    "to",
+                                    e.target.value,
+                                    filterDateFrom,
+                                    filterDateTo,
+                                );
+                                setFilterDateFrom(from);
+                                setFilterDateTo(to);
+                                setPage(1);
+                            }}
+                        />
+                    </div>
                 </div>
-            </div>
+            </FilterBar>
 
             {/* Leave List */}
             <div className="card border-0 shadow-sm">
-                <div className="card-body">
-                    <h6 className="mb-3">
-                        <i className="bi bi-list-ul me-2"></i>
+                <div className="card-header border-bottom py-3 px-3 px-md-4 d-flex justify-content-between align-items-center">
+                    <h5 className="mb-0 fs-6 fw-bold">
+                        <i className="bi bi-list-ul me-2 text-primary" aria-hidden="true"></i>
                         Riwayat Pengajuan Izin
-                        {pagination && (
-                            <span className="badge bg-primary ms-2">
-                                {pagination.total_records}
-                            </span>
-                        )}
-                    </h6>
+                    </h5>
+                    {pagination && (
+                        <span className="badge bg-secondary">
+                            {pagination.total_records} pengajuan
+                        </span>
+                    )}
+                </div>
+                <div className="card-body p-0">
                     {historyLoading ? (
                         <div className="text-center py-5">
                             <div
@@ -797,314 +898,260 @@ const Leave = () => {
                                     Loading...
                                 </span>
                             </div>
-                            <div className="mt-2 text-muted">
+                            <div className="mt-2 text-muted small">
                                 Memuat riwayat izin...
                             </div>
                         </div>
+                    ) : filteredLeaves.length === 0 ? (
+                        <div className="text-center py-5 px-3 text-muted">
+                            <i className="bi bi-inbox fs-1 d-block mb-2 opacity-50" aria-hidden="true"></i>
+                            <p className="mb-0">
+                                {searchQuery ||
+                                (filterStatus && filterStatus !== "all") ||
+                                (filterType && filterType !== "all") ||
+                                filterDateFrom ||
+                                filterDateTo
+                                    ? "Tidak ada data yang sesuai dengan filter."
+                                    : "Belum ada pengajuan izin."}
+                            </p>
+                            {!searchQuery &&
+                                (!filterStatus || filterStatus === "all") &&
+                                (!filterType || filterType === "all") &&
+                                !filterDateFrom &&
+                                !filterDateTo && (
+                                    <button
+                                        type="button"
+                                        className="btn btn-primary btn-sm mt-3"
+                                        onClick={() => setShowModal(true)}
+                                    >
+                                        <i className="bi bi-plus-circle me-2" aria-hidden="true"></i>
+                                        Ajukan Izin Sekarang
+                                    </button>
+                                )}
+                        </div>
                     ) : (
                         <>
-                            <div className="table-responsive">
-                                <table className="table table-hover align-middle">
+                            {/* Desktop Table */}
+                            <div className="table-responsive d-none d-md-block">
+                                <table className="table table-hover align-middle mb-0">
                                     <thead className="table-light">
                                         <tr>
-                                            <th style={{ width: "5%" }}>#</th>
-                                            <th style={{ width: "20%" }}>
-                                                <i className="bi bi-calendar-range me-1"></i>
-                                                Periode
-                                            </th>
-                                            <th style={{ width: "10%" }}>
-                                                <i className="bi bi-hourglass me-1"></i>
-                                                Durasi
-                                            </th>
-                                            <th style={{ width: "10%" }}>
-                                                <i className="bi bi-tag me-1"></i>
-                                                Jenis
-                                            </th>
-                                            <th style={{ width: "25%" }}>
-                                                <i className="bi bi-chat-left-text me-1"></i>
-                                                Alasan
-                                            </th>
-                                            <th style={{ width: "10%" }}>
-                                                <i className="bi bi-check-circle me-1"></i>
-                                                Status
-                                            </th>
-                                            <th
-                                                style={{ width: "20%" }}
-                                                className="text-center"
-                                            >
-                                                Aksi
-                                            </th>
+                                            <th className="text-center" style={{ width: "54px" }}>No</th>
+                                            <th style={{ minWidth: "200px" }}>Periode Tanggal</th>
+                                            <th style={{ width: "105px" }}>Durasi</th>
+                                            <th style={{ width: "130px" }}>Jenis</th>
+                                            <th>Alasan</th>
+                                            <th style={{ width: "120px" }}>Status</th>
+                                            <th style={{ width: "125px" }} className="text-center">Aksi</th>
                                         </tr>
                                     </thead>
                                     <tbody>
-                                        {filteredLeaves.length === 0 ? (
-                                            <tr>
-                                                <td
-                                                    colSpan="7"
-                                                    className="text-center py-5"
+                                        {filteredLeaves.map((leave, index) => {
+                                            const rowNum = getRowNumber(
+                                                page,
+                                                pagination?.limit || 20,
+                                                index,
+                                            );
+                                            const days = calculateDays(
+                                                leave.start_date,
+                                                leave.end_date,
+                                            );
+                                            return (
+                                                <tr
+                                                    key={leave.id}
+                                                    className="history-clickable-row"
+                                                    onClick={() => {
+                                                        setSelectedLeave(leave);
+                                                        setShowDetailModal(true);
+                                                    }}
                                                 >
-                                                    <div className="text-muted">
-                                                        <i className="bi bi-inbox fs-1 d-block mb-3 opacity-50"></i>
-                                                        <p className="mb-0">
-                                                            {searchQuery ||
-                                                            (filterStatus && filterStatus !== "all") ||
-                                                            filterDateFrom ||
-                                                            filterDateTo
-                                                                ? "Tidak ada data yang sesuai dengan filter"
-                                                                : "Belum ada pengajuan izin"}
-                                                        </p>
-                                                        {!searchQuery &&
-                                                            (!filterStatus || filterStatus === "all") &&
-                                                            !filterDateFrom &&
-                                                            !filterDateTo && (
-                                                                <button
-                                                                    className="btn btn-primary btn-sm mt-3"
-                                                                    onClick={() =>
-                                                                        setShowModal(
-                                                                            true
-                                                                        )
-                                                                    }
-                                                                >
-                                                                    <i className="bi bi-plus-circle me-2"></i>
-                                                                    Ajukan Izin
-                                                                    Sekarang
-                                                                </button>
+                                                    <td className="text-center">
+                                                        <span className="history-row-num">
+                                                            {rowNum}
+                                                        </span>
+                                                    </td>
+                                                    <td className="text-nowrap">
+                                                        <div className="history-date-dmy small">
+                                                            <i className="bi bi-calendar-range text-primary me-1" aria-hidden="true"></i>
+                                                            {formatDateRangeDMY(
+                                                                leave.start_date,
+                                                                leave.end_date,
                                                             )}
-                                                    </div>
-                                                </td>
-                                            </tr>
-                                        ) : (
-                                            filteredLeaves.map(
-                                                (leave, index) => (
-                                                    <tr key={leave.id}>
-                                                        <td>{index + 1}</td>
-                                                        <td>
-                                                            <div className="small text-nowrap">
-                                                                <i className="bi bi-calendar-range text-primary me-1"></i>
-                                                                {formatDateShort(
-                                                                    leave.start_date
-                                                                )}{" "}
-                                                                -{" "}
-                                                                {formatDateShort(
-                                                                    leave.end_date
-                                                                )}
+                                                        </div>
+                                                        {leave.created_at && (
+                                                            <div className="history-date-day">
+                                                                Diajukan: {formatDateDMY(leave.created_at)}
                                                             </div>
-                                                        </td>
-                                                        <td>
-                                                            <span className="badge bg-secondary bg-opacity-10 text-dark">
-                                                                <i className="bi bi-calendar3 me-1"></i>
-                                                                {calculateDays(
-                                                                    leave.start_date,
-                                                                    leave.end_date
-                                                                )}{" "}
-                                                                hari
-                                                            </span>
-                                                        </td>
-                                                        <td>
-                                                            <span
-                                                                className={`badge bg-${getTypeBadge(
-                                                                    leave.type
-                                                                )}`}
-                                                            >
-                                                                <i
-                                                                    className={`bi ${getTypeIcon(
-                                                                        leave.type
-                                                                    )} me-1`}
-                                                                ></i>
-                                                                {getTypeLabel(
-                                                                    leave.type
-                                                                )}
-                                                            </span>
-                                                        </td>
-                                                        <td style={{ maxWidth: "280px" }}>
-                                                            <div
-                                                                className="text-clamp-2 small"
-                                                                title={
-                                                                    leave.reason
-                                                                }
-                                                            >
-                                                                {leave.reason}
-                                                            </div>
-                                                        </td>
-                                                        <td>
-                                                            <span
-                                                                className={`badge bg-${getStatusBadge(
-                                                                    leave.status
-                                                                )}`}
-                                                            >
-                                                                {leave.status ===
-                                                                    "pending" && (
-                                                                    <>
-                                                                        <i className="bi bi-clock-fill me-1"></i>
-                                                                        Pending
-                                                                    </>
-                                                                )}
-                                                                {leave.status ===
-                                                                    "approved" && (
-                                                                    <>
-                                                                        <i className="bi bi-check-circle-fill me-1"></i>
-                                                                        Disetujui
-                                                                    </>
-                                                                )}
-                                                                {leave.status ===
-                                                                    "rejected" && (
-                                                                    <>
-                                                                        <i className="bi bi-x-circle-fill me-1"></i>
-                                                                        Ditolak
-                                                                    </>
-                                                                )}
-                                                            </span>
-                                                        </td>
-                                                        <td className="text-center">
+                                                        )}
+                                                    </td>
+                                                    <td className="text-nowrap">
+                                                        <span className="history-duration-chip">
+                                                            {days} hari
+                                                        </span>
+                                                    </td>
+                                                    <td className="text-nowrap">
+                                                        <span className={`badge bg-${getTypeBadge(leave.type)}`}>
+                                                            <i className={`bi ${getTypeIcon(leave.type)} me-1`} aria-hidden="true"></i>
+                                                            {getTypeLabel(leave.type)}
+                                                        </span>
+                                                    </td>
+                                                    <td style={{ maxWidth: "280px" }}>
+                                                        <div className="text-clamp-2 small" title={leave.reason}>
+                                                            {leave.reason}
+                                                        </div>
+                                                    </td>
+                                                    <td className="text-nowrap">
+                                                        <span className={`badge bg-${getStatusBadge(leave.status)}`}>
+                                                            {leave.status === "pending" && (
+                                                                <>
+                                                                    <i className="bi bi-clock-fill me-1" aria-hidden="true"></i>
+                                                                    Menunggu
+                                                                </>
+                                                            )}
+                                                            {leave.status === "approved" && (
+                                                                <>
+                                                                    <i className="bi bi-check-circle-fill me-1" aria-hidden="true"></i>
+                                                                    Disetujui
+                                                                </>
+                                                            )}
+                                                            {leave.status === "rejected" && (
+                                                                <>
+                                                                    <i className="bi bi-x-circle-fill me-1" aria-hidden="true"></i>
+                                                                    Ditolak
+                                                                </>
+                                                            )}
+                                                        </span>
+                                                    </td>
+                                                    <td
+                                                        className="text-center text-nowrap"
+                                                        onClick={(e) => e.stopPropagation()}
+                                                    >
+                                                        <button
+                                                            type="button"
+                                                            className="btn btn-sm btn-outline-primary me-1"
+                                                            onClick={() => {
+                                                                setSelectedLeave(leave);
+                                                                setShowDetailModal(true);
+                                                            }}
+                                                            title="Lihat Detail"
+                                                            aria-label="Lihat Detail"
+                                                        >
+                                                            <i className="bi bi-eye" aria-hidden="true"></i>
+                                                        </button>
+                                                        {leave.status === "pending" && (
                                                             <button
-                                                                className="btn btn-sm btn-outline-primary me-2"
-                                                                onClick={() => {
-                                                                    setSelectedLeave(
-                                                                        leave
-                                                                    );
-                                                                    setShowDetailModal(
-                                                                        true
-                                                                    );
-                                                                }}
-                                                                title="Lihat Detail"
+                                                                type="button"
+                                                                className="btn btn-sm btn-outline-danger"
+                                                                onClick={() => confirmDelete(leave)}
+                                                                title="Hapus Pengajuan"
+                                                                aria-label="Hapus Pengajuan"
                                                             >
-                                                                <i className="bi bi-eye"></i>
+                                                                <i className="bi bi-trash" aria-hidden="true"></i>
                                                             </button>
-                                                            {leave.status ===
-                                                                "pending" && (
-                                                                <button
-                                                                    className="btn btn-sm btn-outline-danger"
-                                                                    onClick={() =>
-                                                                        confirmDelete(
-                                                                            leave
-                                                                        )
-                                                                    }
-                                                                    title="Hapus Pengajuan"
-                                                                >
-                                                                    <i className="bi bi-trash"></i>
-                                                                </button>
-                                                            )}
-                                                        </td>
-                                                    </tr>
-                                                )
-                                            )
-                                        )}
+                                                        )}
+                                                    </td>
+                                                </tr>
+                                            );
+                                        })}
                                     </tbody>
                                 </table>
                             </div>
 
-                            {/* Pagination */}
-                            {!historyLoading &&
-                                pagination &&
-                                pagination.total_pages > 1 && (
-                                    <div className="d-flex justify-content-between align-items-center mt-4 pt-3 border-top">
-                                        <div className="text-muted small">
-                                            Menampilkan{" "}
-                                            {(page - 1) * pagination.limit + 1}{" "}
-                                            -{" "}
-                                            {Math.min(
-                                                page * pagination.limit,
-                                                pagination.total_records
-                                            )}{" "}
-                                            dari {pagination.total_records} data
+                            {/* Mobile Card List */}
+                            <div className="d-md-none attendance-mobile-list p-2">
+                                {filteredLeaves.map((leave, index) => {
+                                    const rowNum = getRowNumber(
+                                        page,
+                                        pagination?.limit || 20,
+                                        index,
+                                    );
+                                    const days = calculateDays(
+                                        leave.start_date,
+                                        leave.end_date,
+                                    );
+                                    return (
+                                        <div
+                                            key={leave.id}
+                                            className="attendance-mobile-card is-clickable"
+                                            role="button"
+                                            tabIndex={0}
+                                            onClick={() => {
+                                                setSelectedLeave(leave);
+                                                setShowDetailModal(true);
+                                            }}
+                                            onKeyDown={(e) => {
+                                                if (e.key === "Enter" || e.key === " ") {
+                                                    e.preventDefault();
+                                                    setSelectedLeave(leave);
+                                                    setShowDetailModal(true);
+                                                }
+                                            }}
+                                        >
+                                            <div className="d-flex justify-content-between align-items-start gap-2 mb-2">
+                                                <div className="d-flex align-items-start gap-2 min-w-0">
+                                                    <span className="history-row-num mt-1">
+                                                        #{rowNum}
+                                                    </span>
+                                                    <div className="min-w-0">
+                                                        <div className="history-date-dmy small">
+                                                            {formatDateRangeDMY(
+                                                                leave.start_date,
+                                                                leave.end_date,
+                                                            )}
+                                                        </div>
+                                                        <div className="d-flex align-items-center gap-1 mt-1 flex-wrap">
+                                                            <span className={`badge history-micro-badge bg-${getTypeBadge(leave.type)}`}>
+                                                                {getTypeLabel(leave.type)}
+                                                            </span>
+                                                            <span className="history-duration-chip" style={{ fontSize: "0.7rem", padding: "0.1rem 0.45rem" }}>
+                                                                {days} hari
+                                                            </span>
+                                                        </div>
+                                                    </div>
+                                                </div>
+                                                <span className={`badge bg-${getStatusBadge(leave.status)} flex-shrink-0`}>
+                                                    {leave.status === "pending"
+                                                        ? "Menunggu"
+                                                        : leave.status === "approved"
+                                                          ? "Disetujui"
+                                                          : "Ditolak"}
+                                                </span>
+                                            </div>
+                                            <div className="text-muted small text-clamp-2 mb-2">
+                                                {leave.reason}
+                                            </div>
+                                            {leave.status === "pending" && (
+                                                <div
+                                                    className="d-flex justify-content-end pt-2 border-top"
+                                                    onClick={(e) => e.stopPropagation()}
+                                                >
+                                                    <button
+                                                        type="button"
+                                                        className="btn btn-sm btn-outline-danger"
+                                                        onClick={() => confirmDelete(leave)}
+                                                    >
+                                                        <i className="bi bi-trash me-1" aria-hidden="true"></i>
+                                                        Batalkan
+                                                    </button>
+                                                </div>
+                                            )}
                                         </div>
-                                        <nav>
-                                            <ul className="pagination mb-0">
-                                                <li
-                                                    className={`page-item ${
-                                                        !pagination.has_prev
-                                                            ? "disabled"
-                                                            : ""
-                                                    }`}
-                                                >
-                                                    <button
-                                                        className="page-link"
-                                                        onClick={() =>
-                                                            setPage(page - 1)
-                                                        }
-                                                        disabled={
-                                                            !pagination.has_prev
-                                                        }
-                                                    >
-                                                        <i className="bi bi-chevron-left"></i>
-                                                    </button>
-                                                </li>
-                                                {Array.from(
-                                                    {
-                                                        length: Math.min(
-                                                            pagination.total_pages,
-                                                            5
-                                                        ),
-                                                    },
-                                                    (_, i) => {
-                                                        let pageNum;
-                                                        if (
-                                                            pagination.total_pages <=
-                                                            5
-                                                        ) {
-                                                            pageNum = i + 1;
-                                                        } else if (page <= 3) {
-                                                            pageNum = i + 1;
-                                                        } else if (
-                                                            page >=
-                                                            pagination.total_pages -
-                                                                2
-                                                        ) {
-                                                            pageNum =
-                                                                pagination.total_pages -
-                                                                4 +
-                                                                i;
-                                                        } else {
-                                                            pageNum =
-                                                                page - 2 + i;
-                                                        }
-                                                        return (
-                                                            <li
-                                                                key={pageNum}
-                                                                className={`page-item ${
-                                                                    page ===
-                                                                    pageNum
-                                                                        ? "active"
-                                                                        : ""
-                                                                }`}
-                                                            >
-                                                                <button
-                                                                    className="page-link"
-                                                                    onClick={() =>
-                                                                        setPage(
-                                                                            pageNum
-                                                                        )
-                                                                    }
-                                                                >
-                                                                    {pageNum}
-                                                                </button>
-                                                            </li>
-                                                        );
-                                                    }
-                                                )}
-                                                <li
-                                                    className={`page-item ${
-                                                        !pagination.has_next
-                                                            ? "disabled"
-                                                            : ""
-                                                    }`}
-                                                >
-                                                    <button
-                                                        className="page-link"
-                                                        onClick={() =>
-                                                            setPage(page + 1)
-                                                        }
-                                                        disabled={
-                                                            !pagination.has_next
-                                                        }
-                                                    >
-                                                        <i className="bi bi-chevron-right"></i>
-                                                    </button>
-                                                </li>
-                                            </ul>
-                                        </nav>
-                                    </div>
-                                )}
+                                    );
+                                })}
+                            </div>
+
+                            {/* Unified Pagination */}
+                            {pagination && pagination.total_records > 0 && (
+                                <HistoryPagination
+                                    page={page}
+                                    totalPages={pagination.total_pages}
+                                    totalRecords={pagination.total_records}
+                                    limit={pagination.limit || 20}
+                                    onPageChange={setPage}
+                                    itemLabel="pengajuan"
+                                    ariaLabel="Navigasi halaman riwayat izin"
+                                />
+                            )}
                         </>
                     )}
                 </div>

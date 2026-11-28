@@ -1,6 +1,7 @@
 import React, { useState, useMemo } from "react";
 import { Form, Table } from "react-bootstrap";
 import { NavLink } from "react-router-dom";
+import { formatDateDMY, getWeekdayLabel } from "../../utils/dateUtils";
 
 const STATUS_META = {
     present: { label: "Tepat Waktu", cls: "bg-success" },
@@ -40,6 +41,7 @@ const RecentAttendanceTable = ({
                 item.status ||
                 ""
             ).toLowerCase();
+            const dmy = formatDateDMY(item.date).toLowerCase();
             return (
                 String(item.user_name || "")
                     .toLowerCase()
@@ -47,6 +49,7 @@ const RecentAttendanceTable = ({
                 String(item.date || "")
                     .toLowerCase()
                     .includes(q) ||
+                dmy.includes(q) ||
                 String(item.work_type || "")
                     .toLowerCase()
                     .includes(q) ||
@@ -192,19 +195,30 @@ const RecentAttendanceTable = ({
                                     };
                                     return (
                                         <tr key={item.id || idx}>
-                                            <td>{startIdx + idx + 1}</td>
+                                            <td className="text-center">
+                                                <span className="history-row-num">
+                                                    {startIdx + idx + 1}
+                                                </span>
+                                            </td>
                                             {showEmployeeName && (
                                                 <td className="fw-medium">
                                                     {item.user_name}
                                                 </td>
                                             )}
                                             <td className="text-nowrap">
-                                                {item.date || "-"}
+                                                <div className="history-date-dmy">
+                                                    {formatDateDMY(item.date)}
+                                                </div>
+                                                {item.date && (
+                                                    <div className="history-date-day">
+                                                        {getWeekdayLabel(item.date)}
+                                                    </div>
+                                                )}
                                             </td>
-                                            <td className="text-nowrap">
+                                            <td className="text-nowrap tabular-nums">
                                                 {formatTime(item.check_in_time)}
                                             </td>
-                                            <td className="text-nowrap">
+                                            <td className="text-nowrap tabular-nums">
                                                 {formatTime(
                                                     item.check_out_time,
                                                 )}
@@ -242,30 +256,41 @@ const RecentAttendanceTable = ({
                                     className="attendance-mobile-card py-2 px-3"
                                 >
                                     <div className="d-flex justify-content-between align-items-start gap-2 mb-1">
-                                        <div className="min-w-0">
-                                            {showEmployeeName ? (
-                                                <div className="fw-semibold small text-truncate">
-                                                    {item.user_name}
-                                                </div>
-                                            ) : (
-                                                <div className="fw-semibold small">
-                                                    <i
-                                                        className="bi bi-calendar3 me-1 text-primary"
-                                                        aria-hidden="true"
-                                                    ></i>
-                                                    {item.date || "-"}
-                                                </div>
-                                            )}
-                                            {showEmployeeName && (
-                                                <div
-                                                    className="text-muted"
-                                                    style={{
-                                                        fontSize: "0.75rem",
-                                                    }}
-                                                >
-                                                    {item.date || "-"}
-                                                </div>
-                                            )}
+                                        <div className="d-flex align-items-start gap-2 min-w-0">
+                                            <span className="history-row-num mt-1">
+                                                #{startIdx + idx + 1}
+                                            </span>
+                                            <div className="min-w-0">
+                                                {showEmployeeName ? (
+                                                    <div className="fw-semibold small text-truncate">
+                                                        {item.user_name}
+                                                    </div>
+                                                ) : (
+                                                    <div className="history-date-dmy small">
+                                                        <i
+                                                            className="bi bi-calendar3 me-1 text-primary"
+                                                            aria-hidden="true"
+                                                        ></i>
+                                                        {formatDateDMY(item.date)}
+                                                        {item.date && (
+                                                            <span className="text-muted fw-normal ms-1">
+                                                                ({getWeekdayLabel(item.date, true)})
+                                                            </span>
+                                                        )}
+                                                    </div>
+                                                )}
+                                                {showEmployeeName && (
+                                                    <div
+                                                        className="history-date-dmy text-muted"
+                                                        style={{
+                                                            fontSize: "0.75rem",
+                                                        }}
+                                                    >
+                                                        {formatDateDMY(item.date)}
+                                                        {item.date && ` · ${getWeekdayLabel(item.date, true)}`}
+                                                    </div>
+                                                )}
+                                            </div>
                                         </div>
                                         <span
                                             className={`badge ${meta.cls} flex-shrink-0`}

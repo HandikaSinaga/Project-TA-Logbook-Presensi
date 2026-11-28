@@ -3,12 +3,15 @@ import axiosInstance from "../../utils/axiosInstance";
 import { API_URL, getAvatarUrl } from "../../utils/Constant";
 import toast from "react-hot-toast";
 import AdvancedFilters from "../../components/common/AdvancedFilters";
+import FilterBar from "../../components/common/FilterBar";
 import AppModal from "../../components/common/AppModal";
 import ConfirmModal from "../../components/common/ConfirmModal";
+import { SUMBER_MAGANG_LABELS, useDebounce } from "../../utils/filterUtils";
 
 const AdminUsers = () => {
     const [loading, setLoading] = useState(true);
     const [users, setUsers] = useState([]);
+    const [allUsers, setAllUsers] = useState([]);
     const [divisions, setDivisions] = useState([]);
     const [supervisors, setSupervisors] = useState([]);
     const [showModal, setShowModal] = useState(false);
@@ -47,6 +50,7 @@ const AdminUsers = () => {
         is_active: "",
         search: "",
     });
+    const debouncedSearch = useDebounce(filters.search, 300);
 
     // Import/Export states
     const [showImportModal, setShowImportModal] = useState(false);
@@ -89,9 +93,16 @@ const AdminUsers = () => {
     const exportModalRef = useRef(null);
 
     useEffect(() => {
-        fetchUsers();
         fetchDivisions();
         fetchSupervisors();
+        // Load unfiltered snapshot once for AdvancedFilters period list
+        axiosInstance
+            .get("/admin/users")
+            .then((res) => {
+                const list = res.data?.data || res.data || [];
+                setAllUsers(Array.isArray(list) ? list : []);
+            })
+            .catch(() => {});
     }, []);
 
     // Auto-scroll modal to top when opened
@@ -147,16 +158,27 @@ const AdminUsers = () => {
             setLoading(true);
             const response = await axiosInstance.get("/admin/users", {
                 params: {
-                    ...filters,
                     role: filters.role || undefined,
                     division_id: filters.division_id || undefined,
                     periode: filters.periode || undefined,
                     sumber_magang: filters.sumber_magang || undefined,
                     is_active: filters.is_active || undefined,
+                    search: debouncedSearch.trim() || undefined,
                 },
             });
             const data = response.data.data || response.data || [];
-            setUsers(Array.isArray(data) ? data : []);
+            const list = Array.isArray(data) ? data : [];
+            setUsers(list);
+            if (
+                !filters.role &&
+                !filters.division_id &&
+                !filters.periode &&
+                !filters.sumber_magang &&
+                !filters.is_active &&
+                !debouncedSearch.trim()
+            ) {
+                setAllUsers(list);
+            }
         } catch (error) {
             console.error("Error fetching users:", error);
             toast.error("Gagal memuat users");
@@ -187,10 +209,18 @@ const AdminUsers = () => {
         }
     };
 
-    // Apply filters
+    // Apply filters (debounced search prevents keystroke API storms)
     useEffect(() => {
         fetchUsers();
-    }, [filters]);
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [
+        filters.role,
+        filters.division_id,
+        filters.periode,
+        filters.sumber_magang,
+        filters.is_active,
+        debouncedSearch,
+    ]);
 
     const handleFilterChange = (key, value) => {
         setFilters((prev) => ({
@@ -209,7 +239,63 @@ const AdminUsers = () => {
             is_active: "",
             search: "",
         });
+        setCurrentPage(1);
     };
+
+    const activeFilterChips = (() => {
+        const chips = [];
+        if (filters.division_id) {
+            const d = divisions.find(
+                (x) => Number(x.id) === Number(filters.division_id),
+            );
+            chips.push({
+                key: "division",
+                label: `Divisi: ${d?.name || `#${filters.division_id}`}`,
+                onRemove: () => handleFilterChange("division_id", ""),
+            });
+        }
+        if (filters.periode) {
+            chips.push({
+                key: "periode",
+                label: `Periode: ${filters.periode}`,
+                onRemove: () => handleFilterChange("periode", ""),
+            });
+        }
+        if (filters.sumber_magang) {
+            chips.push({
+                key: "sumber",
+                label: `Sumber: ${SUMBER_MAGANG_LABELS[filters.sumber_magang] || filters.sumber_magang}`,
+                onRemove: () => handleFilterChange("sumber_magang", ""),
+            });
+        }
+        if (filters.role) {
+            const roleMap = {
+                user: "User",
+                supervisor: "Supervisor",
+                admin: "Admin",
+            };
+            chips.push({
+                key: "role",
+                label: `Role: ${roleMap[filters.role] || filters.role}`,
+                onRemove: () => handleFilterChange("role", ""),
+            });
+        }
+        if (filters.is_active) {
+            chips.push({
+                key: "is_active",
+                label: `Status: ${filters.is_active === "1" ? "Aktif" : "Nonaktif"}`,
+                onRemove: () => handleFilterChange("is_active", ""),
+            });
+        }
+        if (filters.search.trim()) {
+            chips.push({
+                key: "search",
+                label: `Cari: "${filters.search.trim()}"`,
+                onRemove: () => handleFilterChange("search", ""),
+            });
+        }
+        return chips;
+    })();
 
     const handleSubmit = async (e) => {
         e.preventDefault();
@@ -708,117 +794,103 @@ const AdminUsers = () => {
                 </div>
             </div>
 
-            {/* Filters */}
-            <div className="card mb-4 shadow-sm">
-                <div className="card-body">
-                    <h6 className="card-title mb-3">
-                        <i className="bi bi-funnel me-2"></i>
-                        Filter Data
-                    </h6>
-                    {/* Advanced Filters */}
-                    <AdvancedFilters
-                        filters={filters}
-                        setFilters={(newFilters) => {
-                            if (typeof newFilters === "function") {
-                                setFilters((prev) => {
-                                    const next = newFilters(prev);
-                                    return { ...prev, ...next };
-                                });
-                            } else {
-                                setFilters((prev) => ({ ...prev, ...newFilters }));
-                            }
-                            setCurrentPage(1);
-                        }}
-                        selectedUserIds={[]}
-                        setSelectedUserIds={() => {}}
-                        showDivision={true}
-                        showPeriode={true}
-                        showUser={false}
-                        showSumberMagang={true}
-                        role="admin"
-                        externalUsers={users}
-                        externalDivisions={divisions}
-                    />
+            {/* Unified Filter Bar */}
+            <FilterBar
+                title="Filter Pengguna"
+                activeChips={activeFilterChips}
+                onReset={resetFilters}
+                rightActions={
+                    <span className="badge text-bg-light border text-body fw-semibold">
+                        <i
+                            className="bi bi-people-fill me-1 text-primary"
+                            aria-hidden="true"
+                        />
+                        {filteredUsers.length}
+                        {allUsers.length > 0 &&
+                        allUsers.length !== filteredUsers.length
+                            ? ` / ${allUsers.length}`
+                            : ""}{" "}
+                        user
+                    </span>
+                }
+            >
+                <AdvancedFilters
+                    filters={filters}
+                    setFilters={setFilters}
+                    onFilterChange={() => setCurrentPage(1)}
+                    selectedUserIds={[]}
+                    setSelectedUserIds={() => {}}
+                    showDivision={true}
+                    showPeriode={true}
+                    showUser={false}
+                    showSumberMagang={true}
+                    role="admin"
+                    externalUsers={allUsers.length > 0 ? allUsers : users}
+                    externalDivisions={divisions}
+                />
 
-                    {/* Additional Filters */}
-                    <div className="row g-3">
-                        <div className="col-md-4">
-                            <label className="form-label small fw-semibold">
-                                Pencarian
-                            </label>
-                            <input
-                                type="text"
-                                className="form-control"
-                                placeholder="Cari nama, email, NIP..."
-                                value={filters.search}
-                                onChange={(e) =>
-                                    handleFilterChange("search", e.target.value)
-                                }
-                            />
-                        </div>
-                        <div className="col-md-4">
-                            <label className="form-label small fw-semibold">
-                                Role
-                            </label>
-                            <select
-                                className="form-select"
-                                value={filters.role}
-                                onChange={(e) =>
-                                    handleFilterChange("role", e.target.value)
-                                }
-                            >
-                                <option value="">Semua Role</option>
-                                <option value="user">User</option>
-                                <option value="supervisor">Supervisor</option>
-                                <option value="admin">Admin</option>
-                            </select>
-                        </div>
-                        <div className="col-md-4">
-                            <label className="form-label small fw-semibold">
-                                Status
-                            </label>
-                            <select
-                                className="form-select"
-                                value={filters.is_active}
-                                onChange={(e) =>
-                                    handleFilterChange(
-                                        "is_active",
-                                        e.target.value,
-                                    )
-                                }
-                            >
-                                <option value="">Semua</option>
-                                <option value="1">Aktif</option>
-                                <option value="0">Nonaktif</option>
-                            </select>
-                        </div>
-                    </div>
-                    <div className="mt-3 d-flex justify-content-between align-items-center">
-                        <button
-                            className="btn btn-sm btn-outline-danger px-3 shadow-sm"
-                            onClick={resetFilters}
+                <div className="row g-2 align-items-end">
+                    <div className="col-12 col-md-4">
+                        <label
+                            htmlFor="admin-users-search"
+                            className="form-label small fw-semibold mb-1"
                         >
-                            <i className="bi bi-arrow-clockwise me-1"></i>
-                            Reset Semua Filter
-                        </button>
-                        <div className="d-flex align-items-center gap-3">
-                            <span className="badge bg-primary bg-opacity-10 text-primary px-3 py-2">
-                                <i className="bi bi-people-fill me-1"></i>
-                                <strong>
-                                    {filteredUsers.length}
-                                </strong> dari <strong>{users.length}</strong>{" "}
-                                user
-                            </span>
-                            {Object.values(filters).some((v) => v) && (
-                                <span className="badge bg-warning bg-opacity-10 text-warning px-3 py-2">
-                                    <i className="bi bi-funnel-fill me-1"></i>
-                                    Filter Aktif
-                                </span>
-                            )}
-                        </div>
+                            Pencarian
+                        </label>
+                        <input
+                            id="admin-users-search"
+                            type="text"
+                            className="form-control form-control-sm"
+                            placeholder="Cari nama, email, NIP, posisi..."
+                            value={filters.search}
+                            onChange={(e) =>
+                                handleFilterChange("search", e.target.value)
+                            }
+                        />
+                    </div>
+                    <div className="col-6 col-md-4">
+                        <label
+                            htmlFor="admin-users-role"
+                            className="form-label small fw-semibold mb-1"
+                        >
+                            Role
+                        </label>
+                        <select
+                            id="admin-users-role"
+                            className="form-select form-select-sm"
+                            value={filters.role}
+                            onChange={(e) =>
+                                handleFilterChange("role", e.target.value)
+                            }
+                        >
+                            <option value="">Semua Role</option>
+                            <option value="user">User</option>
+                            <option value="supervisor">Supervisor</option>
+                            <option value="admin">Admin</option>
+                        </select>
+                    </div>
+                    <div className="col-6 col-md-4">
+                        <label
+                            htmlFor="admin-users-status"
+                            className="form-label small fw-semibold mb-1"
+                        >
+                            Status Akun
+                        </label>
+                        <select
+                            id="admin-users-status"
+                            className="form-select form-select-sm"
+                            value={filters.is_active}
+                            onChange={(e) =>
+                                handleFilterChange("is_active", e.target.value)
+                            }
+                        >
+                            <option value="">Semua Status</option>
+                            <option value="1">Aktif</option>
+                            <option value="0">Nonaktif</option>
+                        </select>
                     </div>
                 </div>
-            </div>
+            </FilterBar>
 
             {/* Users Table */}
             <div className="card shadow-sm">

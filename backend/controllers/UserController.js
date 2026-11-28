@@ -1,4 +1,5 @@
 import models from "../models/index.js";
+import { Op } from "sequelize";
 import bcrypt from "bcryptjs";
 import ImportExportUserService from "../services/ImportExportUserService.js";
 
@@ -15,6 +16,7 @@ class UserController {
                 periode,
                 is_active_periode,
                 sumber_magang,
+                search,
             } = req.query;
 
             const whereClause = {};
@@ -31,16 +33,26 @@ class UserController {
                 whereClause.is_active = is_active === "true" || is_active === "1";
             }
 
-            if (periode !== undefined) {
+            if (periode !== undefined && periode !== "") {
                 whereClause.periode = periode;
             }
 
-            if (is_active_periode !== undefined) {
-                whereClause.is_active_periode = is_active_periode === "true";
+            if (is_active_periode !== undefined && is_active_periode !== "") {
+                whereClause.is_active_periode = is_active_periode === "true" || is_active_periode === "1";
             }
 
             if (sumber_magang) {
                 whereClause.sumber_magang = sumber_magang;
+            }
+
+            if (search && search.trim() !== "") {
+                const term = `%${search.trim()}%`;
+                whereClause[Op.or] = [
+                    { name: { [Op.like]: term } },
+                    { email: { [Op.like]: term } },
+                    { nip: { [Op.like]: term } },
+                    { position: { [Op.like]: term } },
+                ];
             }
 
             const users = await User.findAll({

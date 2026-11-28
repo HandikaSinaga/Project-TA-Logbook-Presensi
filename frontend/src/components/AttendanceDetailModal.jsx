@@ -1,26 +1,14 @@
 import { useState, useMemo, useEffect } from "react";
 import { getAvatarUrl, getImageUrl } from "../utils/Constant";
-import { getJakartaDate } from "../utils/dateUtils";
+import {
+    getJakartaDate,
+    formatDateDMYWithDay,
+} from "../utils/dateUtils";
 import AppModal from "./common/AppModal";
 import PhotoLightbox from "./common/PhotoLightbox";
 import "../assets/styles/AttendanceDetailModal.css";
 
-const formatDate = (dateStr) => {
-    if (!dateStr) return "-";
-    const clean = String(dateStr).slice(0, 10);
-    const parts = clean.split("-").map(Number);
-    const d =
-        parts.length === 3 && !parts.some(Number.isNaN)
-            ? new Date(parts[0], parts[1] - 1, parts[2])
-            : new Date(dateStr);
-    if (Number.isNaN(d.getTime())) return clean;
-    return d.toLocaleDateString("id-ID", {
-        weekday: "long",
-        year: "numeric",
-        month: "long",
-        day: "numeric",
-    });
-};
+const formatDate = (dateStr) => formatDateDMYWithDay(dateStr);
 
 const calculateDuration = (checkIn, checkOut) => {
     if (!checkIn || !checkOut) return null;

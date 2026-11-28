@@ -7,11 +7,24 @@ import { getAvatarUrl } from "../../utils/Constant";
 import {
     getJakartaDate,
     getJakartaFirstDayOfMonth,
+    formatDateDMY,
+    getWeekdayLabel,
+    getRowNumber,
 } from "../../utils/dateUtils";
 import { parseModuleDeepLink } from "../../utils/calendarDeepLink";
+import {
+    DATE_PRESETS_ADMIN,
+    getDatePresetRange,
+    detectDatePreset,
+    normalizeDateBounds,
+    formatShortDateRange,
+    SUMBER_MAGANG_LABELS,
+} from "../../utils/filterUtils";
 import LogbookDetailModal from "../../components/LogbookDetailModal";
 import AppModal from "../../components/common/AppModal";
 import AdvancedFilters from "../../components/common/AdvancedFilters";
+import FilterBar from "../../components/common/FilterBar";
+import HistoryPagination from "../../components/common/HistoryPagination";
 
 const REJECTION_TEMPLATES = [
     "Deskripsi aktivitas terlalu singkat, mohon jelaskan lebih detail.",
@@ -31,15 +44,7 @@ const parseLocalDate = (dateStr) => {
     return Number.isNaN(d.getTime()) ? null : d;
 };
 
-const formatDateShort = (dateStr) => {
-    const d = parseLocalDate(dateStr);
-    if (!d) return "-";
-    return d.toLocaleDateString("id-ID", {
-        day: "2-digit",
-        month: "short",
-        year: "numeric",
-    });
-};
+const formatDateShort = (dateStr) => formatDateDMY(dateStr);
 
 const formatReviewerLabel = (reviewer) => {
     if (!reviewer?.name) return null;
@@ -304,58 +309,109 @@ const AdminLogbook = () => {
     };
 
     const handleQuickDate = (type) => {
-        const todayStr = getJakartaDate();
-        const today = parseLocalDate(todayStr) || new Date();
+        const { from, to } = getDatePresetRange(type);
         setActivePreset(type);
-
-        if (type === "all") {
-            setFilters((prev) => ({ ...prev, start_date: "", end_date: "" }));
-            setPage(1);
-            return;
-        }
-
-        let startDate;
-        let endDate;
-        switch (type) {
-            case "today":
-                startDate = endDate = today;
-                break;
-            case "thisWeek": {
-                const dayOfWeek = today.getDay();
-                const diffToMonday = dayOfWeek === 0 ? -6 : 1 - dayOfWeek;
-                startDate = new Date(today);
-                startDate.setDate(today.getDate() + diffToMonday);
-                endDate = new Date(startDate);
-                endDate.setDate(startDate.getDate() + 6);
-                break;
-            }
-            case "thisMonth":
-                startDate = new Date(today.getFullYear(), today.getMonth(), 1);
-                endDate = new Date(today.getFullYear(), today.getMonth() + 1, 0);
-                break;
-            case "thisYear":
-                startDate = new Date(today.getFullYear(), 0, 1);
-                endDate = new Date(today.getFullYear(), 11, 31);
-                break;
-            default:
-                return;
-        }
-
         setFilters((prev) => ({
             ...prev,
-            start_date: getJakartaDate(startDate),
-            end_date: getJakartaDate(endDate),
+            start_date: from,
+            end_date: to,
         }));
         setPage(1);
     };
 
     const handleFilterChange = (key, value) => {
         if (key === "start_date" || key === "end_date") {
-            setActivePreset("custom");
+            setFilters((prev) => {
+                const { from, to } = normalizeDateBounds(
+                    key === "start_date" ? "from" : "to",
+                    value,
+                    prev.start_date,
+                    prev.end_date,
+                );
+                return { ...prev, start_date: from, end_date: to };
+            });
+            setPage(1);
+            return;
         }
         setFilters((prev) => ({ ...prev, [key]: value }));
         setPage(1);
     };
+
+    const detectedPreset = detectDatePreset(
+        filters.start_date,
+        filters.end_date,
+        DATE_PRESETS_ADMIN,
+    );
+
+    const activeFilterChips = (() => {
+        const chips = [];
+        if (filters.division_id) {
+            const d = divisions.find(
+                (x) => Number(x.id) === Number(filters.division_id),
+            );
+            chips.push({
+                key: "division",
+                label: `Divisi: ${d?.name || `#${filters.division_id}`}`,
+                onRemove: () => handleFilterChange("division_id", ""),
+            });
+        }
+        if (filters.periode) {
+            chips.push({
+                key: "periode",
+                label: `Periode: ${filters.periode}`,
+                onRemove: () => handleFilterChange("periode", ""),
+            });
+        }
+        if (filters.sumber_magang) {
+            chips.push({
+                key: "sumber",
+                label: `Sumber: ${SUMBER_MAGANG_LABELS[filters.sumber_magang] || filters.sumber_magang}`,
+                onRemove: () => handleFilterChange("sumber_magang", ""),
+            });
+        }
+        if (selectedUserIds.length > 0) {
+            chips.push({
+                key: "users",
+                label: `User: ${selectedUserIds.length} dipilih`,
+                onRemove: () => {
+                    setSelectedUserIds([]);
+                    setPage(1);
+                },
+            });
+        }
+        if (filters.status) {
+            const st = {
+                pending: "Menunggu",
+                approved: "Disetujui",
+                rejected: "Ditolak",
+                not_filled: "Tidak Mengisi",
+            };
+            chips.push({
+                key: "status",
+                label: `Status: ${st[filters.status] || filters.status}`,
+                onRemove: () => handleFilterChange("status", ""),
+            });
+        }
+        if (searchTerm.trim()) {
+            chips.push({
+                key: "search",
+                label: `Cari: "${searchTerm.trim()}"`,
+                onRemove: () => {
+                    setSearchTerm("");
+                    setDebouncedSearch("");
+                    setPage(1);
+                },
+            });
+        }
+        if (filters.start_date || filters.end_date) {
+            chips.push({
+                key: "date",
+                label: `Tanggal: ${formatShortDateRange(filters.start_date, filters.end_date)}`,
+                onRemove: () => handleQuickDate("all"),
+            });
+        }
+        return chips;
+    })();
 
     const handleResetFilters = () => {
         setActivePreset("thisMonth");
@@ -481,166 +537,114 @@ const AdminLogbook = () => {
             </div>
 
             {/* Filters */}
-            <Card className="border-0 shadow-sm mb-4">
-                <Card.Body className="p-3">
-                    <div className="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
-                        <div className="history-preset-group" role="group" aria-label="Filter periode cepat">
-                            {[
-                                { id: "today", label: "Hari Ini" },
-                                { id: "thisWeek", label: "Minggu Ini" },
-                                { id: "thisMonth", label: "Bulan Ini" },
-                                { id: "thisYear", label: "Tahun Ini" },
-                                { id: "all", label: "Semua" },
-                            ].map((p) => (
-                                <button
-                                    key={p.id}
-                                    type="button"
-                                    className={`history-preset-btn ${
-                                        activePreset === p.id ? "active" : ""
-                                    }`}
-                                    onClick={() => handleQuickDate(p.id)}
-                                >
-                                    {p.label}
-                                </button>
-                            ))}
-                        </div>
+            {/* Unified Filter Bar */}
+            <FilterBar
+                presets={DATE_PRESETS_ADMIN}
+                activePreset={detectedPreset}
+                onPresetSelect={handleQuickDate}
+                activeChips={activeFilterChips}
+                onReset={handleResetFilters}
+            >
+                <AdvancedFilters
+                    filters={filters}
+                    setFilters={setFilters}
+                    selectedUserIds={selectedUserIds}
+                    setSelectedUserIds={setSelectedUserIds}
+                    onFilterChange={() => setPage(1)}
+                    showDivision={true}
+                    showPeriode={true}
+                    showUser={true}
+                    showSumberMagang={true}
+                    role="admin"
+                    externalUsers={users}
+                    externalDivisions={divisions}
+                />
 
-                        <div className="d-flex align-items-center gap-2">
-                            <button
-                                type="button"
-                                className="btn btn-sm btn-outline-secondary d-md-none"
-                                onClick={() =>
-                                    setShowMobileFilters((prev) => !prev)
-                                }
-                            >
-                                <i
-                                    className="bi bi-sliders me-1"
-                                    aria-hidden="true"
-                                />
-                                Filter
-                            </button>
-                            <Button
-                                size="sm"
-                                variant="outline-danger"
-                                onClick={handleResetFilters}
-                            >
-                                <i
-                                    className="bi bi-arrow-counterclockwise me-1"
-                                    aria-hidden="true"
-                                />
-                                Reset
-                            </Button>
-                        </div>
-                    </div>
-
-                    <div className={showMobileFilters ? "" : "d-none d-md-block"}>
-                        <AdvancedFilters
-                            filters={filters}
-                            setFilters={(next) => {
-                                setFilters(next);
+                <Row className="g-2 align-items-end">
+                    <Col xs={12} md={4}>
+                        <Form.Label
+                            htmlFor="admin-logbook-search"
+                            className="small fw-semibold mb-1"
+                        >
+                            Cari Karyawan / Aktivitas
+                        </Form.Label>
+                        <Form.Control
+                            id="admin-logbook-search"
+                            size="sm"
+                            type="text"
+                            placeholder="Nama, NIP, aktivitas, catatan..."
+                            value={searchTerm}
+                            onChange={(e) => {
+                                setSearchTerm(e.target.value);
                                 setPage(1);
                             }}
-                            selectedUserIds={selectedUserIds}
-                            setSelectedUserIds={(ids) => {
-                                setSelectedUserIds(ids);
-                                setPage(1);
-                            }}
-                            showDivision={true}
-                            showPeriode={true}
-                            showUser={true}
-                            showSumberMagang={true}
-                            role="admin"
-                            externalUsers={users}
-                            externalDivisions={divisions}
                         />
-
-                        <Row className="g-2 mt-2 align-items-end">
-                            <Col xs={12} md={4}>
-                                <Form.Label
-                                    htmlFor="admin-logbook-search"
-                                    className="small fw-semibold mb-1"
-                                >
-                                    Cari Karyawan / Aktivitas
-                                </Form.Label>
-                                <Form.Control
-                                    id="admin-logbook-search"
-                                    size="sm"
-                                    type="text"
-                                    placeholder="Nama, NIP, aktivitas, catatan..."
-                                    value={searchTerm}
-                                    onChange={(e) => {
-                                        setSearchTerm(e.target.value);
-                                        setPage(1);
-                                    }}
-                                />
-                            </Col>
-                            <Col xs={6} md={2}>
-                                <Form.Label
-                                    htmlFor="admin-logbook-status"
-                                    className="small fw-semibold mb-1"
-                                >
-                                    Status
-                                </Form.Label>
-                                <Form.Select
-                                    id="admin-logbook-status"
-                                    size="sm"
-                                    value={filters.status}
-                                    onChange={(e) =>
-                                        handleFilterChange("status", e.target.value)
-                                    }
-                                >
-                                    <option value="">Semua Status</option>
-                                    <option value="pending">Menunggu</option>
-                                    <option value="approved">Disetujui</option>
-                                    <option value="rejected">Ditolak</option>
-                                    <option value="not_filled">Tidak Mengisi</option>
-                                </Form.Select>
-                            </Col>
-                            <Col xs={6} md={3}>
-                                <Form.Label
-                                    htmlFor="admin-logbook-start"
-                                    className="small fw-semibold mb-1"
-                                >
-                                    Dari Tanggal
-                                </Form.Label>
-                                <Form.Control
-                                    id="admin-logbook-start"
-                                    size="sm"
-                                    type="date"
-                                    value={filters.start_date}
-                                    onChange={(e) =>
-                                        handleFilterChange(
-                                            "start_date",
-                                            e.target.value,
-                                        )
-                                    }
-                                />
-                            </Col>
-                            <Col xs={6} md={3}>
-                                <Form.Label
-                                    htmlFor="admin-logbook-end"
-                                    className="small fw-semibold mb-1"
-                                >
-                                    Sampai Tanggal
-                                </Form.Label>
-                                <Form.Control
-                                    id="admin-logbook-end"
-                                    size="sm"
-                                    type="date"
-                                    value={filters.end_date}
-                                    min={filters.start_date || undefined}
-                                    onChange={(e) =>
-                                        handleFilterChange(
-                                            "end_date",
-                                            e.target.value,
-                                        )
-                                    }
-                                />
-                            </Col>
-                        </Row>
-                    </div>
-                </Card.Body>
-            </Card>
+                    </Col>
+                    <Col xs={6} md={2}>
+                        <Form.Label
+                            htmlFor="admin-logbook-status"
+                            className="small fw-semibold mb-1"
+                        >
+                            Status
+                        </Form.Label>
+                        <Form.Select
+                            id="admin-logbook-status"
+                            size="sm"
+                            value={filters.status}
+                            onChange={(e) =>
+                                handleFilterChange("status", e.target.value)
+                            }
+                        >
+                            <option value="">Semua Status</option>
+                            <option value="pending">Menunggu</option>
+                            <option value="approved">Disetujui</option>
+                            <option value="rejected">Ditolak</option>
+                            <option value="not_filled">Tidak Mengisi</option>
+                        </Form.Select>
+                    </Col>
+                    <Col xs={6} md={3}>
+                        <Form.Label
+                            htmlFor="admin-logbook-start"
+                            className="small fw-semibold mb-1"
+                        >
+                            Dari Tanggal
+                        </Form.Label>
+                        <Form.Control
+                            id="admin-logbook-start"
+                            size="sm"
+                            type="date"
+                            value={filters.start_date}
+                            onChange={(e) =>
+                                handleFilterChange(
+                                    "start_date",
+                                    e.target.value,
+                                )
+                            }
+                        />
+                    </Col>
+                    <Col xs={6} md={3}>
+                        <Form.Label
+                            htmlFor="admin-logbook-end"
+                            className="small fw-semibold mb-1"
+                        >
+                            Sampai Tanggal
+                        </Form.Label>
+                        <Form.Control
+                            id="admin-logbook-end"
+                            size="sm"
+                            type="date"
+                            value={filters.end_date}
+                            min={filters.start_date || undefined}
+                            onChange={(e) =>
+                                handleFilterChange(
+                                    "end_date",
+                                    e.target.value,
+                                )
+                            }
+                        />
+                    </Col>
+                </Row>
+            </FilterBar>
 
             {/* Logbook List */}
             <Card className="border-0 shadow-sm">
@@ -700,7 +704,8 @@ const AdminLogbook = () => {
                                         }}
                                     >
                                         <tr>
-                                            <th className="px-4 py-3">Karyawan</th>
+                                            <th className="text-center py-3" style={{ width: "54px" }}>No</th>
+                                            <th className="px-3 py-3">Karyawan</th>
                                             <th className="py-3">Divisi</th>
                                             <th className="py-3">Tanggal</th>
                                             <th className="py-3">Aktivitas</th>
@@ -716,7 +721,12 @@ const AdminLogbook = () => {
                                         </tr>
                                     </thead>
                                     <tbody>
-                                        {logbooks.map((logbook) => {
+                                        {logbooks.map((logbook, idx) => {
+                                            const rowNum = getRowNumber(
+                                                page,
+                                                pagination?.limit || 20,
+                                                idx,
+                                            );
                                             const badge = getStatusBadge(
                                                 logbook.status,
                                             );
@@ -739,7 +749,12 @@ const AdminLogbook = () => {
                                                         );
                                                     }}
                                                 >
-                                                    <td className="px-4 py-3">
+                                                    <td className="text-center py-3">
+                                                        <span className="history-row-num">
+                                                            {rowNum}
+                                                        </span>
+                                                    </td>
+                                                    <td className="px-3 py-3">
                                                         <div className="d-flex align-items-center gap-2">
                                                             <img
                                                                 src={getAvatarUrl(
@@ -786,9 +801,16 @@ const AdminLogbook = () => {
                                                         {logbook.user?.division
                                                             ?.name || "-"}
                                                     </td>
-                                                    <td className="py-3 text-nowrap small fw-semibold">
-                                                        {formatDateShort(
-                                                            logbook.date,
+                                                    <td className="py-3 text-nowrap">
+                                                        <div className="history-date-dmy small">
+                                                            {formatDateShort(
+                                                                logbook.date,
+                                                            )}
+                                                        </div>
+                                                        {logbook.date && (
+                                                            <div className="history-date-day">
+                                                                {getWeekdayLabel(logbook.date)}
+                                                            </div>
                                                         )}
                                                     </td>
                                                     <td className="py-3" style={{ maxWidth: "280px" }}>
@@ -955,7 +977,12 @@ const AdminLogbook = () => {
 
                             {/* Mobile Card List */}
                             <div className="d-md-none attendance-mobile-list p-2">
-                                {logbooks.map((logbook) => {
+                                {logbooks.map((logbook, idx) => {
+                                    const rowNum = getRowNumber(
+                                        page,
+                                        pagination?.limit || 20,
+                                        idx,
+                                    );
                                     const badge = getStatusBadge(logbook.status);
                                     const isPending = logbook.status === "pending";
                                     return (
@@ -981,6 +1008,9 @@ const AdminLogbook = () => {
                                         >
                                             <div className="d-flex justify-content-between align-items-start gap-2 mb-2">
                                                 <div className="d-flex align-items-center gap-2 min-w-0">
+                                                    <span className="history-row-num">
+                                                        #{rowNum}
+                                                    </span>
                                                     <img
                                                         src={getAvatarUrl(
                                                             logbook.user,
@@ -1007,17 +1037,11 @@ const AdminLogbook = () => {
                                                         <div className="fw-bold small text-truncate">
                                                             {logbook.user?.name}
                                                         </div>
-                                                        <div
-                                                            className="text-muted text-truncate"
-                                                            style={{
-                                                                fontSize:
-                                                                    "0.75rem",
-                                                            }}
-                                                        >
+                                                        <div className="history-date-dmy small text-muted text-truncate">
                                                             {logbook.user
                                                                 ?.division
                                                                 ?.name || "-"}{" "}
-                                                            •{" "}
+                                                            ·{" "}
                                                             {formatDateShort(
                                                                 logbook.date,
                                                             )}
@@ -1111,123 +1135,17 @@ const AdminLogbook = () => {
                                 })}
                             </div>
 
-                            {/* Pagination */}
-                            {pagination && pagination.total_pages > 1 && (
-                                <div className="d-flex flex-column flex-sm-row justify-content-between align-items-center gap-2 px-3 px-md-4 py-3 border-top">
-                                    <div className="text-muted small">
-                                        Menampilkan{" "}
-                                        {(page - 1) * pagination.limit + 1} -{" "}
-                                        {Math.min(
-                                            page * pagination.limit,
-                                            pagination.total_records,
-                                        )}{" "}
-                                        dari {pagination.total_records} data
-                                    </div>
-                                    <nav aria-label="Paginasi logbook admin">
-                                        <ul className="pagination pagination-sm mb-0">
-                                            <li
-                                                className={`page-item ${
-                                                    !pagination.has_prev
-                                                        ? "disabled"
-                                                        : ""
-                                                }`}
-                                            >
-                                                <button
-                                                    type="button"
-                                                    className="page-link"
-                                                    onClick={() =>
-                                                        setPage(page - 1)
-                                                    }
-                                                    disabled={
-                                                        !pagination.has_prev
-                                                    }
-                                                    aria-label="Halaman sebelumnya"
-                                                >
-                                                    <i
-                                                        className="bi bi-chevron-left"
-                                                        aria-hidden="true"
-                                                    />
-                                                </button>
-                                            </li>
-                                            {Array.from(
-                                                {
-                                                    length: Math.min(
-                                                        5,
-                                                        pagination.total_pages,
-                                                    ),
-                                                },
-                                                (_, i) => {
-                                                    let pageNum;
-                                                    if (
-                                                        pagination.total_pages <=
-                                                        5
-                                                    ) {
-                                                        pageNum = i + 1;
-                                                    } else if (page <= 3) {
-                                                        pageNum = i + 1;
-                                                    } else if (
-                                                        page >=
-                                                        pagination.total_pages -
-                                                            2
-                                                    ) {
-                                                        pageNum =
-                                                            pagination.total_pages -
-                                                            4 +
-                                                            i;
-                                                    } else {
-                                                        pageNum = page - 2 + i;
-                                                    }
-                                                    return (
-                                                        <li
-                                                            key={pageNum}
-                                                            className={`page-item ${
-                                                                page === pageNum
-                                                                    ? "active"
-                                                                    : ""
-                                                            }`}
-                                                        >
-                                                            <button
-                                                                type="button"
-                                                                className="page-link"
-                                                                onClick={() =>
-                                                                    setPage(
-                                                                        pageNum,
-                                                                    )
-                                                                }
-                                                            >
-                                                                {pageNum}
-                                                            </button>
-                                                        </li>
-                                                    );
-                                                },
-                                            )}
-                                            <li
-                                                className={`page-item ${
-                                                    !pagination.has_next
-                                                        ? "disabled"
-                                                        : ""
-                                                }`}
-                                            >
-                                                <button
-                                                    type="button"
-                                                    className="page-link"
-                                                    onClick={() =>
-                                                        setPage(page + 1)
-                                                    }
-                                                    disabled={
-                                                        !pagination.has_next
-                                                    }
-                                                    aria-label="Halaman berikutnya"
-                                                >
-                                                    <i
-                                                        className="bi bi-chevron-right"
-                                                        aria-hidden="true"
-                                                    />
-                                                </button>
-                                            </li>
-                                        </ul>
-                                    </nav>
-                                </div>
+                            {/* Unified Pagination */}
+                            {pagination && pagination.total_records > 0 && (
+                                <HistoryPagination
+                                    page={page}
+                                    totalPages={pagination.total_pages}
+                                    totalRecords={pagination.total_records}
+                                    limit={pagination.limit || 20}
+                                    onPageChange={setPage}
+                                    itemLabel="entri"
+                                    ariaLabel="Navigasi halaman logbook admin"
+                                />
                             )}
                         </>
                     )}
