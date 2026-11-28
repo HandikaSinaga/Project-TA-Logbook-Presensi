@@ -26,7 +26,9 @@ const SupervisorRoutes = () => {
                     <Route path="dashboard" element={<Dashboard />} />
                     <Route path="attendance" element={<Attendance />} />
                     <Route path="logbooks" element={<Logbook />} />
+                    <Route path="logbook" element={<Logbook />} />
                     <Route path="leaves" element={<Leave />} />
+                    <Route path="leave" element={<Leave />} />
                     <Route path="work-calendar" element={<WorkCalendar />} />
                     <Route path="division" element={<Division />} />
                     <Route

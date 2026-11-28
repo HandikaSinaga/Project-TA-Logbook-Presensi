@@ -1,5 +1,9 @@
 import { useState, useEffect } from "react";
 import axiosInstance from "../../utils/axiosInstance";
+import {
+    getJakartaDate,
+    getJakartaFirstDayOfMonth,
+} from "../../utils/dateUtils";
 import toast from "react-hot-toast";
 import { OverlayTrigger, Tooltip, Spinner } from "react-bootstrap";
 import AdvancedFilters from "../../components/common/AdvancedFilters";
@@ -10,8 +14,8 @@ const AdminReports = () => {
     const [divisions, setDivisions] = useState([]);
     const [users, setUsers] = useState([]);
     const [filters, setFilters] = useState({
-        start_date: new Date(new Date().setDate(1)).toISOString().split("T")[0],
-        end_date: new Date().toISOString().split("T")[0],
+        start_date: getJakartaFirstDayOfMonth(),
+        end_date: getJakartaDate(),
         division_id: "",
         periode: "",
         sumber_magang: "",
@@ -21,6 +25,7 @@ const AdminReports = () => {
         work_type: "",
         leave_type: "",
     });
+    const [activeQuickDate, setActiveQuickDate] = useState("");
     const [reportData, setReportData] = useState(null);
     const [activeTab, setActiveTab] = useState("attendance");
     const [selectedUserIds, setSelectedUserIds] = useState([]);
@@ -135,7 +140,7 @@ const AdminReports = () => {
             case "today":
                 startDate = endDate = new Date();
                 break;
-            case "thisWeek":
+            case "thisWeek": {
                 const dayOfWeek = today.getDay();
                 const diffToMonday = dayOfWeek === 0 ? -6 : 1 - dayOfWeek;
                 startDate = new Date(today);
@@ -143,6 +148,7 @@ const AdminReports = () => {
                 endDate = new Date(startDate);
                 endDate.setDate(startDate.getDate() + 6);
                 break;
+            }
             case "thisMonth":
                 startDate = new Date(today.getFullYear(), today.getMonth(), 1);
                 endDate = new Date(
@@ -159,17 +165,22 @@ const AdminReports = () => {
                 return;
         }
 
-        setFilters({
+        const nextFilters = {
             ...filters,
-            start_date: startDate.toISOString().split("T")[0],
-            end_date: endDate.toISOString().split("T")[0],
-        });
+            start_date: getJakartaDate(startDate),
+            end_date: getJakartaDate(endDate),
+        };
+        setFilters(nextFilters);
+        setActiveQuickDate(type);
+        if (reportData) {
+            generateReport(nextFilters);
+        }
     };
 
     const resetFilters = () => {
         setFilters({
-            start_date: new Date(new Date().setDate(1)).toISOString().split("T")[0],
-            end_date: new Date().toISOString().split("T")[0],
+            start_date: getJakartaFirstDayOfMonth(),
+            end_date: getJakartaDate(),
             division_id: "",
             periode: "",
             sumber_magang: "",
@@ -179,26 +190,33 @@ const AdminReports = () => {
             work_type: "",
             leave_type: "",
         });
+        setActiveQuickDate("");
         setSelectedUserIds([]);
         setReportData(null);
         setCurrentPage(1);
     };
 
-    const generateReport = async () => {
+    const generateReport = async (overrideFilters = null) => {
+        const activeFilters =
+            overrideFilters &&
+            typeof overrideFilters === "object" &&
+            "start_date" in overrideFilters
+                ? overrideFilters
+                : filters;
         setLoading(true);
         const toastId = toast.loading("Menghasilkan laporan...");
 
         try {
             const params = new URLSearchParams({
-                start_date: filters.start_date,
-                end_date: filters.end_date,
+                start_date: activeFilters.start_date,
+                end_date: activeFilters.end_date,
             });
 
-            if (filters.division_id)
-                params.append("division_id", filters.division_id);
-            if (filters.periode) params.append("periode", filters.periode);
-            if (filters.sumber_magang)
-                params.append("sumber_magang", filters.sumber_magang);
+            if (activeFilters.division_id)
+                params.append("division_id", activeFilters.division_id);
+            if (activeFilters.periode) params.append("periode", activeFilters.periode);
+            if (activeFilters.sumber_magang)
+                params.append("sumber_magang", activeFilters.sumber_magang);
             // Append selected user IDs
             if (selectedUserIds.length > 0) {
                 selectedUserIds.forEach((id) => params.append("user_ids", id));
@@ -206,23 +224,26 @@ const AdminReports = () => {
 
             // Attendance: status & work_type & approval_status
             if (reportType === "attendance") {
-                if (filters.status) params.append("status", filters.status);
-                if (filters.work_type)
-                    params.append("work_type", filters.work_type);
-                if (filters.attendance_approval_status)
-                    params.append("approval_status", filters.attendance_approval_status);
+                if (activeFilters.status) params.append("status", activeFilters.status);
+                if (activeFilters.work_type)
+                    params.append("work_type", activeFilters.work_type);
+                if (activeFilters.attendance_approval_status)
+                    params.append(
+                        "approval_status",
+                        activeFilters.attendance_approval_status,
+                    );
             }
 
             // For logbook/leave: use approval_status as status
             if (
                 (reportType === "logbook" || reportType === "leave") &&
-                filters.approval_status
+                activeFilters.approval_status
             ) {
-                params.append("status", filters.approval_status);
+                params.append("status", activeFilters.approval_status);
             }
 
-            if (reportType === "leave" && filters.leave_type) {
-                params.append("type", filters.leave_type);
+            if (reportType === "leave" && activeFilters.leave_type) {
+                params.append("type", activeFilters.leave_type);
             }
 
             // Map frontend reportType to backend route
@@ -554,7 +575,8 @@ const AdminReports = () => {
                                 }
                             >
                                 <button
-                                    className="btn btn-sm btn-outline-primary"
+                                    type="button"
+                                    className={`btn btn-sm ${activeQuickDate === "today" ? "btn-primary" : "btn-outline-primary"}`}
                                     onClick={() => handleQuickDate("today")}
                                 >
                                     <i className="bi bi-calendar-day me-1"></i>
@@ -570,7 +592,8 @@ const AdminReports = () => {
                                 }
                             >
                                 <button
-                                    className="btn btn-sm btn-outline-primary"
+                                    type="button"
+                                    className={`btn btn-sm ${activeQuickDate === "thisWeek" ? "btn-primary" : "btn-outline-primary"}`}
                                     onClick={() => handleQuickDate("thisWeek")}
                                 >
                                     <i className="bi bi-calendar-week me-1"></i>
@@ -584,7 +607,8 @@ const AdminReports = () => {
                                 }
                             >
                                 <button
-                                    className="btn btn-sm btn-outline-primary"
+                                    type="button"
+                                    className={`btn btn-sm ${activeQuickDate === "thisMonth" ? "btn-primary" : "btn-outline-primary"}`}
                                     onClick={() => handleQuickDate("thisMonth")}
                                 >
                                     <i className="bi bi-calendar-month me-1"></i>
@@ -598,7 +622,8 @@ const AdminReports = () => {
                                 }
                             >
                                 <button
-                                    className="btn btn-sm btn-outline-primary"
+                                    type="button"
+                                    className={`btn btn-sm ${activeQuickDate === "thisYear" ? "btn-primary" : "btn-outline-primary"}`}
                                     onClick={() => handleQuickDate("thisYear")}
                                 >
                                     <i className="bi bi-calendar3 me-1"></i>
@@ -606,6 +631,7 @@ const AdminReports = () => {
                                 </button>
                             </OverlayTrigger>
                             <button
+                                type="button"
                                 className="btn btn-sm btn-outline-danger"
                                 onClick={resetFilters}
                             >
@@ -645,12 +671,13 @@ const AdminReports = () => {
                                 type="date"
                                 className="form-control"
                                 value={filters.start_date}
-                                onChange={(e) =>
-                                    setFilters({
-                                        ...filters,
+                                onChange={(e) => {
+                                    setActiveQuickDate("");
+                                    setFilters((prev) => ({
+                                        ...prev,
                                         start_date: e.target.value,
-                                    })
-                                }
+                                    }));
+                                }}
                             />
                         </div>
                         <div className="col-md-4">
@@ -662,12 +689,13 @@ const AdminReports = () => {
                                 type="date"
                                 className="form-control"
                                 value={filters.end_date}
-                                onChange={(e) =>
-                                    setFilters({
-                                        ...filters,
+                                onChange={(e) => {
+                                    setActiveQuickDate("");
+                                    setFilters((prev) => ({
+                                        ...prev,
                                         end_date: e.target.value,
-                                    })
-                                }
+                                    }));
+                                }}
                             />
                         </div>
                     </div>
@@ -1253,13 +1281,13 @@ const AdminReports = () => {
                                                                                           return <span className="text-muted">-</span>;
                                                                                       })()}
                                                                                  </td>
-                                                                                 <td style={{maxWidth:"200px"}}>
-                                                                                     <small className="text-muted d-block text-truncate" title={item.check_in_address || ""}>{item.check_in_address ? <><i className="bi bi-geo-alt-fill text-primary me-1"></i>{item.check_in_address}</> : <span className="text-muted">-</span>}</small>
-                                                                                     {item.offsite_reason && <small className="text-warning d-block text-truncate"><i className="bi bi-exclamation-circle me-1"></i>{item.offsite_reason}</small>}
+                                                                                 <td style={{maxWidth:"260px"}}>
+                                                                                     <small className="text-muted d-block text-clamp-2" title={item.check_in_address || ""}>{item.check_in_address ? <><i className="bi bi-geo-alt-fill text-primary me-1"></i>{item.check_in_address}</> : <span className="text-muted">-</span>}</small>
+                                                                                     {item.offsite_reason && <small className="text-warning d-block text-clamp-2" title={item.offsite_reason}><i className="bi bi-exclamation-circle me-1"></i>{item.offsite_reason}</small>}
                                                                                  </td>
-                                                                                 <td style={{maxWidth:"200px"}}>
-                                                                                     <small className="text-muted d-block text-truncate" title={item.check_out_address || ""}>{item.check_out_time ? (item.check_out_address ? <><i className="bi bi-geo-alt text-danger me-1"></i>{item.check_out_address}</> : <span className="text-muted">-</span>) : <span className="badge bg-warning bg-opacity-10 text-warning">Belum CO</span>}</small>
-                                                                                     {item.checkout_offsite_reason && <small className="text-warning d-block text-truncate"><i className="bi bi-exclamation-circle me-1"></i>{item.checkout_offsite_reason}</small>}
+                                                                                 <td style={{maxWidth:"260px"}}>
+                                                                                     <small className="text-muted d-block text-clamp-2" title={item.check_out_address || ""}>{item.check_out_time ? (item.check_out_address ? <><i className="bi bi-geo-alt text-danger me-1"></i>{item.check_out_address}</> : <span className="text-muted">-</span>) : <span className="badge bg-warning bg-opacity-10 text-warning">Belum CO</span>}</small>
+                                                                                     {item.checkout_offsite_reason && <small className="text-warning d-block text-clamp-2" title={item.checkout_offsite_reason}><i className="bi bi-exclamation-circle me-1"></i>{item.checkout_offsite_reason}</small>}
                                                                                  </td>
                                                                             </tr>
                                                                         );
@@ -2074,7 +2102,7 @@ const AdminReports = () => {
                                                                                              if (wt === "offsite") return <span className="badge" style={{background:"#FDE8D0",color:"#5C3317",fontSize:"0.7rem"}}>Offsite</span>;
                                                                                              return null;
                                                                                          })()}
-                                                                                         {item.check_in_address && <div className="text-truncate mt-1" style={{fontSize:"0.7rem",maxWidth:"200px"}} title={item.check_in_address}><i className="bi bi-geo-alt-fill text-primary me-1"></i>{item.check_in_address}</div>}
+                                                                                         {item.check_in_address && <div className="text-clamp-2 mt-1" style={{fontSize:"0.72rem",maxWidth:"260px"}} title={item.check_in_address}><i className="bi bi-geo-alt-fill text-primary me-1"></i>{item.check_in_address}</div>}
                                                                                      </div>
                                                                                  )}
                                                                             </>

@@ -8,8 +8,6 @@ const router = express.Router();
 router.post("/login", AuthController.login);
 router.post("/register", AuthController.register);
 router.post("/google-idtoken", AuthController.googleLogin);
-router.get("/google", AuthController.googleAuth);
-router.get("/google/callback", AuthController.googleCallback);
 
 // Protected routes
 router.post("/logout", authMiddleware, AuthController.logout);

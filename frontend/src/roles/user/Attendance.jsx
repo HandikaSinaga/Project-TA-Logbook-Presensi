@@ -1,10 +1,23 @@
 import { useState, useEffect, useRef } from "react";
+import { useSearchParams } from "react-router-dom";
 import axiosInstance from "../../utils/axiosInstance";
 import toast from "react-hot-toast";
 import { getImageUrl } from "../../utils/Constant";
+import { parseModuleDeepLink } from "../../utils/calendarDeepLink";
 import AttendanceDetailModal from "../../components/AttendanceDetailModal";
+import LiveCameraCapture from "../../components/attendance/LiveCameraCapture";
 
 const Attendance = () => {
+    const [searchParams] = useSearchParams();
+    const initialDeepLink = parseModuleDeepLink(searchParams, [
+        "present",
+        "late",
+        "absent",
+        "holiday",
+        "no_checkout",
+    ]);
+    const openedRecordRef = useRef(null);
+
     const [loading, setLoading] = useState(true);
     const [todayAttendance, setTodayAttendance] = useState(null);
     const [attendanceHistory, setAttendanceHistory] = useState([]);
@@ -13,11 +26,29 @@ const Attendance = () => {
     // Workday status state
     const [workdayStatus, setWorkdayStatus] = useState(null);
     const [isWorkday, setIsWorkday] = useState(true); // Default true until checked
+    const [workdayChecked, setWorkdayChecked] = useState(false);
+    const hasRequestedLocationRef = useRef(false);
 
-    // Pagination state for history
+    // Pagination & summary state for history
     const [page, setPage] = useState(1);
+    const [historyLimit, setHistoryLimit] = useState(10);
     const [pagination, setPagination] = useState(null);
     const [historyLoading, setHistoryLoading] = useState(false);
+    const [historySummary, setHistorySummary] = useState({
+        total: 0,
+        present: 0,
+        late: 0,
+        absent: 0,
+        holiday: 0,
+        no_checkout: 0,
+        onsite: 0,
+        offsite: 0,
+    });
+    const [activePreset, setActivePreset] = useState(
+        initialDeepLink.hasDateFilter ? "custom" : "all",
+    );
+    const [showMobileFilters, setShowMobileFilters] = useState(false);
+    const historyReqIdRef = useRef(0);
 
     // Location & Detection
     const [location, setLocation] = useState(null);
@@ -37,14 +68,19 @@ const Attendance = () => {
 
     // Filter states
     const [filterWorkType, setFilterWorkType] = useState("all");
-    const [filterStatus, setFilterStatus] = useState("all");
-    const [filterDateFrom, setFilterDateFrom] = useState("");
-    const [filterDateTo, setFilterDateTo] = useState("");
+    const [filterStatus, setFilterStatus] = useState(
+        initialDeepLink.status || "all",
+    );
+    const [filterDateFrom, setFilterDateFrom] = useState(
+        initialDeepLink.dateFrom,
+    );
+    const [filterDateTo, setFilterDateTo] = useState(initialDeepLink.dateTo);
     const [filteredHistory, setFilteredHistory] = useState([]);
 
-    // Detail modal state
+    // Detail modal & right-panel tab state
     const [showDetailModal, setShowDetailModal] = useState(false);
     const [selectedAttendance, setSelectedAttendance] = useState(null);
+    const [infoTab, setInfoTab] = useState("schedule");
 
     // Prevent toast spam
     const [hasShownWorkTypeToast, setHasShownWorkTypeToast] = useState(false);
@@ -54,8 +90,7 @@ const Attendance = () => {
         fetchUserProfile();
         fetchAttendanceData();
         fetchTimeSettings();
-        fetchWorkdayStatus(); // Check if today is workday
-        getCurrentLocation();
+        fetchWorkdayStatus(); // Check if today is workday (GPS only requested on workdays)
 
         // Refresh time settings setiap 5 menit untuk catch perubahan dari admin
         const timeSettingsInterval = setInterval(
@@ -80,27 +115,64 @@ const Attendance = () => {
     useEffect(() => {
         fetchAttendanceHistory();
         // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [page, filterWorkType, filterStatus, filterDateFrom, filterDateTo]);
+    }, [page, historyLimit, filterWorkType, filterStatus, filterDateFrom, filterDateTo]);
 
-    // Remove the filter effect since we now fetch with filters
-    // useEffect(() => {
-    //     filterAttendanceData();
-    // }, [...]);
-
-    // Simplified - no more client-side filtering
     useEffect(() => {
         setFilteredHistory(attendanceHistory);
-    }, [attendanceHistory]);
+        const dl = parseModuleDeepLink(searchParams);
+        if (
+            dl.openId &&
+            openedRecordRef.current !== dl.openId &&
+            attendanceHistory.length > 0
+        ) {
+            const match = attendanceHistory.find(
+                (a) => Number(a.id) === dl.openId,
+            );
+            if (match) {
+                openedRecordRef.current = dl.openId;
+                setSelectedAttendance(match);
+                setShowDetailModal(true);
+            }
+        }
+    }, [attendanceHistory, searchParams]);
 
-    // Simplified - no more client-side filtering needed since backend handles it
     useEffect(() => {
-        setFilteredHistory(attendanceHistory);
-    }, [attendanceHistory]);
+        const dl = parseModuleDeepLink(searchParams, [
+            "present",
+            "late",
+            "absent",
+            "holiday",
+            "no_checkout",
+        ]);
+        if (dl.hasDateFilter) {
+            setFilterDateFrom(dl.dateFrom);
+            setFilterDateTo(dl.dateTo);
+            setActivePreset("custom");
+            setPage(1);
+        }
+        if (dl.status) {
+            setFilterStatus(dl.status);
+            setPage(1);
+        }
+    }, [searchParams]);
 
-    // Auto-detect work type setelah location tersedia
+    // Request GPS otomatis hanya jika hari kerja (hindari deteksi lokasi/OFFSITE saat libur/akhir pekan)
+    useEffect(() => {
+        if (workdayChecked && isWorkday && !hasRequestedLocationRef.current) {
+            hasRequestedLocationRef.current = true;
+            getCurrentLocation();
+        }
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [workdayChecked, isWorkday]);
+
+    // Auto-detect work type setelah location tersedia (khusus hari kerja)
     // Untuk check-in: belum check-in
     // Untuk check-out: sudah check-in tapi belum check-out
     useEffect(() => {
+        if (!workdayChecked || !isWorkday) {
+            setWorkTypeDetection(null);
+            return;
+        }
         if (location) {
             // Detect untuk check-in (belum check-in)
             if (!todayAttendance?.check_in_time) {
@@ -114,9 +186,11 @@ const Attendance = () => {
                 detectWorkType();
             }
         }
-    }, [location, todayAttendance]);
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [location, todayAttendance, workdayChecked, isWorkday]);
 
     const detectWorkType = async () => {
+        if (!isWorkday) return;
         try {
             setIsDetectingWorkType(true);
 
@@ -271,24 +345,36 @@ const Attendance = () => {
             setWorkdayStatus(status);
             setIsWorkday(status.canCheckIn);
 
+            if (!status.canCheckIn) {
+                setWorkTypeDetection(null);
+                setHasShownWorkTypeToast(false);
+            }
+
             console.log("[Workday Status]", status);
 
-            // Show notification if not a workday
+            // Show calm notification if check-in is not required/available today
             if (!status.canCheckIn) {
-                if (status.isHoliday) {
-                    toast.error(
-                        `🎉 Hari Libur: ${status.holiday?.name || "Tidak ada presensi hari ini"}`,
+                if (status.isOnLeave) {
+                    toast(
+                        status.eligibilityMessage ||
+                            "Anda sedang dalam masa izin yang disetujui hari ini.",
+                        { duration: 6000, id: "leave-notice" },
+                    );
+                } else if (status.isHoliday) {
+                    toast(
+                        `Hari Libur: ${status.holiday?.name || "Tidak ada kewajiban presensi hari ini"}`,
                         { duration: 6000, id: "holiday-notice" },
                     );
                 } else if (status.isWeekend) {
-                    toast(`📅 Akhir Pekan: Presensi tidak tersedia`, {
-                        icon: "🏖️",
+                    toast("Akhir Pekan: Tidak ada kewajiban presensi hari ini", {
                         duration: 6000,
                         id: "weekend-notice",
                     });
                 } else {
-                    toast.error(
-                        status.message || "Presensi tidak tersedia hari ini",
+                    toast(
+                        status.eligibilityMessage ||
+                            status.message ||
+                            "Presensi tidak tersedia hari ini",
                         { duration: 6000, id: "workday-notice" },
                     );
                 }
@@ -297,15 +383,18 @@ const Attendance = () => {
             console.error("Error fetching workday status:", error);
             // Default to allow (fail-open for better UX, backend will still validate)
             setIsWorkday(true);
+        } finally {
+            setWorkdayChecked(true);
         }
     };
 
     const fetchAttendanceHistory = async () => {
+        const reqId = ++historyReqIdRef.current;
         try {
             setHistoryLoading(true);
             const params = {
                 page,
-                limit: 20, // Show 20 records per page
+                limit: historyLimit,
             };
 
             // Apply filters
@@ -319,14 +408,152 @@ const Attendance = () => {
             const historyRes = await axiosInstance.get("/user/attendance", {
                 params,
             });
-            setAttendanceHistory(historyRes.data.data || historyRes.data || []);
-            setPagination(historyRes.data.pagination);
+
+            // Ignore out-of-order responses from earlier filter clicks
+            if (reqId !== historyReqIdRef.current) return;
+
+            const rows = historyRes.data.data || historyRes.data || [];
+            setAttendanceHistory(rows);
+            setPagination(historyRes.data.pagination || null);
+
+            if (historyRes.data.summary) {
+                setHistorySummary({
+                    total: 0,
+                    present: 0,
+                    late: 0,
+                    absent: 0,
+                    holiday: 0,
+                    no_checkout: 0,
+                    onsite: 0,
+                    offsite: 0,
+                    ...historyRes.data.summary,
+                });
+            } else {
+                // Safe fallback if backend instance hasn't restarted yet
+                const fallbackTotal =
+                    historyRes.data.pagination?.total_records ?? rows.length;
+                setHistorySummary((prev) => ({
+                    ...prev,
+                    total: fallbackTotal,
+                }));
+            }
         } catch (error) {
+            if (reqId !== historyReqIdRef.current) return;
             console.error("Error fetching attendance history:", error);
             toast.error("Gagal memuat riwayat presensi");
         } finally {
-            setHistoryLoading(false);
+            if (reqId === historyReqIdRef.current) {
+                setHistoryLoading(false);
+            }
         }
+    };
+
+    const toLocalDateStr = (d) => {
+        const y = d.getFullYear();
+        const m = String(d.getMonth() + 1).padStart(2, "0");
+        const day = String(d.getDate()).padStart(2, "0");
+        return `${y}-${m}-${day}`;
+    };
+
+    const applyDatePreset = (preset) => {
+        const now = new Date();
+        let from = "";
+        let to = "";
+        if (preset === "7d") {
+            const start = new Date(now);
+            start.setDate(now.getDate() - 6);
+            from = toLocalDateStr(start);
+            to = toLocalDateStr(now);
+        } else if (preset === "this_month") {
+            from = toLocalDateStr(new Date(now.getFullYear(), now.getMonth(), 1));
+            to = toLocalDateStr(now);
+        } else if (preset === "last_month") {
+            from = toLocalDateStr(new Date(now.getFullYear(), now.getMonth() - 1, 1));
+            to = toLocalDateStr(new Date(now.getFullYear(), now.getMonth(), 0));
+        }
+        setActivePreset(preset);
+        setFilterDateFrom(from);
+        setFilterDateTo(to);
+        setPage(1);
+    };
+
+    const resetHistoryFilters = () => {
+        setFilterWorkType("all");
+        setFilterStatus("all");
+        setFilterDateFrom("");
+        setFilterDateTo("");
+        setActivePreset("all");
+        setPage(1);
+        toast.success("Filter direset", { id: "history-filter-reset" });
+    };
+
+    const formatShortDateParts = (dateStr) => {
+        if (!dateStr) return { dayShort: "-", dayFull: "-", dateText: "-" };
+        const clean = String(dateStr).slice(0, 10);
+        const parts = clean.split("-").map(Number);
+        const d =
+            parts.length === 3 && !parts.some(Number.isNaN)
+                ? new Date(parts[0], parts[1] - 1, parts[2])
+                : new Date(dateStr);
+        if (Number.isNaN(d.getTime())) {
+            return { dayShort: "-", dayFull: "-", dateText: clean };
+        }
+        return {
+            dayShort: d.toLocaleDateString("id-ID", { weekday: "short" }),
+            dayFull: d.toLocaleDateString("id-ID", { weekday: "long" }),
+            dateText: d.toLocaleDateString("id-ID", {
+                day: "2-digit",
+                month: "short",
+                year: "numeric",
+            }),
+        };
+    };
+
+    const formatShortTime = (timeStr) => {
+        if (!timeStr) return "--:--";
+        return String(timeStr).slice(0, 5);
+    };
+
+    const calculateDuration = (checkIn, checkOut) => {
+        if (!checkIn || !checkOut) return null;
+        const [inH, inM] = String(checkIn).split(":").map(Number);
+        const [outH, outM] = String(checkOut).split(":").map(Number);
+        if ([inH, inM, outH, outM].some(Number.isNaN)) return null;
+        let diffMins = outH * 60 + outM - (inH * 60 + inM);
+        if (diffMins < 0) diffMins += 24 * 60;
+        const h = Math.floor(diffMins / 60);
+        const m = diffMins % 60;
+        if (h === 0) return `${m}m`;
+        return m > 0 ? `${h}j ${m}m` : `${h}j`;
+    };
+
+    const todayLocalDateStr = toLocalDateStr(currentTime);
+
+    const isRecordNoCheckout = (item) =>
+        Boolean(item?.check_in_time) &&
+        !item?.check_out_time &&
+        String(item?.date || "").slice(0, 10) < todayLocalDateStr;
+
+    const getHistoryNoteSummary = (item) => {
+        if (item.status === "holiday") {
+            return { text: item.notes || "Hari Libur Nasional", tone: "text-danger" };
+        }
+        if (item.offsite_reason && item.checkout_offsite_reason) {
+            return {
+                text: `Masuk: ${item.offsite_reason} · Pulang: ${item.checkout_offsite_reason}`,
+                tone: "",
+            };
+        }
+        if (item.offsite_reason) {
+            return { text: item.offsite_reason, tone: "" };
+        }
+        if (item.checkout_offsite_reason) {
+            return { text: `Pulang: ${item.checkout_offsite_reason}`, tone: "" };
+        }
+        if (item.notes) {
+            return { text: item.notes, tone: "text-muted" };
+        }
+        return { text: "", tone: "text-muted" };
     };
 
     const handlePhotoChange = (e) => {
@@ -758,23 +985,29 @@ const Attendance = () => {
     // Main render
     if (user && !user.division_id) {
         return (
-            <div className="user-attendance p-4">
-                <div className="d-flex justify-content-between align-items-center mb-4">
-                    <div>
-                        <h2 className="mb-1">
-                            <i className="bi bi-calendar-check me-2"></i>
-                            Presensi Saya
-                        </h2>
-                    </div>
+            <div className="user-attendance">
+                <div className="mb-4">
+                    <nav aria-label="breadcrumb" className="mb-1">
+                        <span className="small text-primary fw-medium">
+                            Home <span className="mx-1">&raquo;</span> Presensi
+                        </span>
+                    </nav>
+                    <h1 className="page-title mb-0">Presensi Saya</h1>
                 </div>
-                <div className="card border-0 shadow-sm text-center p-5">
+                <div className="card border-0 shadow-sm text-center p-4 p-md-5">
                     <div className="card-body">
-                        <div className="mb-4">
-                            <i className="bi bi-building-exclamation text-muted" style={{ fontSize: "4rem" }}></i>
+                        <div className="mb-3">
+                            <i
+                                className="bi bi-building-exclamation text-muted"
+                                style={{ fontSize: "3.5rem" }}
+                                aria-hidden="true"
+                            ></i>
                         </div>
-                        <h4 className="fw-bold mb-3">Belum Memiliki Divisi</h4>
-                        <p className="text-muted mb-0">
-                            Anda belum ditempatkan di divisi mana pun. Aktivitas presensi hanya dapat dimulai setelah Anda dimasukkan ke dalam sebuah divisi oleh Admin.
+                        <h4 className="fw-bold mb-2">Belum Memiliki Divisi</h4>
+                        <p className="text-muted mb-0 mx-auto" style={{ maxWidth: "480px" }}>
+                            Anda belum ditempatkan di divisi mana pun. Aktivitas
+                            presensi hanya dapat dimulai setelah Anda dimasukkan
+                            ke dalam sebuah divisi oleh Admin.
                         </p>
                     </div>
                 </div>
@@ -782,1245 +1015,582 @@ const Attendance = () => {
         );
     }
 
+    const renderWindowStatusBadge = () => {
+        if (workdayChecked && !isWorkday) {
+            if (workdayStatus?.isOnLeave) {
+                return (
+                    <span className="badge bg-primary">
+                        <i className="bi bi-calendar-x me-1" aria-hidden="true"></i>
+                        Sedang Izin
+                    </span>
+                );
+            }
+            return (
+                <span
+                    className={`badge ${workdayStatus?.isHoliday ? "bg-danger" : "bg-secondary"}`}
+                >
+                    <i
+                        className={`bi ${workdayStatus?.isHoliday ? "bi-calendar-heart" : "bi-calendar2-week"} me-1`}
+                        aria-hidden="true"
+                    ></i>
+                    {workdayStatus?.isHoliday
+                        ? "Hari Libur"
+                        : workdayStatus?.isWeekend
+                          ? "Akhir Pekan"
+                          : "Bukan Hari Kerja"}
+                </span>
+            );
+        }
+        if (!timeSettings) return null;
+        const now = currentTime;
+        const currentTimeStr = `${String(now.getHours()).padStart(2, "0")}:${String(now.getMinutes()).padStart(2, "0")}`;
+
+        if (!todayAttendance?.check_in_time) {
+            if (currentTimeStr < timeSettings.check_in.start_time) {
+                return (
+                    <span className="badge bg-warning">
+                        <i className="bi bi-hourglass-split me-1" aria-hidden="true"></i>
+                        Check-in belum dibuka
+                    </span>
+                );
+            }
+            if (
+                currentTimeStr >= timeSettings.check_in.start_time &&
+                currentTimeStr <= timeSettings.check_in.end_time
+            ) {
+                return (
+                    <span className="badge bg-success">
+                        <i className="bi bi-check-circle me-1" aria-hidden="true"></i>
+                        Window Check-in BUKA
+                    </span>
+                );
+            }
+            return (
+                <span className="badge bg-danger">
+                    <i className="bi bi-x-circle me-1" aria-hidden="true"></i>
+                    Window Check-in TUTUP
+                </span>
+            );
+        }
+
+        if (!todayAttendance?.check_out_time) {
+            if (currentTimeStr < timeSettings.check_out.start_time) {
+                return (
+                    <span className="badge bg-warning">
+                        <i className="bi bi-hourglass-split me-1" aria-hidden="true"></i>
+                        Check-out dibuka {timeSettings.check_out.start_time}
+                    </span>
+                );
+            }
+            return (
+                <span className="badge bg-success">
+                    <i className="bi bi-check-circle me-1" aria-hidden="true"></i>
+                    Bisa Check-out sekarang
+                </span>
+            );
+        }
+
+        return (
+            <span className="badge bg-success">
+                <i className="bi bi-check-all me-1" aria-hidden="true"></i>
+                Presensi Hari Ini Selesai
+            </span>
+        );
+    };
+
+    const todayStatusBadge = todayAttendance?.status
+        ? getStatusBadge(todayAttendance.status)
+        : null;
+
+    const activeFilterCount = [
+        filterWorkType !== "all",
+        filterStatus !== "all",
+        Boolean(filterDateFrom || filterDateTo),
+    ].filter(Boolean).length;
+
+    const hasActiveFilters = activeFilterCount > 0;
+
     return (
-        <div className="user-attendance p-4">
-            {/* Header Section */}
-            <div className="d-flex justify-content-between align-items-center mb-4">
+        <div className="user-attendance">
+            {/* Breadcrumb & Header */}
+            <div className="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-4">
                 <div>
-                    <h2 className="mb-1">
-                        <i className="bi bi-calendar-check me-2"></i>
-                        Presensi Saya
-                    </h2>
-                    <p className="text-muted mb-0">
-                        <i className="bi bi-calendar3 me-2"></i>
-                        {new Date().toLocaleDateString("id-ID", {
-                            weekday: "long",
-                            year: "numeric",
-                            month: "long",
-                            day: "numeric",
-                        })}
+                    <nav aria-label="breadcrumb" className="mb-1">
+                        <span className="small text-primary fw-medium">
+                            Home <span className="mx-1">&raquo;</span> Presensi
+                        </span>
+                    </nav>
+                    <h1 className="page-title mb-1">Presensi Saya</h1>
+                    <p className="page-desc mb-0">
+                        Check-in, check-out, dan pantau riwayat kehadiran Anda.
                     </p>
                 </div>
                 {todayAttendance?.check_in_time && (
-                    <div className="text-end">
+                    <div className="d-flex flex-wrap align-items-center gap-2">
                         <span
                             className={`badge bg-${getWorkTypeBadge(
                                 todayAttendance.work_type,
-                            )} fs-6 px-3 py-2`}
+                            )} px-3 py-2`}
                         >
-                            <i className="bi bi-geo-alt-fill me-2"></i>
+                            <i className="bi bi-geo-alt-fill me-1" aria-hidden="true"></i>
                             {todayAttendance.work_type?.toUpperCase() || "N/A"}
                         </span>
+                        {todayStatusBadge && (
+                            <span className={`badge bg-${todayStatusBadge.bg} px-3 py-2`}>
+                                <i
+                                    className={`bi bi-${todayStatusBadge.icon} me-1`}
+                                    aria-hidden="true"
+                                ></i>
+                                {todayStatusBadge.text}
+                            </span>
+                        )}
                     </div>
                 )}
             </div>
 
-            {/* Time Settings Info Banner */}
-            {timeSettings && (
-                <>
-                    {/* Current Time Display */}
-                    <div className="alert alert-primary border-0 shadow-sm mb-3">
-                        <div className="d-flex align-items-center justify-content-between">
-                            <div className="d-flex align-items-center">
-                                <i className="bi bi-clock-fill fs-3 me-3"></i>
-                                <div>
-                                    <strong className="d-block">
-                                        Waktu Saat Ini
-                                    </strong>
-                                    <h4 className="mb-0">
-                                        {currentTime.toLocaleTimeString(
-                                            "id-ID",
-                                            {
-                                                hour: "2-digit",
-                                                minute: "2-digit",
-                                                second: "2-digit",
-                                                hour12: false,
-                                            },
-                                        )}{" "}
-                                        WIB
-                                    </h4>
-                                </div>
-                            </div>
-                            <div className="text-end">
-                                {(() => {
-                                    const now = currentTime;
-                                    const currentTimeStr = `${String(now.getHours()).padStart(2, "0")}:${String(now.getMinutes()).padStart(2, "0")}`;
-
-                                    // Check-in status
-                                    if (!todayAttendance?.check_in_time) {
-                                        if (
-                                            currentTimeStr <
-                                            timeSettings.check_in.start_time
-                                        ) {
-                                            return (
-                                                <span className="badge bg-warning text-dark px-3 py-2">
-                                                    <i className="bi bi-hourglass-split me-2"></i>
-                                                    Check-in belum dibuka
-                                                </span>
-                                            );
-                                        } else if (
-                                            currentTimeStr >=
-                                                timeSettings.check_in
-                                                    .start_time &&
-                                            currentTimeStr <=
-                                                timeSettings.check_in.end_time
-                                        ) {
-                                            return (
-                                                <span className="badge bg-success px-3 py-2">
-                                                    <i className="bi bi-check-circle me-2"></i>
-                                                    Window Check-in BUKA
-                                                </span>
-                                            );
-                                        } else {
-                                            return (
-                                                <span className="badge bg-danger px-3 py-2">
-                                                    <i className="bi bi-x-circle me-2"></i>
-                                                    Window Check-in TUTUP
-                                                </span>
-                                            );
-                                        }
-                                    }
-                                    // Check-out status
-                                    else if (!todayAttendance?.check_out_time) {
-                                        if (
-                                            currentTimeStr <
-                                            timeSettings.check_out.start_time
-                                        ) {
-                                            return (
-                                                <span className="badge bg-warning text-dark px-3 py-2">
-                                                    <i className="bi bi-hourglass-split me-2"></i>
-                                                    Check-out belum dibuka
-                                                </span>
-                                            );
-                                        } else if (
-                                            currentTimeStr >=
-                                            timeSettings.check_out.start_time
-                                        ) {
-                                            return (
-                                                <span className="badge bg-success px-3 py-2">
-                                                    <i className="bi bi-check-circle me-2"></i>
-                                                    Bisa Check-out sekarang
-                                                </span>
-                                            );
-                                        }
-                                    } else {
-                                        return (
-                                            <span className="badge bg-info px-3 py-2">
-                                                <i className="bi bi-check-all me-2"></i>
-                                                Presensi Hari Ini Selesai
-                                            </span>
-                                        );
-                                    }
-                                })()}
-                            </div>
+            {/* Holiday / Weekend / Approved Leave Banner */}
+            {!isWorkday && workdayStatus && (
+                <div
+                    className={`alert ${
+                        workdayStatus.isOnLeave
+                            ? "alert-primary"
+                            : workdayStatus.isHoliday
+                              ? "alert-danger"
+                              : "alert-secondary"
+                    } d-flex flex-wrap align-items-center justify-content-between gap-2 mb-4`}
+                    role="status"
+                >
+                    <div className="d-flex align-items-start gap-3">
+                        <i
+                            className={`bi ${
+                                workdayStatus.isOnLeave
+                                    ? "bi-calendar-check-fill"
+                                    : workdayStatus.isHoliday
+                                      ? "bi-calendar-heart-fill"
+                                      : "bi-calendar2-week-fill"
+                            } fs-4 mt-1`}
+                            aria-hidden="true"
+                        ></i>
+                        <div>
+                            <h6 className="alert-heading fw-bold mb-1">
+                                {workdayStatus.isOnLeave
+                                    ? "Sedang Dalam Masa Izin"
+                                    : workdayStatus.isHoliday
+                                      ? workdayStatus.holiday?.name || "Hari Libur"
+                                      : workdayStatus.isWeekend
+                                        ? "Akhir Pekan"
+                                        : "Bukan Hari Kerja"}
+                            </h6>
+                            <p className="mb-0 small">
+                                {workdayStatus.isOnLeave
+                                    ? workdayStatus.eligibilityMessage
+                                    : workdayStatus.message}
+                                {workdayStatus.holiday?.description && (
+                                    <span className="d-block text-muted mt-1">
+                                        {workdayStatus.holiday.description}
+                                    </span>
+                                )}
+                                {workdayStatus.isOnLeave &&
+                                    workdayStatus.leave?.reason && (
+                                        <span className="d-block text-muted mt-1">
+                                            Keterangan: {workdayStatus.leave.reason}
+                                        </span>
+                                    )}
+                            </p>
                         </div>
                     </div>
-
-                    <div className="alert alert-info border-0 shadow-sm mb-4">
-                        <div className="row g-3">
-                            <div className="col-md-6">
-                                <div className="d-flex align-items-start">
-                                    <i className="bi bi-clock-history fs-4 me-3 text-info"></i>
-                                    <div className="flex-grow-1">
-                                        <strong className="d-block mb-2">
-                                            <i className="bi bi-box-arrow-in-right me-2"></i>
-                                            Jadwal Check-in
-                                        </strong>
-                                        <div className="mb-2">
-                                            <span className="badge bg-success me-2 px-3 py-2">
-                                                <i className="bi bi-unlock me-1"></i>
-                                                Buka:{" "}
-                                                {
-                                                    timeSettings.check_in
-                                                        .start_time
-                                                }
-                                            </span>
-                                            <span className="badge bg-danger px-3 py-2">
-                                                <i className="bi bi-lock me-1"></i>
-                                                Tutup:{" "}
-                                                {timeSettings.check_in.end_time}
-                                            </span>
-                                        </div>
-                                        <div className="small">
-                                            <div className="text-muted mb-1">
-                                                <i className="bi bi-hourglass-split me-2"></i>
-                                                <strong>Jam Kerja:</strong>{" "}
-                                                {
-                                                    timeSettings.working_hours
-                                                        .start
-                                                }{" "}
-                                                WIB
-                                            </div>
-                                            <div className="text-muted mb-1">
-                                                <i className="bi bi-clock me-2"></i>
-                                                <strong>Toleransi:</strong>{" "}
-                                                {
-                                                    timeSettings.check_in
-                                                        .late_tolerance_minutes
-                                                }{" "}
-                                                menit
-                                            </div>
-                                            <div className="text-warning">
-                                                <i className="bi bi-exclamation-triangle me-2"></i>
-                                                <strong>
-                                                    Dianggap Terlambat:
-                                                </strong>{" "}
-                                                Setelah {getLateThreshold()} WIB
-                                            </div>
-                                        </div>
-                                    </div>
-                                </div>
-                            </div>
-                            <div className="col-md-6">
-                                <div className="d-flex align-items-start">
-                                    <i className="bi bi-clock fs-4 me-3 text-primary"></i>
-                                    <div className="flex-grow-1">
-                                        <strong className="d-block mb-2">
-                                            <i className="bi bi-box-arrow-right me-2"></i>
-                                            Jadwal Check-out
-                                        </strong>
-                                        <div className="mb-2">
-                                            <span className="badge bg-success me-2 px-3 py-2">
-                                                <i className="bi bi-unlock me-1"></i>
-                                                Buka:{" "}
-                                                {
-                                                    timeSettings.check_out
-                                                        .start_time
-                                                }
-                                            </span>
-                                            <span className="badge bg-warning text-dark px-3 py-2">
-                                                <i className="bi bi-hourglass-split me-1"></i>
-                                                Normal:{" "}
-                                                {
-                                                    timeSettings.check_out
-                                                        .end_time
-                                                }
-                                            </span>
-                                        </div>
-                                        <div className="small">
-                                            <div className="text-muted mb-1">
-                                                <i className="bi bi-sunset me-2"></i>
-                                                <strong>Jam Pulang:</strong>{" "}
-                                                {timeSettings.working_hours.end}{" "}
-                                                WIB
-                                            </div>
-                                            <div className="text-info">
-                                                <i className="bi bi-info-circle me-2"></i>
-                                                <strong>Catatan:</strong> Wajib
-                                                isi logbook sebelum checkout
-                                            </div>
-                                            <div className="text-danger">
-                                                <i className="bi bi-x-circle me-2"></i>
-                                                <strong>Diblokir:</strong>{" "}
-                                                Sebelum{" "}
-                                                {
-                                                    timeSettings.check_out
-                                                        .start_time
-                                                }{" "}
-                                                WIB
-                                            </div>
-                                        </div>
-                                    </div>
-                                </div>
-                            </div>
-                        </div>
-                    </div>
-                </>
-            )}
-
-            {/* Quick Status Summary Cards */}
-            {todayAttendance?.check_in_time && (
-                <div className="row g-3 mb-4">
-                    <div className="col-md-4">
-                        <div
-                            className="card border-0 shadow-sm h-100"
-                            style={{
-                                background:
-                                    "linear-gradient(135deg, #667eea 0%, #764ba2 100%)",
-                                color: "white",
-                            }}
-                        >
-                            <div className="card-body">
-                                <div className="d-flex align-items-center">
-                                    <div className="rounded-circle bg-white bg-opacity-20 p-3 me-3">
-                                        <i className="bi bi-box-arrow-in-right fs-4 text-white"></i>
-                                    </div>
-                                    <div>
-                                        <small className="opacity-75 d-block">
-                                            Check-in
-                                        </small>
-                                        <h4 className="mb-0 fw-bold">
-                                            {formatTime(
-                                                todayAttendance.check_in_time,
-                                            )}
-                                        </h4>
-                                    </div>
-                                </div>
-                            </div>
-                        </div>
-                    </div>
-                    <div className="col-md-4">
-                        <div
-                            className="card border-0 shadow-sm h-100"
-                            style={{
-                                background: todayAttendance.check_out_time
-                                    ? "linear-gradient(135deg, #f093fb 0%, #f5576c 100%)"
-                                    : "linear-gradient(135deg, #a8edea 0%, #fed6e3 100%)",
-                                color: todayAttendance.check_out_time
-                                    ? "white"
-                                    : "#333",
-                            }}
-                        >
-                            <div className="card-body">
-                                <div className="d-flex align-items-center">
-                                    <div className="rounded-circle bg-white bg-opacity-20 p-3 me-3">
-                                        <i
-                                            className={`bi bi-box-arrow-right fs-4 ${
-                                                todayAttendance.check_out_time
-                                                    ? "text-white"
-                                                    : "text-dark"
-                                            }`}
-                                        ></i>
-                                    </div>
-                                    <div>
-                                        <small
-                                            className={
-                                                todayAttendance.check_out_time
-                                                    ? "opacity-75 d-block"
-                                                    : "d-block"
-                                            }
-                                        >
-                                            Check-out
-                                        </small>
-                                        <h4 className="mb-0 fw-bold">
-                                            {formatTime(
-                                                todayAttendance.check_out_time,
-                                            ) || "Belum"}
-                                        </h4>
-                                    </div>
-                                </div>
-                            </div>
-                        </div>
-                    </div>
-                    <div className="col-md-4">
-                        <div
-                            className="card border-0 shadow-sm h-100"
-                            style={{
-                                background:
-                                    "linear-gradient(135deg, #ffecd2 0%, #fcb69f 100%)",
-                                color: "#333",
-                            }}
-                        >
-                            <div className="card-body">
-                                <div className="d-flex align-items-center">
-                                    <div className="rounded-circle bg-white bg-opacity-50 p-3 me-3">
-                                        <i className="bi bi-clock-history fs-4"></i>
-                                    </div>
-                                    <div>
-                                        <small className="d-block">
-                                            Status
-                                        </small>
-                                        <h4 className="mb-0 fw-bold text-capitalize">
-                                            {todayAttendance.status ||
-                                                "Present"}
-                                        </h4>
-                                    </div>
-                                </div>
-                            </div>
-                        </div>
-                    </div>
+                    <span
+                        className={`badge ${
+                            workdayStatus.isOnLeave
+                                ? "bg-primary"
+                                : workdayStatus.isHoliday
+                                  ? "bg-danger"
+                                  : "bg-secondary"
+                        }`}
+                    >
+                        Tidak Wajib Presensi
+                    </span>
                 </div>
             )}
 
-            {/* Location Status Card with Enhanced Design */}
-            <div className="row mb-4">
-                <div className="col-12">
-                    <div className="card border-0 shadow-sm">
-                        <div
-                            className={`card-header border-0 text-white ${
-                                location ? "bg-success" : "bg-danger"
-                            }`}
-                        >
-                            <div className="d-flex align-items-center justify-content-between">
-                                <h5 className="mb-0">
-                                    <i
-                                        className={`bi ${
-                                            location
-                                                ? "bi-geo-alt-fill"
-                                                : "bi-geo-alt"
-                                        } me-2`}
-                                    ></i>
-                                    {location ? (
-                                        <>
-                                            <span style={{ fontSize: "1.2em" }}>
-                                                📍
-                                            </span>{" "}
-                                            Lokasi Terdeteksi
-                                        </>
-                                    ) : (
-                                        <>
-                                            <span style={{ fontSize: "1.2em" }}>
-                                                ⚠️
-                                            </span>{" "}
-                                            Lokasi Tidak Terdeteksi
-                                        </>
-                                    )}
-                                </h5>
-                                <button
-                                    className={`btn ${
-                                        location
-                                            ? "btn-light"
-                                            : "btn-outline-light"
-                                    } btn-sm`}
-                                    onClick={getCurrentLocation}
-                                    disabled={isProcessing}
-                                >
-                                    <i className="bi bi-arrow-clockwise me-1"></i>
-                                    {isProcessing
-                                        ? "Detecting..."
-                                        : "Refresh GPS"}
-                                </button>
+            {/* Main Action Workspace — Action-First Above the Fold (Zero Layout Shift) */}
+            <div className="row g-4 mb-4 align-items-start">
+                {/* Left Column (Primary Check-in / Check-out Workspace — First on Mobile) */}
+                <div className="col-lg-7">
+                    <div className="card border-0 shadow-sm overflow-hidden">
+                        {/* Compact Live Date & Clock Bar */}
+                        <div className="attendance-hero-clock">
+                            <div className="d-flex flex-wrap justify-content-between align-items-center gap-2">
+                                <div className="d-flex flex-wrap align-items-center gap-2 gap-sm-3">
+                                    <span className="clock-date">
+                                        <i className="bi bi-calendar3 text-primary me-1" aria-hidden="true"></i>
+                                        {new Date().toLocaleDateString("id-ID", {
+                                            weekday: "short",
+                                            day: "2-digit",
+                                            month: "short",
+                                            year: "numeric",
+                                        })}
+                                    </span>
+                                    <span className="clock-time d-inline-flex align-items-baseline gap-1">
+                                        <i className="bi bi-clock" aria-hidden="true"></i>
+                                        {currentTime.toLocaleTimeString("id-ID", {
+                                            hour: "2-digit",
+                                            minute: "2-digit",
+                                            second: "2-digit",
+                                            hour12: false,
+                                        })}
+                                        <small className="fw-semibold text-muted" style={{ fontSize: "0.72rem" }}>
+                                            WIB
+                                        </small>
+                                    </span>
+                                </div>
+                                <div>{renderWindowStatusBadge()}</div>
                             </div>
                         </div>
-                        <div className="card-body">
-                            {location ? (
-                                <div>
-                                    <div className="row g-3">
-                                        <div className="col-md-6">
-                                            <div className="d-flex align-items-center">
-                                                <div className="rounded-circle bg-success bg-opacity-10 p-3 me-3">
-                                                    <i className="bi bi-geo text-success fs-4"></i>
-                                                </div>
-                                                <div>
-                                                    <small className="text-muted d-block">
-                                                        Koordinat GPS
-                                                    </small>
-                                                    <strong className="text-success">
-                                                        {location.latitude.toFixed(
-                                                            6,
-                                                        )}
-                                                        ,{" "}
-                                                        {location.longitude.toFixed(
-                                                            6,
-                                                        )}
-                                                    </strong>
-                                                </div>
+
+                        <div className="card-body p-3 p-md-4 d-flex flex-column gap-3">
+                            {/* Compact Masuk & Pulang Cards */}
+                            <div className="row g-2">
+                                <div className="col-6">
+                                    <div className="attendance-card-in py-2 px-3 h-100">
+                                        <div className="d-flex align-items-center justify-content-between gap-1 mb-1">
+                                            <div className="d-flex align-items-center gap-2">
+                                                <span
+                                                    className="stat-icon-chip chip-success"
+                                                    style={{ width: "26px", height: "26px", fontSize: "0.85rem", borderRadius: "7px" }}
+                                                    aria-hidden="true"
+                                                >
+                                                    <i className="bi bi-box-arrow-in-right"></i>
+                                                </span>
+                                                <small className="text-secondary fw-semibold">Masuk</small>
                                             </div>
+                                            {todayAttendance?.check_in_time && (
+                                                <span
+                                                    className={`badge bg-${todayAttendance.work_type === "onsite" ? "primary" : "warning"}`}
+                                                    style={{ fontSize: "0.66rem", padding: "0.22em 0.55em" }}
+                                                >
+                                                    {todayAttendance.work_type === "onsite" ? "ONSITE" : "OFFSITE"}
+                                                </span>
+                                            )}
                                         </div>
-                                        <div className="col-md-6">
-                                            <div className="d-flex align-items-center">
-                                                <div className="rounded-circle bg-info bg-opacity-10 p-3 me-3">
-                                                    <i className="bi bi-check-circle text-info fs-4"></i>
-                                                </div>
-                                                <div>
-                                                    <small className="text-muted d-block">
-                                                        Status Deteksi
-                                                    </small>
-                                                    <strong className="text-info">
-                                                        Lokasi Valid & Akurat
-                                                    </strong>
-                                                </div>
-                                            </div>
+                                        <div className="d-flex flex-wrap align-items-baseline justify-content-between gap-1">
+                                            <span className="fw-bold fs-5">
+                                                {todayAttendance?.check_in_time
+                                                    ? formatTime(todayAttendance.check_in_time)
+                                                    : "--:--"}
+                                            </span>
+                                            {!todayAttendance?.check_in_time && (
+                                                <small className="text-muted" style={{ fontSize: "0.74rem" }}>
+                                                    {timeSettings
+                                                        ? `${timeSettings.check_in.start_time}–${timeSettings.check_in.end_time}`
+                                                        : "Belum"}
+                                                </small>
+                                            )}
                                         </div>
                                     </div>
-                                    {isDetectingWorkType && (
-                                        <div className="alert alert-info mt-3 mb-0 d-flex align-items-center">
-                                            <div
-                                                className="spinner-border spinner-border-sm me-3"
-                                                role="status"
-                                            ></div>
-                                            <div>
-                                                <strong>
-                                                    Sedang mendeteksi tipe
-                                                    presensi...
-                                                </strong>
-                                                <small className="d-block">
-                                                    Memverifikasi apakah Anda
-                                                    berada di area kantor atau
-                                                    offsite
-                                                </small>
-                                            </div>
-                                        </div>
-                                    )}
                                 </div>
-                            ) : (
-                                <div className="alert alert-danger d-flex align-items-center mb-0">
-                                    <i className="bi bi-exclamation-triangle-fill fs-3 me-3"></i>
-                                    <div>
-                                        <strong>GPS Tidak Terdeteksi</strong>
-                                        <p className="mb-0 small mt-1">
-                                            {locationError ||
-                                                "Pastikan GPS/lokasi aktif dan izin lokasi telah diberikan. Klik tombol 'Refresh GPS' untuk mencoba lagi."}
-                                        </p>
+
+                                <div className="col-6">
+                                    <div className="attendance-card-out py-2 px-3 h-100">
+                                        <div className="d-flex align-items-center justify-content-between gap-1 mb-1">
+                                            <div className="d-flex align-items-center gap-2">
+                                                <span
+                                                    className="stat-icon-chip chip-warning"
+                                                    style={{ width: "26px", height: "26px", fontSize: "0.85rem", borderRadius: "7px" }}
+                                                    aria-hidden="true"
+                                                >
+                                                    <i className="bi bi-box-arrow-right"></i>
+                                                </span>
+                                                <small className="text-secondary fw-semibold">Pulang</small>
+                                            </div>
+                                            {todayAttendance?.check_out_time && (
+                                                <span
+                                                    className={`badge bg-${!todayAttendance.checkout_offsite_reason && !todayAttendance.check_out_photo ? "primary" : "warning"}`}
+                                                    style={{ fontSize: "0.66rem", padding: "0.22em 0.55em" }}
+                                                >
+                                                    {!todayAttendance.checkout_offsite_reason && !todayAttendance.check_out_photo
+                                                        ? "ONSITE"
+                                                        : "OFFSITE"}
+                                                </span>
+                                            )}
+                                        </div>
+                                        <div className="d-flex flex-wrap align-items-baseline justify-content-between gap-1">
+                                            <span className="fw-bold fs-5">
+                                                {todayAttendance?.check_out_time
+                                                    ? formatTime(todayAttendance.check_out_time)
+                                                    : "--:--"}
+                                            </span>
+                                            {!todayAttendance?.check_out_time && (
+                                                <small className="text-muted" style={{ fontSize: "0.74rem" }}>
+                                                    {timeSettings
+                                                        ? `Mulai ${timeSettings.check_out.start_time}`
+                                                        : "Belum"}
+                                                </small>
+                                            )}
+                                        </div>
+                                    </div>
+                                </div>
+                            </div>
+
+                            {/* Stable Zero-Shift Live GPS & Work Type Detection Strip (only on workdays) */}
+                            {(!workdayChecked || isWorkday) && (
+                                <div className="attendance-status-strip">
+                                    <div className="d-flex flex-wrap justify-content-between align-items-center gap-2">
+                                        <div className="d-flex align-items-center gap-2 min-w-0 flex-wrap">
+                                            {location ? (
+                                                <span className="badge bg-success bg-opacity-10 text-success flex-shrink-0">
+                                                    <i className="bi bi-geo-alt-fill me-1" aria-hidden="true"></i>
+                                                    GPS Valid
+                                                </span>
+                                            ) : (
+                                                <span className="badge bg-danger bg-opacity-10 text-danger flex-shrink-0">
+                                                    <i className="bi bi-exclamation-triangle-fill me-1" aria-hidden="true"></i>
+                                                    GPS Off
+                                                </span>
+                                            )}
+
+                                            {isDetectingWorkType ? (
+                                                <span className="badge bg-primary bg-opacity-10 text-primary">
+                                                    <span className="spinner-border spinner-border-sm me-1" style={{ width: "0.7rem", height: "0.7rem" }} role="status"></span>
+                                                    Memindai lokasi...
+                                                </span>
+                                            ) : workTypeDetection && location ? (
+                                                <span
+                                                    className={`badge bg-${workTypeDetection.isOnsite ? "primary" : "warning"}`}
+                                                >
+                                                    <i
+                                                        className={`bi bi-${workTypeDetection.isOnsite ? "building" : "house-door"} me-1`}
+                                                        aria-hidden="true"
+                                                    ></i>
+                                                    {workTypeDetection.workType?.toUpperCase()}
+                                                </span>
+                                            ) : (
+                                                <span className="badge bg-secondary bg-opacity-10 text-secondary">
+                                                    Menunggu GPS
+                                                </span>
+                                            )}
+                                        </div>
+
+                                        <div className="d-flex align-items-center gap-1 flex-shrink-0">
+                                            <button
+                                                type="button"
+                                                className="btn btn-sm btn-outline-primary"
+                                                onClick={getCurrentLocation}
+                                                disabled={isProcessing}
+                                                title="Perbarui lokasi GPS"
+                                            >
+                                                <i className="bi bi-arrow-clockwise" aria-hidden="true"></i>
+                                                <span className="d-none d-sm-inline">GPS</span>
+                                            </button>
+                                            <button
+                                                type="button"
+                                                className="btn btn-sm btn-outline-secondary"
+                                                onClick={() => {
+                                                    setHasShownWorkTypeToast(false);
+                                                    detectWorkType();
+                                                }}
+                                                disabled={
+                                                    !location ||
+                                                    isDetectingWorkType ||
+                                                    Boolean(todayAttendance?.check_out_time)
+                                                }
+                                                title="Deteksi ulang ONSITE/OFFSITE"
+                                            >
+                                                <i className="bi bi-broadcast" aria-hidden="true"></i>
+                                                <span className="d-none d-sm-inline">Scan</span>
+                                            </button>
+                                        </div>
+                                    </div>
+
+                                    <div
+                                        className={`attendance-status-subline ${
+                                            !location ? "text-danger" : "text-muted"
+                                        }`}
+                                        title={
+                                            !location
+                                                ? locationError ||
+                                                  "Aktifkan izin lokasi browser lalu klik tombol GPS."
+                                                : isDetectingWorkType
+                                                  ? "Memverifikasi area kantor & jaringan WiFi..."
+                                                  : workTypeDetection?.office?.name
+                                                    ? `Area Kantor: ${workTypeDetection.office.name}`
+                                                    : workTypeDetection?.reason ||
+                                                      "Lokasi GPS aktif dan siap digunakan"
+                                        }
+                                    >
+                                        {!location
+                                            ? locationError ||
+                                              "Aktifkan izin lokasi browser lalu klik tombol GPS."
+                                            : isDetectingWorkType
+                                              ? "Memverifikasi area kantor & jaringan WiFi..."
+                                              : workTypeDetection?.office?.name
+                                                ? `Area Kantor: ${workTypeDetection.office.name}`
+                                                : workTypeDetection?.reason ||
+                                                  "Lokasi GPS aktif dan siap digunakan"}
                                     </div>
                                 </div>
                             )}
-                        </div>
-                    </div>
-                </div>
-            </div>
 
-            {/* Work Type Detection Card - Enhanced Design */}
-            {workTypeDetection &&
-                location &&
-                !todayAttendance?.check_in_time && (
-                    <div className="row mb-4">
-                        <div className="col-12">
-                            <div
-                                className={`card border-0 shadow-lg ${
-                                    workTypeDetection.isOnsite
-                                        ? "border-start border-primary border-5"
-                                        : "border-start border-warning border-5"
-                                }`}
-                            >
-                                <div
-                                    className={`card-header border-0 ${
-                                        workTypeDetection.isOnsite
-                                            ? "bg-primary"
-                                            : "bg-warning text-dark"
-                                    } bg-opacity-10`}
-                                >
-                                    <div className="d-flex align-items-center justify-content-between">
-                                        <div className="d-flex align-items-center">
-                                            <div
-                                                className={`rounded-circle ${
-                                                    workTypeDetection.isOnsite
-                                                        ? "bg-primary"
-                                                        : "bg-warning text-dark"
-                                                } bg-opacity-20 p-3 me-3`}
-                                            >
-                                                <i
-                                                    className={`bi ${
-                                                        workTypeDetection.isOnsite
-                                                            ? "bi-building text-primary"
-                                                            : "bi-house-door text-warning"
-                                                    } fs-3`}
-                                                ></i>
-                                            </div>
-                                            <div>
-                                                <h5 className="mb-0">
-                                                    {workTypeDetection.isOnsite ? (
-                                                        <>
-                                                            🏢 Presensi ONSITE
-                                                            Terdeteksi
-                                                        </>
-                                                    ) : (
-                                                        <>
-                                                            🏠 Presensi OFFSITE
-                                                            Terdeteksi
-                                                        </>
-                                                    )}
-                                                </h5>
-                                                <small className="text-muted">
-                                                    Sistem otomatis menentukan
-                                                    tipe berdasarkan lokasi Anda
+                            {/* Submitted Check-in / Check-out Details (if any) */}
+                            {todayAttendance?.check_in_time &&
+                                (todayAttendance.offsite_reason ||
+                                    todayAttendance.check_in_photo ||
+                                    (todayAttendance.check_out_time &&
+                                        (todayAttendance.checkout_offsite_reason ||
+                                            todayAttendance.check_out_photo))) && (
+                                    <div className="d-flex flex-column gap-2">
+                                        {todayAttendance.offsite_reason && (
+                                            <div className="alert alert-warning mb-0 py-2 px-3">
+                                                <small className="fw-bold d-block mb-1">
+                                                    <i className="bi bi-box-arrow-in-right me-1" aria-hidden="true"></i>
+                                                    Keterangan Check-in OFFSITE:
                                                 </small>
+                                                <p className="mb-0 small" style={{ whiteSpace: "pre-wrap" }}>
+                                                    {todayAttendance.offsite_reason}
+                                                </p>
                                             </div>
-                                        </div>
-                                        <button
-                                            className="btn btn-outline-secondary btn-sm"
-                                            onClick={() => {
-                                                setHasShownWorkTypeToast(false);
-                                                detectWorkType();
-                                            }}
-                                            disabled={isDetectingWorkType}
-                                        >
-                                            <i className="bi bi-arrow-clockwise me-1"></i>
-                                            Re-detect
-                                        </button>
-                                    </div>
-                                </div>
-                                <div className="card-body">
-                                    <div className="row g-3 mb-3">
-                                        <div className="col-md-6">
-                                            <div
-                                                className={`p-3 rounded ${
-                                                    workTypeDetection.isOnsite
-                                                        ? "bg-primary"
-                                                        : "bg-warning text-dark"
-                                                } bg-opacity-10`}
-                                            >
-                                                <div className="d-flex align-items-center">
-                                                    <i
-                                                        className={`bi bi-circle-fill ${
-                                                            workTypeDetection.isOnsite
-                                                                ? "text-primary"
-                                                                : "text-warning"
-                                                        } me-2`}
-                                                    ></i>
-                                                    <div>
-                                                        <small className="text-muted d-block">
-                                                            Tipe Presensi
-                                                        </small>
-                                                        <strong className="fs-5">
-                                                            {workTypeDetection.workType?.toUpperCase()}
-                                                        </strong>
-                                                    </div>
+                                        )}
+                                        {todayAttendance.check_in_photo && (
+                                            <div className="text-center">
+                                                <img
+                                                    src={getImageUrl(todayAttendance.check_in_photo)}
+                                                    alt="Foto Check-in"
+                                                    className="img-fluid rounded border"
+                                                    style={{ maxHeight: "180px", cursor: "pointer" }}
+                                                    onClick={() =>
+                                                        window.open(
+                                                            getImageUrl(todayAttendance.check_in_photo),
+                                                            "_blank",
+                                                        )
+                                                    }
+                                                    onError={(e) => {
+                                                        e.target.style.display = "none";
+                                                    }}
+                                                />
+                                                <div className="text-muted small mt-1">
+                                                    <i className="bi bi-camera-fill me-1" aria-hidden="true"></i>
+                                                    Foto Check-in {todayAttendance.offsite_reason ? "OFFSITE" : ""}
                                                 </div>
                                             </div>
-                                        </div>
-                                        <div className="col-md-6">
-                                            <div className="p-3 rounded bg-light">
-                                                <div className="d-flex align-items-center">
-                                                    <i className="bi bi-info-circle-fill text-info me-2"></i>
-                                                    <div>
-                                                        <small className="text-muted d-block">
-                                                            Alasan
-                                                        </small>
-                                                        <strong
-                                                            className="d-block"
-                                                        >
-                                                            {workTypeDetection.reason ||
-                                                                "-"}
-                                                        </strong>
-                                                    </div>
-                                                </div>
-                                            </div>
-                                        </div>
-                                    </div>
-
-                                    {/* ONSITE Info */}
-                                    {workTypeDetection.isOnsite ? (
-                                        <div className="alert alert-success d-flex align-items-start mb-0">
-                                            <i className="bi bi-check-circle-fill fs-4 me-3"></i>
-                                            <div>
-                                                <strong className="d-block mb-2">
-                                                    <span
-                                                        style={{
-                                                            fontSize: "1.2em",
-                                                        }}
-                                                    >
-                                                        ✅
-                                                    </span>{" "}
-                                                    Presensi ONSITE
-                                                </strong>
-                                                <ul className="mb-0 ps-3">
-                                                    <li className="mb-2">
-                                                        Anda berada di area
-                                                        kantor
-                                                    </li>
-                                                    <li className="mb-2">
-                                                        Tidak perlu upload foto
-                                                        atau keterangan
-                                                    </li>
-                                                    <li>
-                                                        Klik tombol check-in
-                                                        untuk melanjutkan
-                                                    </li>
-                                                </ul>
-                                                {workTypeDetection.office && (
-                                                    <small className="d-block mt-2 text-muted">
-                                                        <i className="bi bi-building me-1"></i>
-                                                        Kantor:{" "}
-                                                        <strong>
-                                                            {
-                                                                workTypeDetection
-                                                                    .office.name
-                                                            }
-                                                        </strong>
+                                        )}
+                                        {todayAttendance.check_out_time &&
+                                            todayAttendance.checkout_offsite_reason && (
+                                                <div className="alert alert-danger mb-0 py-2 px-3">
+                                                    <small className="fw-bold d-block mb-1">
+                                                        <i className="bi bi-box-arrow-right me-1" aria-hidden="true"></i>
+                                                        Keterangan Check-out OFFSITE:
                                                     </small>
-                                                )}
-                                            </div>
-                                        </div>
-                                    ) : (
-                                        <div className="alert alert-warning d-flex align-items-start mb-0">
-                                            <i className="bi bi-exclamation-triangle-fill fs-4 me-3"></i>
-                                            <div>
-                                                <strong className="d-block mb-2">
-                                                    <span
-                                                        style={{
-                                                            fontSize: "1.2em",
-                                                        }}
-                                                    >
-                                                        ⚠️
-                                                    </span>{" "}
-                                                    Presensi OFFSITE
-                                                </strong>
-                                                <ul className="mb-0 ps-3">
-                                                    <li className="mb-2">
-                                                        Anda berada di luar area
-                                                        kantor
-                                                    </li>
-                                                    <li className="mb-2">
-                                                        <strong className="text-danger">
-                                                            WAJIB
-                                                        </strong>{" "}
-                                                        mengisi
-                                                        keterangan/alasan
-                                                    </li>
-                                                    <li className="mb-2">
-                                                        <strong className="text-danger">
-                                                            WAJIB
-                                                        </strong>{" "}
-                                                        upload foto untuk
-                                                        verifikasi
-                                                    </li>
-                                                    <li>
-                                                        Koordinat GPS akan
-                                                        disimpan otomatis
-                                                    </li>
-                                                </ul>
-                                            </div>
-                                        </div>
-                                    )}
-                                </div>
-                            </div>
-                        </div>
-                    </div>
-                )}
-
-            {/* Check-in/Check-out Card - Enhanced Design */}
-            <div className="row mb-4">
-                <div className="col-lg-8 mx-auto">
-                    {/* Holiday/Weekend Banner */}
-                    {!isWorkday && workdayStatus && (
-                        <div
-                            className={`alert ${workdayStatus.isHoliday ? "alert-danger" : "alert-warning"} d-flex align-items-center mb-3`}
-                        >
-                            <i
-                                className={`bi ${workdayStatus.isHoliday ? "bi-calendar-x-fill" : "bi-calendar2-week-fill"} fs-3 me-3`}
-                            ></i>
-                            <div className="flex-grow-1">
-                                <h6 className="alert-heading mb-1">
-                                    {workdayStatus.isHoliday
-                                        ? "🎉 Hari Libur"
-                                        : workdayStatus.isWeekend
-                                          ? "📅 Akhir Pekan"
-                                          : "⚠️ Bukan Hari Kerja"}
-                                </h6>
-                                <p className="mb-0">
-                                    {workdayStatus.message}
-                                    {workdayStatus.holiday && (
-                                        <>
-                                            <br />
-                                            <small className="text-muted">
-                                                {workdayStatus.holiday
-                                                    .description || ""}
-                                            </small>
-                                        </>
-                                    )}
-                                </p>
-                            </div>
-                            <span className="badge bg-danger fs-6">
-                                Presensi Tidak Tersedia
-                            </span>
-                        </div>
-                    )}
-
-                    <div className="card border-0 shadow-lg">
-                        <div
-                            className={`card-header border-0 ${
-                                todayAttendance?.check_in_time
-                                    ? "bg-success"
-                                    : !isWorkday
-                                      ? "bg-secondary"
-                                      : "bg-primary"
-                            } bg-opacity-10`}
-                        >
-                            <h5 className="mb-0">
-                                {todayAttendance?.check_in_time ? (
-                                    <>
-                                        <i className="bi bi-check-circle-fill text-success me-2"></i>
-                                        Status Presensi Hari Ini
-                                    </>
-                                ) : !isWorkday ? (
-                                    <>
-                                        <i className="bi bi-slash-circle text-secondary me-2"></i>
-                                        Presensi Tidak Tersedia
-                                    </>
-                                ) : (
-                                    <>
-                                        <i className="bi bi-box-arrow-in-right text-primary me-2"></i>
-                                        Form Check-in
-                                    </>
-                                )}
-                            </h5>
-                        </div>
-                        <div className="card-body p-4">
-                            {todayAttendance &&
-                            todayAttendance.check_in_time ? (
-                                <div>
-                                    {/* Time Display */}
-                                    <div className="row g-3 mb-4">
-                                        <div className="col-md-6">
-                                            <div
-                                                className="p-4 rounded-3"
-                                                style={{
-                                                    background:
-                                                        "linear-gradient(135deg, #e8f5e9 0%, #c8e6c9 100%)",
-                                                }}
-                                            >
-                                                <div className="d-flex align-items-center">
-                                                    <div className="rounded-circle bg-success bg-opacity-20 p-3 me-3">
-                                                        <i className="bi bi-box-arrow-in-right text-success fs-3"></i>
-                                                    </div>
-                                                    <div>
-                                                        <small className="text-muted d-block">
-                                                            Check-in Time
-                                                        </small>
-                                                        <h3 className="mb-0 text-success fw-bold">
-                                                            {formatTime(
-                                                                todayAttendance.check_in_time,
-                                                            )}
-                                                        </h3>
-                                                        <span className={`badge bg-${todayAttendance.work_type === 'onsite' ? 'primary' : 'warning text-dark'} mt-2`}>
-                                                            <i className={`bi bi-${todayAttendance.work_type === 'onsite' ? 'building' : 'house-door'} me-1`}></i>
-                                                            {todayAttendance.work_type === 'onsite' ? 'ONSITE' : 'OFFSITE'}
-                                                        </span>
-                                                    </div>
-                                                </div>
-                                            </div>
-                                        </div>
-                                        <div className="col-md-6">
-                                            <div
-                                                className="p-4 rounded-3"
-                                                style={{
-                                                    background:
-                                                        todayAttendance.check_out_time
-                                                            ? "linear-gradient(135deg, #ffebee 0%, #ffcdd2 100%)"
-                                                            : "linear-gradient(135deg, #f5f5f5 0%, #eeeeee 100%)",
-                                                }}
-                                            >
-                                                <div className="d-flex align-items-center">
-                                                    <div
-                                                        className={`rounded-circle ${
-                                                            todayAttendance.check_out_time
-                                                                ? "bg-danger bg-opacity-20"
-                                                                : "bg-secondary bg-opacity-20"
-                                                        } p-3 me-3`}
-                                                    >
-                                                        <i
-                                                            className={`bi bi-box-arrow-right ${
-                                                                todayAttendance.check_out_time
-                                                                    ? "text-danger"
-                                                                    : "text-secondary"
-                                                            } fs-3`}
-                                                        ></i>
-                                                    </div>
-                                                    <div>
-                                                        <small className="text-muted d-block">
-                                                            Check-out Time
-                                                        </small>
-                                                        <h3
-                                                            className={`mb-0 fw-bold ${
-                                                                todayAttendance.check_out_time
-                                                                    ? "text-danger"
-                                                                    : "text-secondary"
-                                                            }`}
-                                                        >
-                                                            {formatTime(
-                                                                todayAttendance.check_out_time,
-                                                            ) || "Belum"}
-                                                        </h3>
-                                                        {todayAttendance.check_out_time && (
-                                                            <span className={`badge bg-${!todayAttendance.checkout_offsite_reason && !todayAttendance.check_out_photo ? 'primary' : 'warning text-dark'} mt-2`}>
-                                                                <i className={`bi bi-${!todayAttendance.checkout_offsite_reason && !todayAttendance.check_out_photo ? 'building' : 'house-door'} me-1`}></i>
-                                                                {!todayAttendance.checkout_offsite_reason && !todayAttendance.check_out_photo ? 'ONSITE' : 'OFFSITE'}
-                                                            </span>
-                                                        )}
-                                                    </div>
-                                                </div>
-                                            </div>
-                                        </div>
-                                    </div>
-
-                                    {/* Check-in Info Section */}
-                                    {(todayAttendance.offsite_reason ||
-                                        todayAttendance.check_in_photo) && (
-                                        <div className="mb-3">
-                                            {todayAttendance.offsite_reason && (
-                                                <div className="alert alert-warning border-warning">
-                                                    <div className="d-flex align-items-start">
-                                                        <i className="bi bi-info-circle-fill fs-5 me-3"></i>
-                                                        <div className="flex-grow-1">
-                                                            <strong className="d-block mb-2">
-                                                                <i className="bi bi-box-arrow-in-right me-2"></i>
-                                                                Keterangan
-                                                                Check-in
-                                                                OFFSITE:
-                                                            </strong>
-                                                            <p
-                                                                className="mb-0"
-                                                                style={{
-                                                                    whiteSpace:
-                                                                        "pre-wrap",
-                                                                }}
-                                                            >
-                                                                {
-                                                                    todayAttendance.offsite_reason
-                                                                }
-                                                            </p>
-                                                        </div>
-                                                    </div>
+                                                    <p className="mb-0 small" style={{ whiteSpace: "pre-wrap" }}>
+                                                        {todayAttendance.checkout_offsite_reason}
+                                                    </p>
                                                 </div>
                                             )}
-                                            {todayAttendance.check_in_photo && (
-                                                <div
-                                                    className={
-                                                        todayAttendance.offsite_reason
-                                                            ? "text-center mt-2"
-                                                            : "text-center"
-                                                    }
-                                                >
+                                        {todayAttendance.check_out_time &&
+                                            todayAttendance.check_out_photo && (
+                                                <div className="text-center">
                                                     <img
-                                                        src={getImageUrl(
-                                                            todayAttendance.check_in_photo,
-                                                        )}
-                                                        alt="Check-in Photo"
-                                                        className="img-fluid rounded shadow"
-                                                        style={{
-                                                            maxHeight: "200px",
-                                                            cursor: "pointer",
-                                                        }}
+                                                        src={getImageUrl(todayAttendance.check_out_photo)}
+                                                        alt="Foto Check-out"
+                                                        className="img-fluid rounded border"
+                                                        style={{ maxHeight: "180px", cursor: "pointer" }}
                                                         onClick={() =>
                                                             window.open(
-                                                                getImageUrl(
-                                                                    todayAttendance.check_in_photo,
-                                                                ),
+                                                                getImageUrl(todayAttendance.check_out_photo),
                                                                 "_blank",
                                                             )
                                                         }
                                                         onError={(e) => {
-                                                            e.target.onerror =
-                                                                null;
-                                                            e.target.src =
-                                                                "https://via.placeholder.com/200x200?text=Foto+Tidak+Tersedia";
+                                                            e.target.style.display = "none";
                                                         }}
                                                     />
                                                     <div className="text-muted small mt-1">
-                                                        <i className="bi bi-camera-fill me-1"></i>
-                                                        Foto Check-in{" "}
-                                                        {todayAttendance.offsite_reason
-                                                            ? "OFFSITE"
-                                                            : ""}
+                                                        <i className="bi bi-camera-fill me-1" aria-hidden="true"></i>
+                                                        Foto Check-out {todayAttendance.checkout_offsite_reason ? "OFFSITE" : ""}
                                                     </div>
                                                 </div>
                                             )}
-                                        </div>
-                                    )}
+                                    </div>
+                                )}
 
-                                    {/* Check-out Info Section */}
-                                    {todayAttendance.check_out_time &&
-                                        (todayAttendance.checkout_offsite_reason ||
-                                            todayAttendance.check_out_photo) && (
-                                            <div className="mb-3">
-                                                {todayAttendance.checkout_offsite_reason && (
-                                                    <div className="alert alert-danger border-danger bg-danger bg-opacity-10">
-                                                        <div className="d-flex align-items-start">
-                                                            <i className="bi bi-info-circle-fill fs-5 me-3 text-danger"></i>
-                                                            <div className="flex-grow-1">
-                                                                <strong className="d-block mb-2">
-                                                                    <i className="bi bi-box-arrow-right me-2"></i>
-                                                                    Keterangan
-                                                                    Check-out
-                                                                    OFFSITE:
-                                                                </strong>
-                                                                <p
-                                                                    className="mb-0"
-                                                                    style={{
-                                                                        whiteSpace:
-                                                                            "pre-wrap",
-                                                                    }}
-                                                                >
-                                                                    {
-                                                                        todayAttendance.checkout_offsite_reason
-                                                                    }
-                                                                </p>
-                                                            </div>
-                                                        </div>
-                                                    </div>
-                                                )}
-                                                {todayAttendance.check_out_photo && (
-                                                    <div className="text-center mt-2">
-                                                        <img
-                                                            src={getImageUrl(
-                                                                todayAttendance.check_out_photo,
-                                                            )}
-                                                            alt="Check-out Photo"
-                                                            className="img-fluid rounded shadow"
-                                                            style={{
-                                                                maxHeight:
-                                                                    "200px",
-                                                                cursor: "pointer",
-                                                            }}
-                                                            onClick={() =>
-                                                                window.open(
-                                                                    getImageUrl(
-                                                                        todayAttendance.check_out_photo,
-                                                                    ),
-                                                                    "_blank",
-                                                                )
-                                                            }
-                                                            onError={(e) => {
-                                                                e.target.onerror =
-                                                                    null;
-                                                                e.target.src =
-                                                                    "https://via.placeholder.com/200x200?text=Foto+Tidak+Tersedia";
-                                                            }}
-                                                        />
-                                                        <div className="text-muted small mt-1">
-                                                            <i className="bi bi-camera-fill me-1"></i>
-                                                            Foto Check-out{" "}
-                                                            {todayAttendance.checkout_offsite_reason
-                                                                ? "OFFSITE"
-                                                                : ""}
-                                                        </div>
-                                                    </div>
-                                                )}
+                            {/* OFFSITE Form (only shown on workday when action pending AND detected OFFSITE) */}
+                            {workdayChecked &&
+                                isWorkday &&
+                                (!todayAttendance?.check_in_time ||
+                                    !todayAttendance?.check_out_time) &&
+                                workTypeDetection &&
+                                !workTypeDetection.isOnsite && (
+                                    <div className="p-3 rounded border bg-warning bg-opacity-10">
+                                        <div className="d-flex align-items-center gap-2 mb-3">
+                                            <i
+                                                className="bi bi-exclamation-triangle-fill text-warning fs-5"
+                                                aria-hidden="true"
+                                            ></i>
+                                            <div>
+                                                <strong className="d-block small">
+                                                    {todayAttendance?.check_in_time
+                                                        ? "Check-out OFFSITE Terdeteksi"
+                                                        : "Check-in OFFSITE Terdeteksi"}
+                                                </strong>
+                                                <small className="text-muted">
+                                                    Wajib mengisi keterangan dan mengunggah foto verifikasi.
+                                                </small>
                                             </div>
-                                        )}
+                                        </div>
 
-                                    {/* Check-out Section */}
-                                    {!todayAttendance.check_out_time && (
-                                        <div>
-                                            <hr className="my-4" />
-                                            <h6 className="mb-3">
-                                                <i className="bi bi-box-arrow-right me-2"></i>
-                                                Form Check-out
-                                            </h6>
-                                            {/* Form OFFSITE Check-out */}
-                                            {workTypeDetection &&
-                                                !workTypeDetection.isOnsite && (
-                                                    <div className="mb-4">
-                                                        <div className="alert alert-warning d-flex align-items-center mb-3">
-                                                            <i className="bi bi-exclamation-triangle-fill fs-4 me-3"></i>
-                                                            <div>
-                                                                <strong>
-                                                                    Check-out
-                                                                    OFFSITE
-                                                                    Terdeteksi
-                                                                </strong>
-                                                                <small className="d-block">
-                                                                    Lengkapi
-                                                                    form di
-                                                                    bawah untuk
-                                                                    melakukan
-                                                                    check-out
-                                                                </small>
-                                                            </div>
-                                                        </div>
-
-                                                        <div className="mb-3">
-                                                            <label className="form-label fw-semibold">
-                                                                Keterangan
-                                                                Check-out{" "}
-                                                                <span className="text-danger">
-                                                                    *
-                                                                </span>
-                                                            </label>
-                                                            <textarea
-                                                                className="form-control"
-                                                                rows="5"
-                                                                value={
-                                                                    offsiteReason
-                                                                }
-                                                                onChange={(e) =>
-                                                                    setOffsiteReason(
-                                                                        e.target
-                                                                            .value,
-                                                                    )
-                                                                }
-                                                                placeholder="Contoh: Selesai meeting dengan klien di lokasi proyek..."
-                                                                maxLength={1000}
-                                                                style={{
-                                                                    resize: "none",
-                                                                    overflowY:
-                                                                        "auto",
-                                                                }}
-                                                            ></textarea>
-                                                            <div className="form-text">
-                                                                <i className="bi bi-info-circle me-1"></i>
-                                                                {
-                                                                    offsiteReason.length
-                                                                }
-                                                                /1000 karakter
-                                                            </div>
-                                                        </div>
-
-                                                        <div className="mb-3">
-                                                            <label className="form-label fw-semibold">
-                                                                Upload Foto{" "}
-                                                                <span className="text-danger">
-                                                                    *
-                                                                </span>
-                                                            </label>
-                                                            <input
-                                                                ref={
-                                                                    fileInputRef
-                                                                }
-                                                                type="file"
-                                                                className="form-control"
-                                                                accept="image/*"
-                                                                onChange={
-                                                                    handlePhotoChange
-                                                                }
-                                                            />
-                                                            <small className="text-muted">
-                                                                Max 5MB, format:
-                                                                JPG, PNG, WebP
-                                                            </small>
-                                                        </div>
-
-                                                        {photoPreview && (
-                                                            <div className="mb-3">
-                                                                <img
-                                                                    src={
-                                                                        photoPreview
-                                                                    }
-                                                                    alt="Preview"
-                                                                    className="img-thumbnail"
-                                                                    style={{
-                                                                        maxHeight:
-                                                                            "200px",
-                                                                        objectFit:
-                                                                            "cover",
-                                                                    }}
-                                                                />
-                                                            </div>
-                                                        )}
-                                                    </div>
-                                                )}
-
-                                            <button
-                                                className={`btn w-100 ${
-                                                    workTypeDetection &&
-                                                    !workTypeDetection.isOnsite
-                                                        ? "btn-warning"
-                                                        : "btn-danger"
-                                                }`}
-                                                onClick={handleCheckOut}
-                                                disabled={
-                                                    isProcessing ||
-                                                    !location ||
-                                                    !workTypeDetection ||
-                                                    isDetectingWorkType
+                                        <div className="mb-3">
+                                            <div className="d-flex justify-content-between align-items-center mb-1">
+                                                <label className="form-label fw-semibold mb-0">
+                                                    {todayAttendance?.check_in_time
+                                                        ? "Keterangan Check-out"
+                                                        : "Keterangan / Alasan"}{" "}
+                                                    <span className="text-danger">*</span>
+                                                </label>
+                                                <small className="text-muted">
+                                                    {offsiteReason.length}/1000
+                                                </small>
+                                            </div>
+                                            <textarea
+                                                className="form-control attendance-offsite-textarea"
+                                                value={offsiteReason}
+                                                onChange={(e) =>
+                                                    setOffsiteReason(e.target.value)
                                                 }
-                                            >
-                                                {isProcessing ? (
-                                                    <>
-                                                        <span className="spinner-border spinner-border-sm me-2"></span>
-                                                        Processing...
-                                                    </>
-                                                ) : isDetectingWorkType ? (
-                                                    <>
-                                                        <span className="spinner-border spinner-border-sm me-2"></span>
-                                                        Detecting...
-                                                    </>
-                                                ) : !workTypeDetection ? (
-                                                    <>
-                                                        <i className="bi bi-hourglass-split me-2"></i>
-                                                        Menunggu Deteksi...
-                                                    </>
-                                                ) : (
-                                                    <>
-                                                        <i className="bi bi-box-arrow-right me-2"></i>
-                                                        {workTypeDetection.isOnsite
-                                                            ? "Check-out Sekarang (ONSITE)"
-                                                            : "Submit Check-out OFFSITE"}
-                                                    </>
-                                                )}
-                                            </button>
+                                                placeholder={
+                                                    todayAttendance?.check_in_time
+                                                        ? "Contoh: Selesai meeting dengan klien di lokasi proyek..."
+                                                        : "Alasan/keperluan presensi di luar kantor..."
+                                                }
+                                                maxLength={1000}
+                                            ></textarea>
                                         </div>
-                                    )}
-                                </div>
-                            ) : (
-                                <div>
-                                    <h5 className="mb-3">
-                                        <i className="bi bi-box-arrow-in-right me-2"></i>
-                                        Check-in Sekarang
-                                    </h5>
 
-                                    {/* Form OFFSITE - hanya tampil jika detected OFFSITE */}
-                                    {workTypeDetection &&
-                                        !workTypeDetection.isOnsite && (
-                                            <div className="mb-3">
-                                                <div className="alert alert-warning border-warning">
-                                                    <div className="d-flex align-items-center mb-2">
-                                                        <i className="bi bi-exclamation-triangle-fill me-2 fs-5"></i>
-                                                        <strong>
-                                                            Absen OFFSITE
-                                                            Detected
-                                                        </strong>
-                                                    </div>
-                                                    <small>
-                                                        Harap lengkapi
-                                                        keterangan dan foto
-                                                        untuk melanjutkan
-                                                    </small>
-                                                </div>
+                                        <LiveCameraCapture
+                                            photoPreview={photoPreview}
+                                            location={location}
+                                            disabled={isProcessing}
+                                            label={
+                                                todayAttendance?.check_in_time
+                                                    ? "Bukti Foto Check-out OFFSITE"
+                                                    : "Bukti Foto Check-in OFFSITE"
+                                            }
+                                            onCapture={(file, previewUrl) => {
+                                                setPhotoFile(file);
+                                                setPhotoPreview(previewUrl);
+                                            }}
+                                            onClear={() => {
+                                                setPhotoFile(null);
+                                                setPhotoPreview(null);
+                                            }}
+                                        />
+                                    </div>
+                                )}
 
-                                                <div className="mb-3">
-                                                    <label className="form-label fw-semibold">
-                                                        Keterangan{" "}
-                                                        <span className="text-danger">
-                                                            *
-                                                        </span>
-                                                    </label>
-                                                    <textarea
-                                                        className="form-control"
-                                                        rows="5"
-                                                        placeholder="Alasan/keperluan absen di luar kantor..."
-                                                        value={offsiteReason}
-                                                        onChange={(e) =>
-                                                            setOffsiteReason(
-                                                                e.target.value,
-                                                            )
-                                                        }
-                                                        maxLength={1000}
-                                                        style={{
-                                                            resize: "none",
-                                                            overflowY: "auto",
-                                                        }}
-                                                    ></textarea>
-                                                    <div className="form-text">
-                                                        <i className="bi bi-info-circle me-1"></i>
-                                                        {offsiteReason.length}
-                                                        /1000 karakter
-                                                    </div>
-                                                </div>
-
-                                                <div className="mb-3">
-                                                    <label className="form-label">
-                                                        Upload Foto{" "}
-                                                        <span className="text-danger">
-                                                            *
-                                                        </span>
-                                                    </label>
-                                                    <input
-                                                        ref={fileInputRef}
-                                                        type="file"
-                                                        className="form-control"
-                                                        accept="image/*"
-                                                        onChange={
-                                                            handlePhotoChange
-                                                        }
-                                                    />
-                                                    <small className="text-muted">
-                                                        Max 5MB, format: JPG,
-                                                        PNG, WebP
-                                                    </small>
-                                                </div>
-
-                                                {photoPreview && (
-                                                    <div className="mb-3">
-                                                        <img
-                                                            src={photoPreview}
-                                                            alt="Preview"
-                                                            className="img-thumbnail"
-                                                            style={{
-                                                                maxHeight:
-                                                                    "200px",
-                                                                objectFit:
-                                                                    "cover",
-                                                            }}
-                                                        />
-                                                    </div>
-                                                )}
-                                            </div>
-                                        )}
-
+                            {/* Primary Action Zone — Centered Horizontally with Stable Vertical Spacing */}
+                            <div className="py-3 d-flex flex-column align-items-center justify-content-center">
+                                {!todayAttendance?.check_in_time ? (
                                     <button
-                                        className={`btn w-100 ${
+                                        type="button"
+                                        className={`btn attendance-cta-btn w-100 ${
                                             !isWorkday
                                                 ? "btn-secondary"
                                                 : workTypeDetection &&
@@ -2028,6 +1598,7 @@ const Attendance = () => {
                                                   ? "btn-warning"
                                                   : "btn-primary"
                                         }`}
+                                        style={{ maxWidth: "420px" }}
                                         onClick={handleCheckIn}
                                         disabled={
                                             !isWorkday ||
@@ -2039,331 +1610,858 @@ const Attendance = () => {
                                     >
                                         {!isWorkday ? (
                                             <>
-                                                <i className="bi bi-slash-circle me-2"></i>
+                                                <i className="bi bi-slash-circle" aria-hidden="true"></i>
                                                 Presensi Tidak Tersedia
-                                                {workdayStatus?.isHoliday &&
-                                                    " (Hari Libur)"}
-                                                {workdayStatus?.isWeekend &&
-                                                    " (Akhir Pekan)"}
+                                                {workdayStatus?.isHoliday && " (Hari Libur)"}
+                                                {workdayStatus?.isWeekend && " (Akhir Pekan)"}
                                             </>
                                         ) : isProcessing ? (
                                             <>
-                                                <span className="spinner-border spinner-border-sm me-2"></span>
-                                                Processing...
+                                                <span className="spinner-border spinner-border-sm"></span>
+                                                Memproses...
                                             </>
                                         ) : isDetectingWorkType ? (
                                             <>
-                                                <span className="spinner-border spinner-border-sm me-2"></span>
-                                                Detecting...
+                                                <span className="spinner-border spinner-border-sm"></span>
+                                                Mendeteksi Lokasi...
                                             </>
                                         ) : !workTypeDetection ? (
                                             <>
-                                                <i className="bi bi-hourglass-split me-2"></i>
-                                                Menunggu Deteksi...
+                                                <i className="bi bi-hourglass-split" aria-hidden="true"></i>
+                                                Menunggu Deteksi Lokasi...
                                             </>
                                         ) : (
                                             <>
-                                                <i className="bi bi-box-arrow-in-right me-2"></i>
+                                                <i className="bi bi-box-arrow-in-right" aria-hidden="true"></i>
                                                 {workTypeDetection.isOnsite
                                                     ? "Check-in Sekarang (ONSITE)"
-                                                    : "Submit Check-in OFFSITE"}
+                                                    : "Submit Check-in (OFFSITE)"}
                                             </>
                                         )}
                                     </button>
-                                </div>
+                                ) : !todayAttendance?.check_out_time ? (
+                                    <button
+                                        type="button"
+                                        className={`btn attendance-cta-btn w-100 ${
+                                            !isWorkday
+                                                ? "btn-secondary"
+                                                : workTypeDetection &&
+                                                    !workTypeDetection.isOnsite
+                                                  ? "btn-warning"
+                                                  : "btn-danger"
+                                        }`}
+                                        style={{ maxWidth: "420px" }}
+                                        onClick={handleCheckOut}
+                                        disabled={
+                                            !isWorkday ||
+                                            isProcessing ||
+                                            !location ||
+                                            !workTypeDetection ||
+                                            isDetectingWorkType
+                                        }
+                                    >
+                                        {!isWorkday ? (
+                                            <>
+                                                <i className="bi bi-slash-circle" aria-hidden="true"></i>
+                                                Presensi Tidak Tersedia
+                                                {workdayStatus?.isHoliday && " (Hari Libur)"}
+                                                {workdayStatus?.isWeekend && " (Akhir Pekan)"}
+                                            </>
+                                        ) : isProcessing ? (
+                                            <>
+                                                <span className="spinner-border spinner-border-sm"></span>
+                                                Memproses...
+                                            </>
+                                        ) : isDetectingWorkType ? (
+                                            <>
+                                                <span className="spinner-border spinner-border-sm"></span>
+                                                Mendeteksi Lokasi...
+                                            </>
+                                        ) : !workTypeDetection ? (
+                                            <>
+                                                <i className="bi bi-hourglass-split" aria-hidden="true"></i>
+                                                Menunggu Deteksi Lokasi...
+                                            </>
+                                        ) : (
+                                            <>
+                                                <i className="bi bi-box-arrow-right" aria-hidden="true"></i>
+                                                {workTypeDetection.isOnsite
+                                                    ? "Check-out Sekarang (ONSITE)"
+                                                    : "Submit Check-out (OFFSITE)"}
+                                            </>
+                                        )}
+                                    </button>
+                                ) : (
+                                    <div
+                                        className="alert alert-success d-flex align-items-center justify-content-center gap-2 mb-0 w-100"
+                                        style={{ maxWidth: "460px" }}
+                                    >
+                                        <i className="bi bi-check-circle-fill fs-5" aria-hidden="true"></i>
+                                        <span className="small fw-semibold">
+                                            Presensi masuk dan pulang hari ini sudah tercatat lengkap.
+                                        </span>
+                                    </div>
+                                )}
+                            </div>
+                        </div>
+                    </div>
+                </div>
+
+                {/* Right Column (Unified Tabbed Card: Jadwal | Lokasi — Balanced Height, Zero Empty Space) */}
+                <div className="col-lg-5">
+                    <div className="card border-0 shadow-sm">
+                        <div className="card-header d-flex flex-wrap align-items-center justify-content-between gap-2 py-2 px-3">
+                            <div className="d-flex align-items-center gap-2">
+                                <i className="bi bi-info-circle text-primary" aria-hidden="true"></i>
+                                <h6 className="mb-0 fw-bold">Info Presensi</h6>
+                            </div>
+                            <div
+                                className="nav nav-pills gap-1"
+                                role="tablist"
+                                aria-label="Tab informasi presensi"
+                            >
+                                <button
+                                    type="button"
+                                    role="tab"
+                                    aria-selected={infoTab === "schedule"}
+                                    className={`nav-link py-1 px-3 small fw-semibold ${
+                                        infoTab === "schedule" ? "active" : ""
+                                    }`}
+                                    onClick={() => setInfoTab("schedule")}
+                                >
+                                    <i className="bi bi-clock-history me-1" aria-hidden="true"></i>
+                                    Jadwal
+                                </button>
+                                <button
+                                    type="button"
+                                    role="tab"
+                                    aria-selected={infoTab === "location"}
+                                    className={`nav-link py-1 px-3 small fw-semibold d-inline-flex align-items-center gap-1 ${
+                                        infoTab === "location" ? "active" : ""
+                                    }`}
+                                    onClick={() => setInfoTab("location")}
+                                >
+                                    <i className="bi bi-geo-alt me-1" aria-hidden="true"></i>
+                                    Lokasi
+                                    <span
+                                        className={`rounded-circle d-inline-block ms-1 ${
+                                            location ? "bg-success" : "bg-danger"
+                                        }`}
+                                        style={{ width: "7px", height: "7px" }}
+                                        aria-label={location ? "GPS aktif" : "GPS nonaktif"}
+                                    />
+                                </button>
+                            </div>
+                        </div>
+
+                        <div className="card-body">
+                            {infoTab === "schedule" ? (
+                                timeSettings ? (
+                                    <>
+                                        <div className="attendance-schedule-row">
+                                            <span className="text-secondary">Window Check-in</span>
+                                            <div className="d-flex gap-1 flex-wrap justify-content-end">
+                                                <span className="badge bg-success">
+                                                    Buka {timeSettings.check_in.start_time}
+                                                </span>
+                                                <span className="badge bg-danger">
+                                                    Tutup {timeSettings.check_in.end_time}
+                                                </span>
+                                            </div>
+                                        </div>
+                                        <div className="attendance-schedule-row">
+                                            <span className="text-secondary">Jam Kerja &amp; Toleransi</span>
+                                            <strong>
+                                                {timeSettings.working_hours.start} WIB (+
+                                                {timeSettings.check_in.late_tolerance_minutes} mnt)
+                                            </strong>
+                                        </div>
+                                        <div className="attendance-schedule-row">
+                                            <span className="text-secondary">Batas Tepat Waktu</span>
+                                            <strong className="text-warning">
+                                                Sebelum {getLateThreshold()} WIB
+                                            </strong>
+                                        </div>
+                                        <div className="attendance-schedule-row">
+                                            <span className="text-secondary">Window Check-out</span>
+                                            <div className="d-flex gap-1 flex-wrap justify-content-end">
+                                                <span className="badge bg-success">
+                                                    Mulai {timeSettings.check_out.start_time}
+                                                </span>
+                                                <span className="badge bg-warning">
+                                                    Normal {timeSettings.check_out.end_time}
+                                                </span>
+                                            </div>
+                                        </div>
+                                        <div className="attendance-schedule-row">
+                                            <span className="text-secondary">Jam Pulang</span>
+                                            <strong>{timeSettings.working_hours.end} WIB</strong>
+                                        </div>
+                                        <div className="alert alert-info py-2 px-3 mt-3 mb-0 small d-flex align-items-start gap-2">
+                                            <i className="bi bi-info-circle-fill mt-1 flex-shrink-0" aria-hidden="true"></i>
+                                            <span>
+                                                Wajib mengisi <strong>logbook harian</strong> sebelum check-out. Diblokir sebelum{" "}
+                                                <strong>{timeSettings.check_out.start_time} WIB</strong>.
+                                            </span>
+                                        </div>
+                                    </>
+                                ) : (
+                                    <p className="text-muted small mb-0">
+                                        Jadwal presensi belum dimuat.
+                                    </p>
+                                )
+                            ) : (
+                                <>
+                                    <div className="attendance-schedule-row">
+                                        <span className="text-secondary">Status GPS</span>
+                                        <span className={`badge ${location ? "bg-success" : "bg-danger"}`}>
+                                            {location ? "Aktif & Valid" : "Tidak Terdeteksi"}
+                                        </span>
+                                    </div>
+                                    <div className="attendance-schedule-row">
+                                        <span className="text-secondary">Koordinat GPS</span>
+                                        <strong className={location ? "text-success" : "text-danger"}>
+                                            {location
+                                                ? `${location.latitude.toFixed(5)}, ${location.longitude.toFixed(5)}`
+                                                : "-"}
+                                        </strong>
+                                    </div>
+                                    <div className="attendance-schedule-row">
+                                        <span className="text-secondary">Tipe Terdeteksi</span>
+                                        <strong>
+                                            {workTypeDetection
+                                                ? workTypeDetection.workType?.toUpperCase()
+                                                : "-"}
+                                        </strong>
+                                    </div>
+                                    <div className="attendance-schedule-row">
+                                        <span className="text-secondary">Kantor</span>
+                                        <strong>
+                                            {workTypeDetection?.office?.name || "-"}
+                                        </strong>
+                                    </div>
+                                    <div className="attendance-schedule-row">
+                                        <span className="text-secondary">Keterangan</span>
+                                        <span className="text-end small fw-medium">
+                                            {workTypeDetection?.reason || "-"}
+                                        </span>
+                                    </div>
+
+                                    {workTypeDetection && (
+                                        <div
+                                            className={`alert ${workTypeDetection.isOnsite ? "alert-success" : "alert-warning"} py-2 px-3 mt-3 mb-0 small`}
+                                        >
+                                            {workTypeDetection.isOnsite ? (
+                                                <>
+                                                    <i className="bi bi-building-check me-2" aria-hidden="true"></i>
+                                                    <strong>Area Kantor (ONSITE):</strong> Tidak perlu
+                                                    upload foto atau keterangan tambahan.
+                                                </>
+                                            ) : (
+                                                <>
+                                                    <i className="bi bi-house-door me-2" aria-hidden="true"></i>
+                                                    <strong>Luar Kantor (OFFSITE):</strong> Wajib
+                                                    mengisi keterangan &amp; ambil foto verifikasi.
+                                                </>
+                                            )}
+                                        </div>
+                                    )}
+                                </>
                             )}
                         </div>
                     </div>
                 </div>
             </div>
 
-            {/* History Table */}
+            {/* Riwayat Presensi — Summary Strip, Quick Presets, Responsive Table & Mobile Cards */}
             <div className="card border-0 shadow-sm">
-                <div className="card-header bg-white border-0 py-3">
-                    <h5 className="mb-0">
-                        <i className="bi bi-clock-history me-2"></i>
-                        Riwayat Presensi
-                    </h5>
+                <div className="card-header d-flex flex-wrap justify-content-between align-items-center gap-2">
+                    <div className="d-flex align-items-center gap-2">
+                        <h5 className="mb-0 fw-bold fs-6">
+                            <i className="bi bi-clock-history text-primary me-2" aria-hidden="true"></i>
+                            Riwayat Presensi
+                        </h5>
+                        <span className="badge bg-primary bg-opacity-10 text-primary">
+                            {pagination?.total_records ?? filteredHistory.length} data
+                        </span>
+                    </div>
+
+                    <div className="d-flex align-items-center gap-2">
+                        <div className="d-flex align-items-center gap-1">
+                            <span className="small text-muted d-none d-sm-inline">Tampil</span>
+                            <select
+                                className="form-select form-select-sm dashboard-compact-select"
+                                aria-label="Jumlah baris riwayat per halaman"
+                                value={historyLimit}
+                                onChange={(e) => {
+                                    setHistoryLimit(Number(e.target.value));
+                                    setPage(1);
+                                }}
+                                style={{ width: "auto", minWidth: "62px" }}
+                            >
+                                <option value={10}>10</option>
+                                <option value={20}>20</option>
+                                <option value={50}>50</option>
+                            </select>
+                        </div>
+
+                        <button
+                            type="button"
+                            className={`btn btn-sm btn-compact-mobile d-md-none ${
+                                showMobileFilters || hasActiveFilters
+                                    ? "btn-primary"
+                                    : "btn-outline-secondary"
+                            }`}
+                            onClick={() => setShowMobileFilters((v) => !v)}
+                            aria-expanded={showMobileFilters}
+                        >
+                            <i className="bi bi-funnel" aria-hidden="true"></i>
+                            Filter
+                            {activeFilterCount > 0 && (
+                                <span className="badge bg-light text-primary ms-1">
+                                    {activeFilterCount}
+                                </span>
+                            )}
+                        </button>
+                    </div>
                 </div>
 
-                {/* Filter Section */}
-                <div className="card-body border-bottom">
-                    <div className="row g-3 align-items-end">
-                        <div className="col-md-3">
-                            <label className="form-label fw-semibold mb-2">
-                                <i className="bi bi-building me-2"></i>Tipe
-                                Kerja
-                            </label>
-                            <select
-                                className="form-select"
-                                value={filterWorkType}
-                                onChange={(e) => {
-                                    setFilterWorkType(e.target.value);
-                                    setPage(1);
-                                }}
-                            >
-                                <option value="all">Semua Tipe</option>
-                                <option value="onsite">Onsite</option>
-                                <option value="offsite">Offsite</option>
-                            </select>
+                {/* Quick Period Presets + Interactive Status Summary Strip + Filter Bar */}
+                <div className="card-body py-3 border-bottom d-flex flex-column gap-3">
+                    {/* Row A: Quick Date Presets */}
+                    <div className="d-flex flex-wrap justify-content-between align-items-center gap-2">
+                        <div className="history-preset-group" role="group" aria-label="Filter cepat periode">
+                            {[
+                                { id: "all", label: "Semua" },
+                                { id: "7d", label: "7 Hari" },
+                                { id: "this_month", label: "Bulan Ini" },
+                                { id: "last_month", label: "Bulan Lalu" },
+                            ].map((preset) => (
+                                <button
+                                    key={preset.id}
+                                    type="button"
+                                    className={`history-preset-btn ${
+                                        activePreset === preset.id ? "is-active" : ""
+                                    }`}
+                                    onClick={() => applyDatePreset(preset.id)}
+                                >
+                                    {preset.label}
+                                </button>
+                            ))}
                         </div>
-                        <div className="col-md-3">
-                            <label className="form-label fw-semibold mb-2">
-                                <i className="bi bi-flag me-2"></i>Status
-                            </label>
-                            <select
-                                className="form-select"
-                                value={filterStatus}
-                                onChange={(e) => {
-                                    setFilterStatus(e.target.value);
-                                    setPage(1);
-                                }}
-                            >
-                                <option value="all">Semua Status</option>
-                                <option value="present">Present</option>
-                                <option value="late">Late</option>
-                                <option value="early">Early Leave</option>
-                                <option value="absent">Absent</option>
-                            </select>
-                        </div>
-                        <div className="col-md-2">
-                            <label className="form-label fw-semibold mb-2">
-                                <i className="bi bi-calendar-range me-2"></i>
-                                Dari
-                            </label>
-                            <input
-                                type="date"
-                                className="form-control"
-                                value={filterDateFrom}
-                                onChange={(e) => {
-                                    setFilterDateFrom(e.target.value);
-                                    setPage(1);
-                                }}
-                            />
-                        </div>
-                        <div className="col-md-2">
-                            <label className="form-label fw-semibold mb-2">
-                                <i className="bi bi-calendar-check me-2"></i>
-                                Sampai
-                            </label>
-                            <input
-                                type="date"
-                                className="form-control"
-                                value={filterDateTo}
-                                onChange={(e) => {
-                                    setFilterDateTo(e.target.value);
-                                    setPage(1);
-                                }}
-                            />
-                        </div>
-                        <div className="col-md-2">
+
+                        {hasActiveFilters && (
                             <button
-                                className="btn btn-outline-secondary w-100"
-                                onClick={() => {
-                                    setFilterWorkType("all");
-                                    setFilterStatus("all");
-                                    setFilterDateFrom("");
-                                    setFilterDateTo("");
-                                    setPage(1);
-                                    toast.success("Filter direset");
-                                }}
+                                type="button"
+                                className="btn btn-sm btn-link text-danger p-0 text-decoration-none fw-semibold small"
+                                onClick={resetHistoryFilters}
                             >
-                                <i className="bi bi-x-circle me-2"></i>Reset
+                                <i className="bi bi-arrow-counterclockwise me-1" aria-hidden="true"></i>
+                                Reset Filter
                             </button>
+                        )}
+                    </div>
+
+                    {/* Row B: Interactive Status Summary Pills */}
+                    <div className="history-summary-bar" role="group" aria-label="Ringkasan dan filter status presensi">
+                        {[
+                            { key: "all", label: "Semua", count: historySummary.total, dot: "var(--primary)", spanFull: true },
+                            { key: "present", label: "Tepat Waktu", count: historySummary.present, dot: "#28A745" },
+                            { key: "late", label: "Terlambat", count: historySummary.late, dot: "#F5A623" },
+                            { key: "no_checkout", label: "Tdk Checkout", count: historySummary.no_checkout, dot: "#EA580C" },
+                            { key: "absent", label: "Tidak Hadir", count: historySummary.absent, dot: "#E53955" },
+                            ...(historySummary.holiday > 0
+                                ? [{ key: "holiday", label: "Hari Libur", count: historySummary.holiday, dot: "#6366F1" }]
+                                : []),
+                        ].map((chip) => {
+                            const isActive = filterStatus === chip.key;
+                            return (
+                                <button
+                                    key={chip.key}
+                                    type="button"
+                                    className={`history-summary-pill ${isActive ? "is-active" : ""} ${
+                                        chip.spanFull ? "pill-span-full" : ""
+                                    }`}
+                                    onClick={() => {
+                                        setFilterStatus(
+                                            isActive && chip.key !== "all" ? "all" : chip.key,
+                                        );
+                                        setPage(1);
+                                    }}
+                                    aria-pressed={isActive}
+                                >
+                                    <span className="d-inline-flex align-items-center gap-2">
+                                        <span
+                                            className="pill-dot"
+                                            style={{ backgroundColor: chip.dot }}
+                                            aria-hidden="true"
+                                        />
+                                        <span>{chip.label}</span>
+                                    </span>
+                                    <span className="pill-count">{chip.count}</span>
+                                </button>
+                            );
+                        })}
+                    </div>
+
+                    {/* Row C: Detailed Filters (Always shown on md+, collapsible on mobile) */}
+                    <div className={`${showMobileFilters ? "d-block" : "d-none"} d-md-block`}>
+                        <div className="row g-2 align-items-end">
+                            <div className="col-6 col-md-3">
+                                <label className="form-label small fw-semibold mb-1">
+                                    Tipe Kerja
+                                </label>
+                                <select
+                                    className="form-select form-select-sm dashboard-compact-select"
+                                    value={filterWorkType}
+                                    onChange={(e) => {
+                                        setFilterWorkType(e.target.value);
+                                        setPage(1);
+                                    }}
+                                >
+                                    <option value="all">Semua Tipe</option>
+                                    <option value="onsite">
+                                        Onsite ({historySummary.onsite})
+                                    </option>
+                                    <option value="offsite">
+                                        Offsite ({historySummary.offsite})
+                                    </option>
+                                </select>
+                            </div>
+                            <div className="col-6 col-md-3">
+                                <label className="form-label small fw-semibold mb-1">
+                                    Status
+                                </label>
+                                <select
+                                    className="form-select form-select-sm dashboard-compact-select"
+                                    value={filterStatus}
+                                    onChange={(e) => {
+                                        setFilterStatus(e.target.value);
+                                        setPage(1);
+                                    }}
+                                >
+                                    <option value="all">Semua Status</option>
+                                    <option value="present">Tepat Waktu</option>
+                                    <option value="late">Terlambat</option>
+                                    <option value="no_checkout">Tidak Checkout</option>
+                                    <option value="absent">Tidak Hadir</option>
+                                    <option value="holiday">Hari Libur</option>
+                                </select>
+                            </div>
+                            <div className="col-6 col-md-3">
+                                <label className="form-label small fw-semibold mb-1">
+                                    Dari Tanggal
+                                </label>
+                                <input
+                                    type="date"
+                                    className="form-control form-control-sm dashboard-compact-input"
+                                    value={filterDateFrom}
+                                    onChange={(e) => {
+                                        setFilterDateFrom(e.target.value);
+                                        setActivePreset("custom");
+                                        setPage(1);
+                                    }}
+                                />
+                            </div>
+                            <div className="col-6 col-md-3">
+                                <label className="form-label small fw-semibold mb-1">
+                                    Sampai Tanggal
+                                </label>
+                                <input
+                                    type="date"
+                                    className="form-control form-control-sm dashboard-compact-input"
+                                    value={filterDateTo}
+                                    onChange={(e) => {
+                                        setFilterDateTo(e.target.value);
+                                        setActivePreset("custom");
+                                        setPage(1);
+                                    }}
+                                />
+                            </div>
                         </div>
                     </div>
-                    {(filterWorkType !== "all" ||
-                        filterStatus !== "all" ||
-                        filterDateFrom ||
-                        filterDateTo) && (
-                        <div className="mt-3">
-                            <span className="badge bg-primary me-2">
-                                <i className="bi bi-funnel-fill me-1"></i>
-                                Filter aktif
-                                {pagination &&
-                                    `: ${pagination.total_records} data`}
-                            </span>
-                        </div>
-                    )}
                 </div>
 
                 <div className="card-body p-0">
                     {historyLoading ? (
                         <div className="text-center py-5">
-                            <div
-                                className="spinner-border text-primary"
-                                role="status"
-                            >
-                                <span className="visually-hidden">
-                                    Loading...
-                                </span>
+                            <div className="spinner-border text-primary" role="status">
+                                <span className="visually-hidden">Loading...</span>
                             </div>
-                            <div className="mt-2 text-muted">
+                            <div className="mt-2 text-muted small">
                                 Memuat riwayat presensi...
                             </div>
                         </div>
-                    ) : (
-                        <div className="table-responsive">
-                            <table className="table table-hover mb-0">
-                                <thead className="table-light">
-                                    <tr>
-                                        <th>Tanggal</th>
-                                        <th>Check-in</th>
-                                        <th>Check-out</th>
-                                        <th>Status</th>
-                                        <th>Keterangan Check-in</th>
-                                        <th>Keterangan Check-out</th>
-                                        <th>Aksi</th>
-                                    </tr>
-                                </thead>
-                                <tbody>
-                                    {filteredHistory.length > 0 ? (
-                                        filteredHistory.map((item, index) => (
-                                            <tr key={index}>
-                                                <td>{formatDate(item.date)}</td>
-                                                <td>
-                                                    <div className="fw-semibold mb-1">
-                                                        {formatTime(
-                                                            item.check_in_time,
-                                                        )}
-                                                    </div>
-                                                    {item.check_in_time && (
-                                                        <span className={`badge bg-${item.work_type === 'onsite' ? 'primary' : 'warning text-dark'}`}>
-                                                            {item.work_type === 'onsite' ? 'ONSITE' : 'OFFSITE'}
-                                                        </span>
-                                                    )}
-                                                </td>
-                                                <td>
-                                                    <div className="fw-semibold mb-1">
-                                                        {formatTime(
-                                                            item.check_out_time,
-                                                        )}
-                                                    </div>
-                                                    {item.check_out_time && (
-                                                        <span className={`badge bg-${!item.checkout_offsite_reason && !item.check_out_photo ? 'primary' : 'warning text-dark'}`}>
-                                                            {!item.checkout_offsite_reason && !item.check_out_photo ? 'ONSITE' : 'OFFSITE'}
-                                                        </span>
-                                                    )}
-                                                </td>
-                                                <td>
-                                                    <span
-                                                        className={`badge bg-${getStatusBadge(
-                                                            item.status,
-                                                        ).bg}`}
-                                                    >
-                                                        <i className={`bi bi-${getStatusBadge(item.status).icon} me-1`}></i>
-                                                        {getStatusBadge(item.status).text}
-                                                    </span>
-                                                </td>
-                                                {/* Keterangan Check-in */}
-                                                <td>
-                                                    {item.check_in_time ? (
-                                                        <div style={{ minWidth: "150px" }}>
-                                                            {item.work_type === "onsite" ? (
-                                                                <span className="text-muted small">User melakukan presensi onsite</span>
-                                                            ) : (
-                                                                <span className="small" title={item.offsite_reason || ""}>
-                                                                    {item.offsite_reason ? (item.offsite_reason.length > 30 ? item.offsite_reason.substring(0, 30) + "..." : item.offsite_reason) : "Tidak ada keterangan"}
-                                                                    {item.check_in_photo && (
-                                                                        <i className="bi bi-image ms-1 text-primary" title="Bukti Foto"></i>
-                                                                    )}
-                                                                </span>
-                                                            )}
-                                                        </div>
-                                                    ) : item.status === "holiday" ? (
-                                                        <span className="text-danger small fw-semibold">
-                                                            {item.notes || "Hari Libur Nasional"}
-                                                        </span>
-                                                    ) : (
-                                                        <span className="text-muted">-</span>
-                                                    )}
-                                                </td>
-
-                                                {/* Keterangan Check-out */}
-                                                <td>
-                                                    {item.check_out_time ? (
-                                                        <div style={{ minWidth: "150px" }}>
-                                                            {!item.checkout_offsite_reason && !item.check_out_photo ? (
-                                                                <span className="text-muted small">User melakukan presensi onsite</span>
-                                                            ) : (
-                                                                <span className="small" title={item.checkout_offsite_reason || ""}>
-                                                                    {item.checkout_offsite_reason ? (item.checkout_offsite_reason.length > 30 ? item.checkout_offsite_reason.substring(0, 30) + "..." : item.checkout_offsite_reason) : "Tidak ada keterangan"}
-                                                                    {item.check_out_photo && (
-                                                                        <i className="bi bi-image ms-1 text-primary" title="Bukti Foto"></i>
-                                                                    )}
-                                                                </span>
-                                                            )}
-                                                        </div>
-                                                    ) : (
-                                                        <span className="text-muted">-</span>
-                                                    )}
-                                                </td>
-                                                <td>
-                                                    <button
-                                                        className="btn btn-sm btn-outline-info"
-                                                        onClick={() => {
-                                                            setSelectedAttendance(
-                                                                item,
-                                                            );
-                                                            setShowDetailModal(
-                                                                true,
-                                                            );
-                                                        }}
-                                                        title="Lihat Detail"
-                                                    >
-                                                        <i className="bi bi-eye"></i>
-                                                    </button>
-                                                </td>
-                                            </tr>
-                                        ))
-                                    ) : (
-                                        <tr>
-                                            <td
-                                                colSpan="7"
-                                                className="text-center text-muted py-4"
-                                            >
-                                                {attendanceHistory.length === 0
-                                                    ? "Belum ada riwayat presensi"
-                                                    : "Tidak ada data yang sesuai dengan filter"}
-                                            </td>
-                                        </tr>
-                                    )}
-                                </tbody>
-                            </table>
+                    ) : filteredHistory.length === 0 ? (
+                        <div className="text-center text-muted py-5 px-3">
+                            <i className="bi bi-inbox fs-1 d-block mb-2 opacity-50" aria-hidden="true"></i>
+                            <p className="mb-2 fw-medium">
+                                {hasActiveFilters
+                                    ? "Tidak ada riwayat presensi yang sesuai dengan filter."
+                                    : "Belum ada riwayat presensi tercatat."}
+                            </p>
+                            {hasActiveFilters && (
+                                <button
+                                    type="button"
+                                    className="btn btn-sm btn-outline-primary btn-compact-mobile"
+                                    onClick={resetHistoryFilters}
+                                >
+                                    <i className="bi bi-arrow-counterclockwise" aria-hidden="true"></i>
+                                    Tampilkan Semua Data
+                                </button>
+                            )}
                         </div>
+                    ) : (
+                        <>
+                            {/* Desktop & Tablet Zebra Table (6 Crisp Columns — Clickable Rows) */}
+                            <div className="table-responsive d-none d-md-block">
+                                <table className="table table-hover mb-0 align-middle">
+                                    <thead>
+                                        <tr>
+                                            <th>Tanggal</th>
+                                            <th>Masuk</th>
+                                            <th>Pulang</th>
+                                            <th>Durasi</th>
+                                            <th>Status</th>
+                                            <th>Catatan</th>
+                                            <th className="text-end">Aksi</th>
+                                        </tr>
+                                    </thead>
+                                    <tbody>
+                                        {filteredHistory.map((item, index) => {
+                                            const st = getStatusBadge(item.status);
+                                            const dateParts = formatShortDateParts(item.date);
+                                            const duration = calculateDuration(
+                                                item.check_in_time,
+                                                item.check_out_time,
+                                            );
+                                            const noCheckout = isRecordNoCheckout(item);
+                                            const isCheckOutOnsite =
+                                                item.check_out_time &&
+                                                !item.checkout_offsite_reason &&
+                                                !item.check_out_photo;
+                                            const noteSummary = getHistoryNoteSummary(item);
+                                            const hasPhoto = Boolean(
+                                                item.check_in_photo || item.check_out_photo,
+                                            );
+
+                                            return (
+                                                <tr
+                                                    key={item.id || index}
+                                                    className="history-clickable-row"
+                                                    onClick={() => {
+                                                        setSelectedAttendance(item);
+                                                        setShowDetailModal(true);
+                                                    }}
+                                                >
+                                                    <td className="text-nowrap">
+                                                        <div className="fw-semibold">
+                                                            {dateParts.dateText}
+                                                        </div>
+                                                        <small className="text-muted">
+                                                            {dateParts.dayFull}
+                                                        </small>
+                                                    </td>
+                                                    <td className="text-nowrap">
+                                                        <div
+                                                            className="history-time-val"
+                                                            title={item.check_in_time || ""}
+                                                        >
+                                                            {formatShortTime(item.check_in_time)}
+                                                        </div>
+                                                        {item.check_in_time && (
+                                                            <div className="d-flex align-items-center gap-1 mt-1">
+                                                                <span
+                                                                    className={`badge history-micro-badge bg-${item.work_type === "onsite" ? "primary" : "warning"}`}
+                                                                >
+                                                                    {item.work_type === "onsite"
+                                                                        ? "ONSITE"
+                                                                        : "OFFSITE"}
+                                                                </span>
+                                                                {item.check_in_photo && (
+                                                                    <i
+                                                                        className="bi bi-camera-fill text-primary small"
+                                                                        title="Ada bukti foto check-in"
+                                                                        aria-hidden="true"
+                                                                    ></i>
+                                                                )}
+                                                            </div>
+                                                        )}
+                                                    </td>
+                                                    <td className="text-nowrap">
+                                                        {item.check_out_time ? (
+                                                            <>
+                                                                <div
+                                                                    className="history-time-val"
+                                                                    title={item.check_out_time}
+                                                                >
+                                                                    {formatShortTime(item.check_out_time)}
+                                                                </div>
+                                                                <div className="d-flex align-items-center gap-1 mt-1">
+                                                                    <span
+                                                                        className={`badge history-micro-badge bg-${isCheckOutOnsite ? "primary" : "warning"}`}
+                                                                    >
+                                                                        {isCheckOutOnsite
+                                                                            ? "ONSITE"
+                                                                            : "OFFSITE"}
+                                                                    </span>
+                                                                    {item.check_out_photo && (
+                                                                        <i
+                                                                            className="bi bi-camera-fill text-primary small"
+                                                                            title="Ada bukti foto check-out"
+                                                                            aria-hidden="true"
+                                                                        ></i>
+                                                                    )}
+                                                                </div>
+                                                            </>
+                                                        ) : noCheckout ? (
+                                                            <span className="badge bg-warning">
+                                                                Tdk Checkout
+                                                            </span>
+                                                        ) : (
+                                                            <span className="text-muted">--:--</span>
+                                                        )}
+                                                    </td>
+                                                    <td className="text-nowrap">
+                                                        {duration ? (
+                                                            <span className="history-duration-chip">
+                                                                <i
+                                                                    className="bi bi-hourglass-split text-primary"
+                                                                    aria-hidden="true"
+                                                                ></i>
+                                                                {duration}
+                                                            </span>
+                                                        ) : (
+                                                            <span className="text-muted">-</span>
+                                                        )}
+                                                    </td>
+                                                    <td className="text-nowrap">
+                                                        <span className={`badge bg-${st.bg}`}>
+                                                            <i
+                                                                className={`bi bi-${st.icon} me-1`}
+                                                                aria-hidden="true"
+                                                            ></i>
+                                                            {st.text}
+                                                        </span>
+                                                    </td>
+                                                    <td style={{ maxWidth: "280px" }}>
+                                                        {noteSummary.text ? (
+                                                            <div
+                                                                className={`small text-clamp-2 ${noteSummary.tone}`}
+                                                                title={noteSummary.text}
+                                                            >
+                                                                {hasPhoto && (
+                                                                    <i
+                                                                        className="bi bi-image text-primary me-1"
+                                                                        aria-hidden="true"
+                                                                    ></i>
+                                                                )}
+                                                                {noteSummary.text}
+                                                            </div>
+                                                        ) : item.check_in_time ? (
+                                                            <span className="text-muted small">
+                                                                Presensi area kantor
+                                                            </span>
+                                                        ) : (
+                                                            <span className="text-muted small">-</span>
+                                                        )}
+                                                    </td>
+                                                    <td className="text-end text-nowrap">
+                                                        <button
+                                                            type="button"
+                                                            className="btn btn-sm btn-outline-primary"
+                                                            onClick={(e) => {
+                                                                e.stopPropagation();
+                                                                setSelectedAttendance(item);
+                                                                setShowDetailModal(true);
+                                                            }}
+                                                            aria-label="Lihat Detail Presensi"
+                                                        >
+                                                            <i className="bi bi-eye" aria-hidden="true"></i>
+                                                            Detail
+                                                        </button>
+                                                    </td>
+                                                </tr>
+                                            );
+                                        })}
+                                    </tbody>
+                                </table>
+                            </div>
+
+                            {/* Mobile Card List (Compact Tap-to-Open Zebra Cards) */}
+                            <div className="attendance-mobile-list d-md-none">
+                                {filteredHistory.map((item, index) => {
+                                    const st = getStatusBadge(item.status);
+                                    const dateParts = formatShortDateParts(item.date);
+                                    const duration = calculateDuration(
+                                        item.check_in_time,
+                                        item.check_out_time,
+                                    );
+                                    const noCheckout = isRecordNoCheckout(item);
+                                    const isCheckOutOnsite =
+                                        item.check_out_time &&
+                                        !item.checkout_offsite_reason &&
+                                        !item.check_out_photo;
+                                    const noteSummary = getHistoryNoteSummary(item);
+                                    const hasPhoto = Boolean(
+                                        item.check_in_photo || item.check_out_photo,
+                                    );
+
+                                    const openDetail = () => {
+                                        setSelectedAttendance(item);
+                                        setShowDetailModal(true);
+                                    };
+
+                                    return (
+                                        <div
+                                            key={item.id || index}
+                                            className="attendance-mobile-card is-clickable py-2 px-3"
+                                            role="button"
+                                            tabIndex={0}
+                                            onClick={openDetail}
+                                            onKeyDown={(e) => {
+                                                if (e.key === "Enter" || e.key === " ") {
+                                                    e.preventDefault();
+                                                    openDetail();
+                                                }
+                                            }}
+                                        >
+                                            {/* Card Top: Date + Status */}
+                                            <div className="d-flex justify-content-between align-items-center gap-2 mb-2">
+                                                <div className="min-w-0">
+                                                    <span className="fw-bold small">
+                                                        {dateParts.dayShort}, {dateParts.dateText}
+                                                    </span>
+                                                </div>
+                                                <div className="d-flex align-items-center gap-1 flex-shrink-0">
+                                                    <span className={`badge bg-${st.bg}`}>
+                                                        <i
+                                                            className={`bi bi-${st.icon} me-1`}
+                                                            aria-hidden="true"
+                                                        ></i>
+                                                        {st.text}
+                                                    </span>
+                                                    <i
+                                                        className="bi bi-chevron-right text-muted small"
+                                                        aria-hidden="true"
+                                                    ></i>
+                                                </div>
+                                            </div>
+
+                                            {/* Card Middle: Masuk | Pulang | Durasi */}
+                                            <div className="row g-2 align-items-center small">
+                                                <div className="col-4">
+                                                    <span className="text-muted d-block" style={{ fontSize: "0.7rem" }}>
+                                                        Masuk
+                                                    </span>
+                                                    <div className="d-flex align-items-center gap-1 flex-wrap">
+                                                        <span className="history-time-val">
+                                                            {formatShortTime(item.check_in_time)}
+                                                        </span>
+                                                        {item.check_in_time && (
+                                                            <span
+                                                                className={`badge history-micro-badge bg-${item.work_type === "onsite" ? "primary" : "warning"}`}
+                                                            >
+                                                                {item.work_type === "onsite" ? "ON" : "OFF"}
+                                                            </span>
+                                                        )}
+                                                    </div>
+                                                </div>
+                                                <div className="col-4">
+                                                    <span className="text-muted d-block" style={{ fontSize: "0.7rem" }}>
+                                                        Pulang
+                                                    </span>
+                                                    <div className="d-flex align-items-center gap-1 flex-wrap">
+                                                        {item.check_out_time ? (
+                                                            <>
+                                                                <span className="history-time-val">
+                                                                    {formatShortTime(item.check_out_time)}
+                                                                </span>
+                                                                <span
+                                                                    className={`badge history-micro-badge bg-${isCheckOutOnsite ? "primary" : "warning"}`}
+                                                                >
+                                                                    {isCheckOutOnsite ? "ON" : "OFF"}
+                                                                </span>
+                                                            </>
+                                                        ) : noCheckout ? (
+                                                            <span className="badge history-micro-badge bg-warning">
+                                                                Tdk CO
+                                                            </span>
+                                                        ) : (
+                                                            <span className="text-muted fw-semibold">--:--</span>
+                                                        )}
+                                                    </div>
+                                                </div>
+                                                <div className="col-4 text-end">
+                                                    <span className="text-muted d-block" style={{ fontSize: "0.7rem" }}>
+                                                        Durasi
+                                                    </span>
+                                                    {duration ? (
+                                                        <span className="history-duration-chip">
+                                                            {duration}
+                                                        </span>
+                                                    ) : (
+                                                        <span className="text-muted">-</span>
+                                                    )}
+                                                </div>
+                                            </div>
+
+                                            {/* Optional Note / Photo Preview */}
+                                            {(noteSummary.text || hasPhoto) && (
+                                                <div
+                                                    className="d-flex align-items-center justify-content-between gap-2 mt-2 pt-1 border-top"
+                                                    style={{ fontSize: "0.75rem" }}
+                                                >
+                                                    <span
+                                                        className={`text-break ${noteSummary.tone || "text-secondary"}`}
+                                                    >
+                                                        {noteSummary.text || "Bukti foto terlampir"}
+                                                    </span>
+                                                    {hasPhoto && (
+                                                        <span className="badge history-micro-badge bg-primary bg-opacity-10 text-primary flex-shrink-0">
+                                                            <i className="bi bi-camera-fill me-1" aria-hidden="true"></i>
+                                                            Foto
+                                                        </span>
+                                                    )}
+                                                </div>
+                                            )}
+                                        </div>
+                                    );
+                                })}
+                            </div>
+                        </>
                     )}
 
-                    {/* Pagination */}
-                    {!historyLoading &&
-                        pagination &&
-                        pagination.total_pages > 1 && (
-                            <div className="d-flex justify-content-between align-items-center mt-4 pt-3 border-top">
-                                <div className="text-muted small">
-                                    Menampilkan{" "}
-                                    {(page - 1) * pagination.limit + 1} -{" "}
+                    {/* Footer Info & Pagination */}
+                    {!historyLoading && pagination && pagination.total_records > 0 && (
+                        <div className="d-flex flex-wrap justify-content-between align-items-center gap-2 px-3 py-3 border-top">
+                            <div className="text-muted small">
+                                Menampilkan{" "}
+                                <strong>
+                                    {(page - 1) * pagination.limit + 1}–
                                     {Math.min(
                                         page * pagination.limit,
                                         pagination.total_records,
-                                    )}{" "}
-                                    dari {pagination.total_records} data
-                                </div>
-                                <nav>
-                                    <ul className="pagination mb-0">
+                                    )}
+                                </strong>{" "}
+                                dari <strong>{pagination.total_records}</strong> data
+                            </div>
+                            {pagination.total_pages > 1 && (
+                                <nav aria-label="Navigasi halaman riwayat presensi">
+                                    <ul className="pagination pagination-sm mb-0">
                                         <li
                                             className={`page-item ${
-                                                !pagination.has_prev
-                                                    ? "disabled"
-                                                    : ""
+                                                !pagination.has_prev ? "disabled" : ""
                                             }`}
                                         >
                                             <button
+                                                type="button"
                                                 className="page-link"
-                                                onClick={() =>
-                                                    setPage(page - 1)
-                                                }
+                                                onClick={() => setPage(page - 1)}
                                                 disabled={!pagination.has_prev}
+                                                aria-label="Halaman sebelumnya"
                                             >
-                                                <i className="bi bi-chevron-left"></i>
+                                                <i className="bi bi-chevron-left" aria-hidden="true"></i>
                                             </button>
                                         </li>
                                         {Array.from(
@@ -2375,9 +2473,7 @@ const Attendance = () => {
                                             },
                                             (_, i) => {
                                                 let pageNum;
-                                                if (
-                                                    pagination.total_pages <= 5
-                                                ) {
+                                                if (pagination.total_pages <= 5) {
                                                     pageNum = i + 1;
                                                 } else if (page <= 3) {
                                                     pageNum = i + 1;
@@ -2402,6 +2498,7 @@ const Attendance = () => {
                                                         }`}
                                                     >
                                                         <button
+                                                            type="button"
                                                             className="page-link"
                                                             onClick={() =>
                                                                 setPage(pageNum)
@@ -2415,32 +2512,34 @@ const Attendance = () => {
                                         )}
                                         <li
                                             className={`page-item ${
-                                                !pagination.has_next
-                                                    ? "disabled"
-                                                    : ""
+                                                !pagination.has_next ? "disabled" : ""
                                             }`}
                                         >
                                             <button
+                                                type="button"
                                                 className="page-link"
-                                                onClick={() =>
-                                                    setPage(page + 1)
-                                                }
+                                                onClick={() => setPage(page + 1)}
                                                 disabled={!pagination.has_next}
+                                                aria-label="Halaman selanjutnya"
                                             >
-                                                <i className="bi bi-chevron-right"></i>
+                                                <i className="bi bi-chevron-right" aria-hidden="true"></i>
                                             </button>
                                         </li>
                                     </ul>
                                 </nav>
-                            </div>
-                        )}
+                            )}
+                        </div>
+                    )}
                 </div>
             </div>
 
             {/* Detail Modal */}
             <AttendanceDetailModal
                 show={showDetailModal}
-                onClose={() => { setShowDetailModal(false); setSelectedAttendance(null); }}
+                onClose={() => {
+                    setShowDetailModal(false);
+                    setSelectedAttendance(null);
+                }}
                 attendance={selectedAttendance}
                 showUserInfo={false}
             />

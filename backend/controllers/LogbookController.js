@@ -1,64 +1,257 @@
 import models from "../models/index.js";
 import { Op } from "sequelize";
-import { getJakartaDate, getTodayJakarta } from "../utils/dateHelper.js";
+import {
+    getJakartaDate,
+    getTodayJakarta,
+    formatDateToString,
+    isFutureDate,
+} from "../utils/dateHelper.js";
 import LogbookService from "../services/LogbookService.js";
 import NotificationService from "../services/NotificationService.js";
+import WorkCalendarService from "../services/WorkCalendarService.js";
 
-const { Logbook, User, Division } = models;
+const { Logbook, User, Division, Attendance } = models;
+
+const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
+
+const normalizeDateStr = (val) => {
+    if (!val) return null;
+    const str = String(val).trim().slice(0, 10);
+    return DATE_RE.test(str) ? str : null;
+};
+
+const buildDateRange = ({ date_from, date_to, start_date, end_date, month, year }) => {
+    const fromStr = normalizeDateStr(date_from || start_date);
+    const toStr = normalizeDateStr(date_to || end_date);
+
+    if (fromStr || toStr) {
+        const filter = {};
+        if (fromStr) filter[Op.gte] = fromStr;
+        if (toStr) filter[Op.lte] = toStr;
+        return { filter, startStr: fromStr, endStr: toStr };
+    }
+
+    if (month && year) {
+        const y = Number(year);
+        const m = Number(month);
+        if (y && m >= 1 && m <= 12) {
+            const mm = String(m).padStart(2, "0");
+            const lastDay = String(new Date(y, m, 0).getDate()).padStart(2, "0");
+            const startStr = `${y}-${mm}-01`;
+            const endStr = `${y}-${mm}-${lastDay}`;
+            return {
+                filter: { [Op.between]: [startStr, endStr] },
+                startStr,
+                endStr,
+            };
+        }
+    }
+
+    return { filter: null, startStr: null, endStr: null };
+};
+
+const parseUserIds = (raw) => {
+    if (!raw) return [];
+    const arr = Array.isArray(raw)
+        ? raw
+        : typeof raw === "string"
+          ? raw.split(",")
+          : [raw];
+    return arr.map(Number).filter((n) => Number.isInteger(n) && n > 0);
+};
+
+const canAuditLogbook = (actor, logbook) => {
+    if (!actor || !logbook) return false;
+    if (actor.role === "admin") return true;
+    if (actor.role === "supervisor") {
+        return (
+            Boolean(actor.division_id) &&
+            logbook.user?.division_id === actor.division_id
+        );
+    }
+    return false;
+};
+
+// Standalone query builders (safe for unbound Express route handlers — zero `this.`)
+const buildTeamLogbookQuery = (supervisor, query) => {
+    const {
+        month,
+        year,
+        date_from,
+        date_to,
+        start_date,
+        end_date,
+        status,
+        search,
+        user_ids,
+        periode,
+        sumber_magang,
+    } = query;
+
+    const whereClause = {};
+    const userWhereClause = {
+        division_id: supervisor.division_id,
+        role: "user",
+    };
+
+    if (periode) userWhereClause.periode = periode;
+    if (sumber_magang) userWhereClause.sumber_magang = sumber_magang;
+
+    const userIdsList = parseUserIds(user_ids);
+    if (userIdsList.length > 0) {
+        whereClause.user_id = { [Op.in]: userIdsList };
+    }
+
+    if (search && search.trim() !== "") {
+        const term = `%${search.trim()}%`;
+        whereClause[Op.or] = [
+            { activity: { [Op.like]: term } },
+            { description: { [Op.like]: term } },
+            { review_notes: { [Op.like]: term } },
+            { "$user.name$": { [Op.like]: term } },
+            { "$user.email$": { [Op.like]: term } },
+            { "$user.nip$": { [Op.like]: term } },
+        ];
+    }
+
+    const { filter: dateFilter } = buildDateRange({
+        date_from,
+        date_to,
+        start_date,
+        end_date,
+        month,
+        year,
+    });
+    if (dateFilter) {
+        whereClause.date = dateFilter;
+    }
+
+    const baseWhere = { ...whereClause };
+    if (status && status !== "all") {
+        whereClause.status = status;
+    }
+
+    return { whereClause, baseWhere, userWhereClause };
+};
+
+const buildAdminLogbookQuery = (query) => {
+    const {
+        start_date,
+        end_date,
+        date_from,
+        date_to,
+        status,
+        division_id,
+        search,
+        user_ids,
+        periode,
+        sumber_magang,
+    } = query;
+
+    const whereClause = {};
+    const userWhereClause = {};
+
+    if (division_id) userWhereClause.division_id = division_id;
+    if (periode) userWhereClause.periode = periode;
+    if (sumber_magang) userWhereClause.sumber_magang = sumber_magang;
+
+    const userIdsList = parseUserIds(user_ids);
+    if (userIdsList.length > 0) {
+        whereClause.user_id = { [Op.in]: userIdsList };
+    }
+
+    if (search && search.trim() !== "") {
+        const term = `%${search.trim()}%`;
+        whereClause[Op.or] = [
+            { activity: { [Op.like]: term } },
+            { description: { [Op.like]: term } },
+            { review_notes: { [Op.like]: term } },
+            { "$user.name$": { [Op.like]: term } },
+            { "$user.email$": { [Op.like]: term } },
+            { "$user.nip$": { [Op.like]: term } },
+        ];
+    }
+
+    const { filter: dateFilter } = buildDateRange({
+        date_from,
+        date_to,
+        start_date,
+        end_date,
+    });
+    if (dateFilter) {
+        whereClause.date = dateFilter;
+    }
+
+    const baseWhere = { ...whereClause };
+    if (status && status !== "all") {
+        whereClause.status = status;
+    }
+
+    return { whereClause, baseWhere, userWhereClause };
+};
 
 class LogbookController {
     // Get user's logbooks - with pagination, search, and stats
     async getUserLogbooks(req, res) {
         try {
             const userId = req.user.id;
-            const { month, year, date_from, date_to, status, search, page = 1, limit = 15 } = req.query;
+            const {
+                month,
+                year,
+                date_from,
+                date_to,
+                status,
+                search,
+                page = 1,
+                limit = 15,
+            } = req.query;
 
-            // Build base date filter (shared between stats and main query)
-            let dateFilter = {};
-            if (date_from || date_to) {
-                dateFilter = {};
-                if (date_from) dateFilter[Op.gte] = new Date(date_from);
-                if (date_to) {
-                    const endDate = new Date(date_to);
-                    endDate.setHours(23, 59, 59, 999);
-                    dateFilter[Op.lte] = endDate;
-                }
-            } else if (month && year) {
-                const startDate = new Date(year, month - 1, 1);
-                const endDate = new Date(year, month, 0, 23, 59, 59, 999);
-                dateFilter = { [Op.between]: [startDate, endDate] };
-            }
+            const { filter: dateFilter, startStr, endStr } = buildDateRange({
+                date_from,
+                date_to,
+                month,
+                year,
+            });
 
-            // Backfill not_filled records untuk hari kerja yang terlewat (sama seperti presensi)
-            if (Object.keys(dateFilter).length > 0) {
-                const startD = dateFilter[Op.gte] || dateFilter[Op.between]?.[0];
-                const endD = dateFilter[Op.lte] || dateFilter[Op.between]?.[1] || new Date();
-                if (startD) {
-                    await LogbookService.ensureLogbookRecords(userId, startD, endD);
-                }
+            // Backfill not_filled records untuk hari kerja yang terlewat
+            const todayStr = formatDateToString(getTodayJakarta());
+            if (startStr) {
+                await LogbookService.ensureLogbookRecords(
+                    userId,
+                    startStr,
+                    endStr || todayStr,
+                );
             } else {
-                // Tanpa filter tanggal: backfill 30 hari terakhir
-                const end = new Date();
-                const start = new Date();
+                const start = getTodayJakarta();
                 start.setDate(start.getDate() - 30);
-                await LogbookService.ensureLogbookRecords(userId, start, end);
+                await LogbookService.ensureLogbookRecords(
+                    userId,
+                    formatDateToString(start),
+                    todayStr,
+                );
             }
 
             const statsBase = {
                 user_id: userId,
-                ...(Object.keys(dateFilter).length > 0 ? { date: dateFilter } : {}),
+                ...(dateFilter ? { date: dateFilter } : {}),
             };
 
-            // Run stats and paginated query in parallel
-            const [totalAll, totalApproved, totalPending, totalRejected, totalNotFilled] = await Promise.all([
+            const [
+                totalAll,
+                totalApproved,
+                totalPending,
+                totalRejected,
+                totalNotFilled,
+                totalRejectedAll,
+            ] = await Promise.all([
                 Logbook.count({ where: statsBase }),
                 Logbook.count({ where: { ...statsBase, status: "approved" } }),
                 Logbook.count({ where: { ...statsBase, status: "pending" } }),
                 Logbook.count({ where: { ...statsBase, status: "rejected" } }),
                 Logbook.count({ where: { ...statsBase, status: "not_filled" } }),
+                Logbook.count({ where: { user_id: userId, status: "rejected" } }),
             ]);
 
-            // Build main where clause (adds status filter & search on top of dateFilter)
             const whereClause = { ...statsBase };
             if (status && status !== "all") {
                 whereClause.status = status;
@@ -68,12 +261,12 @@ class LogbookController {
                 whereClause[Op.or] = [
                     { activity: { [Op.like]: term } },
                     { description: { [Op.like]: term } },
+                    { review_notes: { [Op.like]: term } },
                 ];
             }
 
-            // Pagination
-            const pageNum = parseInt(page) || 1;
-            const limitNum = parseInt(limit) || 15;
+            const pageNum = Math.max(1, parseInt(page, 10) || 1);
+            const limitNum = Math.min(100, Math.max(1, parseInt(limit, 10) || 15));
             const offset = (pageNum - 1) * limitNum;
 
             const totalRecords = await Logbook.count({ where: whereClause });
@@ -84,12 +277,16 @@ class LogbookController {
                     {
                         model: User,
                         as: "reviewer",
-                        attributes: ["id", "name"],
+                        attributes: ["id", "name", "role"],
+                        required: false,
                     },
                 ],
-                order: [["date", "DESC"], ["created_at", "DESC"]],
+                order: [
+                    ["date", "DESC"],
+                    ["created_at", "DESC"],
+                ],
                 limit: limitNum,
-                offset: offset,
+                offset,
             });
 
             const totalPages = Math.ceil(totalRecords / limitNum);
@@ -103,6 +300,7 @@ class LogbookController {
                     pending: totalPending,
                     rejected: totalRejected,
                     not_filled: totalNotFilled,
+                    total_rejected_all: totalRejectedAll,
                 },
                 pagination: {
                     page: pageNum,
@@ -117,47 +315,66 @@ class LogbookController {
             console.error("Get user logbooks error:", error);
             res.status(500).json({
                 success: false,
-                message: "Failed to get logbooks",
+                message: "Gagal memuat data logbook",
             });
         }
     }
 
-
-    // Get today's logbook
+    // Get today's logbook (Jakarta date) + workday / holiday / weekend / leave context
     async getTodayLogbook(req, res) {
         try {
             const userId = req.user.id;
-            const todayStart = getTodayJakarta();
-            const todayEnd = getTodayJakarta();
-            todayEnd.setHours(23, 59, 59, 999);
+            const todayStr = formatDateToString(getTodayJakarta());
 
-            console.log(
-                `[getTodayLogbook] User: ${userId}, Date range: ${todayStart} to ${todayEnd}`,
-            );
-
-            const logbook = await Logbook.findOne({
-                where: {
-                    user_id: userId,
-                    date: {
-                        [Op.between]: [todayStart, todayEnd],
+            const [logbook, baseDayCtx, approvedLeave, todayAtt] = await Promise.all([
+                Logbook.findOne({
+                    where: {
+                        user_id: userId,
+                        date: todayStr,
                     },
-                },
-            });
+                    include: [
+                        {
+                            model: User,
+                            as: "reviewer",
+                            attributes: ["id", "name", "role"],
+                            required: false,
+                        },
+                    ],
+                    order: [["created_at", "DESC"]],
+                }),
+                WorkCalendarService.getDayContext(todayStr),
+                WorkCalendarService.getApprovedLeaveForDate(userId, todayStr),
+                Attendance.findOne({
+                    where: {
+                        user_id: userId,
+                        date: todayStr,
+                        status: { [Op.in]: ["present", "late"] },
+                    },
+                    attributes: ["id", "check_in_time", "status"],
+                    raw: true,
+                }),
+            ]);
 
-            console.log(
-                `[getTodayLogbook] Found: ${logbook ? "YES" : "NO"}`,
-                logbook ? `ID: ${logbook.id}` : "",
-            );
+            const isOnLeave = Boolean(approvedLeave);
+            const hasCheckedInToday = Boolean(todayAtt?.check_in_time);
 
             res.json({
                 success: true,
                 data: logbook,
+                dayContext: {
+                    ...baseDayCtx,
+                    isOnLeave,
+                    leave: approvedLeave || null,
+                    hasCheckedInToday,
+                    isObligated:
+                        hasCheckedInToday || (baseDayCtx.isWorkday && !isOnLeave),
+                },
             });
         } catch (error) {
             console.error("Get today logbook error:", error);
             res.status(500).json({
                 success: false,
-                message: "Failed to get today's logbook",
+                message: "Gagal memuat logbook hari ini",
             });
         }
     }
@@ -166,12 +383,20 @@ class LogbookController {
     async getRecentLogbooks(req, res) {
         try {
             const userId = req.user.id;
-            const limit = parseInt(req.query.limit) || 10;
+            const limit = Math.min(50, Math.max(1, parseInt(req.query.limit, 10) || 10));
 
             const logbooks = await Logbook.findAll({
                 where: { user_id: userId },
+                include: [
+                    {
+                        model: User,
+                        as: "reviewer",
+                        attributes: ["id", "name", "role"],
+                        required: false,
+                    },
+                ],
                 order: [["date", "DESC"]],
-                limit: limit,
+                limit,
             });
 
             res.json({
@@ -182,7 +407,7 @@ class LogbookController {
             console.error("Get recent logbooks error:", error);
             res.status(500).json({
                 success: false,
-                message: "Failed to get recent logbooks",
+                message: "Gagal memuat logbook terbaru",
             });
         }
     }
@@ -191,99 +416,158 @@ class LogbookController {
     async create(req, res) {
         try {
             const userId = req.user.id;
-            const { date, time, activity, description, location, attachments } =
-                req.body;
+            const { date, time, activity, description, location, attachments } = req.body;
 
-            // Check if user has division
             const user = await User.findByPk(userId);
-            if (!user.division_id) {
+            if (!user?.division_id) {
                 return res.status(403).json({
                     success: false,
-                    message: "Anda belum ditempatkan di divisi mana pun. Silakan hubungi admin.",
+                    message:
+                        "Anda belum ditempatkan di divisi mana pun. Silakan hubungi admin.",
                 });
             }
 
-            // Check if division is active
             const division = await Division.findByPk(user.division_id);
             if (!division || !division.is_active) {
                 return res.status(403).json({
                     success: false,
-                    message: "Divisi Anda sedang dinonaktifkan atau Anda telah dikeluarkan dari divisi. Silakan hubungi admin.",
+                    message:
+                        "Divisi Anda sedang dinonaktifkan atau Anda telah dikeluarkan dari divisi. Silakan hubungi admin.",
                 });
             }
 
-            // Validate required fields
-            if (!date || !activity) {
+            const dateStr = normalizeDateStr(date);
+            const cleanActivity = typeof activity === "string" ? activity.trim() : "";
+            const cleanDescription =
+                typeof description === "string" ? description.trim() : "";
+            const cleanLocation = typeof location === "string" ? location.trim() : null;
+
+            if (!dateStr) {
                 return res.status(400).json({
                     success: false,
-                    message: "Date and activity are required",
+                    message: "Tanggal logbook tidak valid (gunakan format YYYY-MM-DD)",
                 });
             }
 
-            // Set time to current time if not provided
-            const now = getJakartaDate();
-            const logbookTime =
-                time ||
-                `${now.getHours().toString().padStart(2, "0")}:${now
-                    .getMinutes()
-                    .toString()
-                    .padStart(2, "0")}:${now
-                        .getSeconds()
-                        .toString()
-                        .padStart(2, "0")}`;
+            if (isFutureDate(dateStr)) {
+                return res.status(400).json({
+                    success: false,
+                    message: "Tidak dapat membuat logbook untuk tanggal di masa depan",
+                });
+            }
 
-            // If there's a system-generated 'not_filled' record for this date, delete it first
-            const existingNotFilled = await Logbook.findOne({
+            // Guard: user on approved leave does not need to fill logbook
+            const approvedLeave = await WorkCalendarService.getApprovedLeaveForDate(
+                userId,
+                dateStr,
+            );
+            if (approvedLeave) {
+                return res.status(400).json({
+                    success: false,
+                    message:
+                        "Anda sedang dalam masa izin yang disetujui pada tanggal ini, sehingga tidak perlu mengisi logbook.",
+                });
+            }
+
+            // Guard: non-working day / holiday (allowed only if user clocked in for overtime or override is enabled)
+            const dayInfo = await WorkCalendarService.isWorkday(dateStr);
+            if (!dayInfo.isWorkday) {
+                const [hasAttendanceOnDate, overrideAllowed] = await Promise.all([
+                    Attendance.findOne({
+                        where: {
+                            user_id: userId,
+                            date: dateStr,
+                            status: { [Op.in]: ["present", "late"] },
+                        },
+                        attributes: ["id"],
+                        raw: true,
+                    }),
+                    WorkCalendarService.isNonWorkdayOverrideAllowed(dayInfo.reason),
+                ]);
+
+                if (!hasAttendanceOnDate && !overrideAllowed) {
+                    const reasonText =
+                        dayInfo.reason === "holiday"
+                            ? `hari libur (${dayInfo.holiday?.name || "Hari Libur"})`
+                            : "akhir pekan / bukan hari kerja";
+                    return res.status(400).json({
+                        success: false,
+                        message: `Tanggal ini adalah ${reasonText}. Pengisian logbook hanya berlaku pada hari kerja.`,
+                    });
+                }
+            }
+
+            if (cleanActivity.length < 3) {
+                return res.status(400).json({
+                    success: false,
+                    message: "Judul aktivitas wajib diisi minimal 3 karakter",
+                });
+            }
+
+            // Prevent duplicate manual logbook on the same date
+            const existingLogbook = await Logbook.findOne({
                 where: {
                     user_id: userId,
-                    date: date,
+                    date: dateStr,
+                    status: { [Op.ne]: "not_filled" },
+                },
+            });
+            if (existingLogbook) {
+                return res.status(409).json({
+                    success: false,
+                    message:
+                        existingLogbook.status === "rejected"
+                            ? "Logbook untuk tanggal ini berstatus ditolak. Silakan gunakan tombol Perbaiki pada logbook tersebut."
+                            : "Logbook untuk tanggal ini sudah ada. Silakan edit logbook tersebut jika masih menunggu review.",
+                });
+            }
+
+            // Remove system-generated 'not_filled' record for this date if any
+            await Logbook.destroy({
+                where: {
+                    user_id: userId,
+                    date: dateStr,
                     status: "not_filled",
                     is_system_generated: true,
                 },
             });
-            if (existingNotFilled) {
-                await existingNotFilled.destroy();
-                console.log(`[LogbookController] Removed not_filled record for user ${userId} on ${date}`);
-            }
+
+            const now = getJakartaDate();
+            const logbookTime =
+                time ||
+                `${String(now.getHours()).padStart(2, "0")}:${String(
+                    now.getMinutes(),
+                ).padStart(2, "0")}:${String(now.getSeconds()).padStart(2, "0")}`;
 
             const logbook = await Logbook.create({
                 user_id: userId,
-                date,
+                date: dateStr,
                 time: logbookTime,
-                activity,
-                description,
-                location,
+                activity: cleanActivity,
+                description: cleanDescription,
+                location: cleanLocation || null,
                 attachments: attachments || [],
                 status: "pending",
             });
 
-            // NOTE: No per-submit notification here.
-            // Supervisor will receive a daily digest email (every morning at 08:00)
-            // summarizing ALL pending logbooks at once — to avoid email spam.
-
             res.status(201).json({
                 success: true,
-                message: "Logbook created successfully",
+                message: "Logbook berhasil ditambahkan",
                 data: logbook,
             });
         } catch (error) {
-            console.error(
-                "[LogbookController.create] Error:",
-                error.name,
-                "-",
-                error.message,
-            );
+            console.error("[LogbookController.create] Error:", error.name, "-", error.message);
             if (error.name === "SequelizeValidationError") {
                 return res.status(400).json({
                     success: false,
                     message:
-                        "Validation error: " +
+                        "Validasi gagal: " +
                         error.errors.map((e) => e.message).join(", "),
                 });
             }
             res.status(500).json({
                 success: false,
-                message: "Failed to create logbook",
+                message: "Gagal menambahkan logbook",
             });
         }
     }
@@ -298,12 +582,28 @@ class LogbookController {
                     {
                         model: User,
                         as: "user",
-                        attributes: ["id", "name", "email", "avatar", "nip"],
+                        attributes: [
+                            "id",
+                            "name",
+                            "email",
+                            "avatar",
+                            "nip",
+                            "division_id",
+                            "periode",
+                            "sumber_magang",
+                        ],
+                        include: [
+                            {
+                                association: "division",
+                                attributes: ["id", "name"],
+                            },
+                        ],
                     },
                     {
                         model: User,
                         as: "reviewer",
-                        attributes: ["id", "name"],
+                        attributes: ["id", "name", "role"],
+                        required: false,
                     },
                 ],
             });
@@ -311,16 +611,25 @@ class LogbookController {
             if (!logbook) {
                 return res.status(404).json({
                     success: false,
-                    message: "Logbook not found",
+                    message: "Logbook tidak ditemukan",
                 });
             }
 
-            // Check permission
             if (req.user.role === "user" && logbook.user_id !== req.user.id) {
                 return res.status(403).json({
                     success: false,
-                    message: "Access denied",
+                    message: "Akses ditolak",
                 });
+            }
+
+            if (req.user.role === "supervisor") {
+                const supervisor = await User.findByPk(req.user.id);
+                if (!canAuditLogbook(supervisor, logbook)) {
+                    return res.status(403).json({
+                        success: false,
+                        message: "Akses ditolak untuk divisi lain",
+                    });
+                }
             }
 
             res.json({
@@ -331,79 +640,141 @@ class LogbookController {
             console.error("Get logbook by ID error:", error);
             res.status(500).json({
                 success: false,
-                message: "Failed to get logbook",
+                message: "Gagal memuat detail logbook",
             });
         }
     }
 
-    // Update logbook
+    // Update logbook (allowed for pending & rejected; rejected resubmits back to pending)
     async update(req, res) {
         try {
             const { id } = req.params;
             const userId = req.user.id;
-            const { date, activity, description, location, attachments } =
-                req.body;
+            const { date, activity, description, location, attachments } = req.body;
 
             const logbook = await Logbook.findByPk(id);
 
             if (!logbook) {
                 return res.status(404).json({
                     success: false,
-                    message: "Logbook not found",
+                    message: "Logbook tidak ditemukan",
                 });
             }
 
-            // Only owner can update
             if (logbook.user_id !== userId) {
                 return res.status(403).json({
                     success: false,
-                    message: "Access denied",
+                    message: "Anda tidak memiliki akses untuk mengubah logbook ini",
                 });
             }
 
-            // Cannot update if approved
             if (logbook.status === "approved") {
                 return res.status(400).json({
                     success: false,
-                    message: "Cannot update approved logbook",
+                    message: "Logbook yang sudah disetujui tidak dapat diubah",
                 });
             }
 
-            // Cannot update system-generated not_filled logbook
             if (logbook.status === "not_filled" || logbook.is_system_generated) {
                 return res.status(400).json({
                     success: false,
-                    message: "Logbook yang dibuat otomatis oleh sistem tidak dapat diubah",
+                    message:
+                        "Logbook yang dibuat otomatis oleh sistem tidak dapat diubah",
                 });
             }
 
+            const nextDate = date ? normalizeDateStr(date) : logbook.date;
+            if (!nextDate) {
+                return res.status(400).json({
+                    success: false,
+                    message: "Format tanggal tidak valid",
+                });
+            }
+            if (isFutureDate(nextDate)) {
+                return res.status(400).json({
+                    success: false,
+                    message: "Tanggal logbook tidak boleh di masa depan",
+                });
+            }
+
+            const nextActivity =
+                activity !== undefined ? String(activity).trim() : logbook.activity;
+            if (!nextActivity || nextActivity.length < 3) {
+                return res.status(400).json({
+                    success: false,
+                    message: "Judul aktivitas wajib diisi minimal 3 karakter",
+                });
+            }
+
+            const nextDescription =
+                description !== undefined
+                    ? String(description).trim()
+                    : logbook.description;
+
+            // Check duplicate date if date changed
+            if (nextDate !== logbook.date) {
+                const conflict = await Logbook.findOne({
+                    where: {
+                        user_id: userId,
+                        date: nextDate,
+                        id: { [Op.ne]: logbook.id },
+                        status: { [Op.ne]: "not_filled" },
+                    },
+                });
+                if (conflict) {
+                    return res.status(409).json({
+                        success: false,
+                        message: "Sudah ada logbook lain pada tanggal tersebut",
+                    });
+                }
+            }
+
+            const wasRejected = logbook.status === "rejected";
+
             await logbook.update({
-                date: date || logbook.date,
-                activity: activity || logbook.activity,
-                description: description || logbook.description,
-                location: location || logbook.location,
-                attachments: attachments || logbook.attachments,
-                status: "pending", // Reset status back to pending so supervisor can re-review
-                review_notes: null, // Clear old review notes
+                date: nextDate,
+                activity: nextActivity,
+                description: nextDescription,
+                location:
+                    location !== undefined
+                        ? String(location || "").trim() || null
+                        : logbook.location,
+                attachments: attachments !== undefined ? attachments : logbook.attachments,
+                status: "pending",
+                review_notes: null,
                 reviewed_by: null,
                 reviewed_at: null,
             });
 
+            if (wasRejected) {
+                try {
+                    const owner = await User.findByPk(userId, {
+                        attributes: ["id", "name", "email", "division_id"],
+                    });
+                    NotificationService.notifyLogbookResubmitted(logbook, owner);
+                } catch (notifyErr) {
+                    console.error("[LogbookController] Failed to notify resubmission:", notifyErr);
+                }
+            }
+
             res.json({
                 success: true,
-                message: "Logbook updated successfully",
+                resubmitted: wasRejected,
+                message: wasRejected
+                    ? "Logbook berhasil diperbaiki dan diajukan ulang untuk review supervisor"
+                    : "Logbook berhasil diperbarui",
                 data: logbook,
             });
         } catch (error) {
             console.error("Update logbook error:", error);
             res.status(500).json({
                 success: false,
-                message: "Failed to update logbook",
+                message: "Gagal memperbarui logbook",
             });
         }
     }
 
-    // Delete logbook
+    // Delete logbook (only pending or rejected; NEVER approved or not_filled)
     async delete(req, res) {
         try {
             const { id } = req.params;
@@ -414,29 +785,29 @@ class LogbookController {
             if (!logbook) {
                 return res.status(404).json({
                     success: false,
-                    message: "Logbook not found",
+                    message: "Logbook tidak ditemukan",
                 });
             }
 
             if (logbook.user_id !== userId) {
                 return res.status(403).json({
                     success: false,
-                    message: "Access denied",
+                    message: "Anda tidak memiliki akses untuk menghapus logbook ini",
                 });
             }
 
-            if (logbook.status === "reviewed") {
+            if (logbook.status === "approved") {
                 return res.status(400).json({
                     success: false,
-                    message: "Cannot delete reviewed logbook",
+                    message: "Logbook yang sudah disetujui tidak dapat dihapus",
                 });
             }
 
-            // Cannot delete system-generated not_filled logbook
             if (logbook.status === "not_filled" || logbook.is_system_generated) {
                 return res.status(400).json({
                     success: false,
-                    message: "Logbook yang dibuat otomatis oleh sistem tidak dapat dihapus",
+                    message:
+                        "Logbook yang dibuat otomatis oleh sistem tidak dapat dihapus",
                 });
             }
 
@@ -444,102 +815,107 @@ class LogbookController {
 
             res.json({
                 success: true,
-                message: "Logbook deleted successfully",
+                message: "Logbook berhasil dihapus",
             });
         } catch (error) {
             console.error("Delete logbook error:", error);
             res.status(500).json({
                 success: false,
-                message: "Failed to delete logbook",
+                message: "Gagal menghapus logbook",
             });
         }
+    }
+
+    // Shared filter builder for Supervisor team logbooks & stats
+    _buildTeamQuery(supervisor, query) {
+        const {
+            month,
+            year,
+            date_from,
+            date_to,
+            start_date,
+            end_date,
+            status,
+            search,
+            user_ids,
+            periode,
+            sumber_magang,
+        } = query;
+
+        const whereClause = {};
+        const userWhereClause = {
+            division_id: supervisor.division_id,
+            role: "user",
+        };
+
+        if (periode) userWhereClause.periode = periode;
+        if (sumber_magang) userWhereClause.sumber_magang = sumber_magang;
+
+        const userIdsList = parseUserIds(user_ids);
+        if (userIdsList.length > 0) {
+            whereClause.user_id = { [Op.in]: userIdsList };
+        }
+
+        if (search && search.trim() !== "") {
+            const term = `%${search.trim()}%`;
+            whereClause[Op.or] = [
+                { activity: { [Op.like]: term } },
+                { description: { [Op.like]: term } },
+                { review_notes: { [Op.like]: term } },
+                { "$user.name$": { [Op.like]: term } },
+                { "$user.email$": { [Op.like]: term } },
+                { "$user.nip$": { [Op.like]: term } },
+            ];
+        }
+
+        const { filter: dateFilter } = buildDateRange({
+            date_from,
+            date_to,
+            start_date,
+            end_date,
+            month,
+            year,
+        });
+        if (dateFilter) {
+            whereClause.date = dateFilter;
+        }
+
+        const baseWhere = { ...whereClause };
+        if (status && status !== "all") {
+            whereClause.status = status;
+        }
+
+        return { whereClause, baseWhere, userWhereClause };
     }
 
     // Get team logbooks (Supervisor) - WITH PAGINATION
     async getTeamLogbooks(req, res) {
         try {
-            const supervisorId = req.user.id;
-            const supervisor = await User.findByPk(supervisorId);
-
-            if (!supervisor.division_id) {
-                return res.status(400).json({
-                    success: false,
-                    message: "No division assigned",
+            const supervisor = await User.findByPk(req.user.id);
+            if (!supervisor?.division_id) {
+                return res.json({
+                    success: true,
+                    data: [],
+                    pagination: {
+                        page: 1,
+                        limit: 20,
+                        total_records: 0,
+                        total_pages: 0,
+                        has_next: false,
+                        has_prev: false,
+                    },
                 });
             }
 
-            const {
-                month,
-                year,
-                date_from,
-                date_to,
-                status,
-                search,
-                user_ids,
-                periode,
-                sumber_magang,
-                page = 1,
-                limit = 20,
-            } = req.query;
-
-            // Parse pagination
-            const pageNum = parseInt(page) || 1;
-            const limitNum = parseInt(limit) || 20;
+            const pageNum = Math.max(1, parseInt(req.query.page, 10) || 1);
+            const limitNum = Math.min(100, Math.max(1, parseInt(req.query.limit, 10) || 20));
             const offset = (pageNum - 1) * limitNum;
 
-            const whereClause = {};
-            const userWhereClause = { division_id: supervisor.division_id };
+            const { whereClause, userWhereClause } = buildTeamLogbookQuery(
+                supervisor,
+                req.query,
+            );
 
-            if (periode) userWhereClause.periode = periode;
-            if (sumber_magang) userWhereClause.sumber_magang = sumber_magang;
-
-            // Support single user_id or multi user_ids[]
-            const userIdsRaw = user_ids;
-            const userIdsList = userIdsRaw
-                ? (Array.isArray(userIdsRaw) 
-                    ? userIdsRaw 
-                    : typeof userIdsRaw === "string" 
-                        ? userIdsRaw.split(",") 
-                        : [userIdsRaw]
-                  ).map(Number).filter(Boolean)
-                : [];
-
-            if (userIdsList.length > 0) {
-                whereClause.user_id = { [Op.in]: userIdsList };
-            } else if (search && search.trim() !== "") {
-                // Server-side search for user name, email, NIP
-                const searchTerm = `%${search.trim()}%`;
-                userWhereClause[Op.or] = [
-                    { name: { [Op.like]: searchTerm } },
-                    { email: { [Op.like]: searchTerm } },
-                    { nip: { [Op.like]: searchTerm } },
-                ];
-            }
-
-            // Priority: date_from/date_to over month/year
-            if (date_from || date_to) {
-                whereClause.date = {};
-                if (date_from) {
-                    whereClause.date[Op.gte] = new Date(date_from);
-                }
-                if (date_to) {
-                    // Add end of day to include the entire end date
-                    const endDate = new Date(date_to);
-                    endDate.setHours(23, 59, 59, 999);
-                    whereClause.date[Op.lte] = endDate;
-                }
-            } else if (month && year) {
-                const startDate = new Date(year, month - 1, 1);
-                const endDate = new Date(year, month, 0, 23, 59, 59, 999);
-                whereClause.date = { [Op.between]: [startDate, endDate] };
-            }
-
-            // Filter by status
-            if (status && status !== "all") {
-                whereClause.status = status;
-            }
-
-            // Get total count for pagination
             const totalRecords = await Logbook.count({
                 where: whereClause,
                 include: [
@@ -548,11 +924,11 @@ class LogbookController {
                         as: "user",
                         where: userWhereClause,
                         attributes: [],
+                        required: true,
                     },
                 ],
             });
 
-            // Get paginated data
             const logbooks = await Logbook.findAll({
                 where: whereClause,
                 include: [
@@ -560,6 +936,7 @@ class LogbookController {
                         model: User,
                         as: "user",
                         where: userWhereClause,
+                        required: true,
                         attributes: [
                             "id",
                             "name",
@@ -580,7 +957,7 @@ class LogbookController {
                     {
                         model: User,
                         as: "reviewer",
-                        attributes: ["id", "name", "avatar"],
+                        attributes: ["id", "name", "avatar", "role"],
                         required: false,
                     },
                 ],
@@ -589,7 +966,8 @@ class LogbookController {
                     ["time", "DESC"],
                 ],
                 limit: limitNum,
-                offset: offset,
+                offset,
+                subQuery: false,
             });
 
             const totalPages = Math.ceil(totalRecords / limitNum);
@@ -610,64 +988,69 @@ class LogbookController {
             console.error("Get team logbooks error:", error);
             res.status(500).json({
                 success: false,
-                message: "Failed to get team logbooks",
+                message: "Gagal memuat logbook tim",
             });
         }
     }
 
-    // Get team logbook stats (Supervisor) - accurate counts per status
+    // Get team logbook stats (Supervisor) - accurate counts honoring ALL active filters
     async getTeamLogbookStats(req, res) {
         try {
-            const supervisorId = req.user.id;
-            const supervisor = await User.findByPk(supervisorId);
-            if (!supervisor.division_id) {
-                return res.json({ success: true, data: { total: 0, pending: 0, approved: 0, rejected: 0, not_filled: 0 } });
+            const supervisor = await User.findByPk(req.user.id);
+            if (!supervisor?.division_id) {
+                return res.json({
+                    success: true,
+                    data: { total: 0, pending: 0, approved: 0, rejected: 0, not_filled: 0 },
+                });
             }
 
-            const { date_from, date_to, search } = req.query;
-            const userWhereClause = { division_id: supervisor.division_id };
-            if (search && search.trim()) {
-                const term = `%${search.trim()}%`;
-                userWhereClause[Op.or] = [
-                    { name: { [Op.like]: term } },
-                    { email: { [Op.like]: term } },
-                    { nip: { [Op.like]: term } },
-                ];
-            }
-
-            let dateFilter = {};
-            if (date_from || date_to) {
-                if (date_from) dateFilter[Op.gte] = new Date(date_from);
-                if (date_to) {
-                    const end = new Date(date_to);
-                    end.setHours(23, 59, 59, 999);
-                    dateFilter[Op.lte] = end;
-                }
-            }
-
-            const baseWhere = Object.keys(dateFilter).length > 0 ? { date: dateFilter } : {};
-            const userInclude = { model: User, as: "user", where: userWhereClause, attributes: [] };
+            const { baseWhere, userWhereClause } = buildTeamLogbookQuery(
+                supervisor,
+                req.query,
+            );
+            const userInclude = {
+                model: User,
+                as: "user",
+                where: userWhereClause,
+                attributes: [],
+                required: true,
+            };
 
             const [total, pending, approved, rejected, not_filled] = await Promise.all([
                 Logbook.count({ where: baseWhere, include: [userInclude] }),
-                Logbook.count({ where: { ...baseWhere, status: "pending" }, include: [userInclude] }),
-                Logbook.count({ where: { ...baseWhere, status: "approved" }, include: [userInclude] }),
-                Logbook.count({ where: { ...baseWhere, status: "rejected" }, include: [userInclude] }),
-                Logbook.count({ where: { ...baseWhere, status: "not_filled" }, include: [userInclude] }),
+                Logbook.count({
+                    where: { ...baseWhere, status: "pending" },
+                    include: [userInclude],
+                }),
+                Logbook.count({
+                    where: { ...baseWhere, status: "approved" },
+                    include: [userInclude],
+                }),
+                Logbook.count({
+                    where: { ...baseWhere, status: "rejected" },
+                    include: [userInclude],
+                }),
+                Logbook.count({
+                    where: { ...baseWhere, status: "not_filled" },
+                    include: [userInclude],
+                }),
             ]);
 
-            res.json({ success: true, data: { total, pending, approved, rejected, not_filled } });
+            res.json({
+                success: true,
+                data: { total, pending, approved, rejected, not_filled },
+            });
         } catch (error) {
             console.error("Get team logbook stats error:", error);
-            res.status(500).json({ success: false, message: "Failed to get stats" });
+            res.status(500).json({ success: false, message: "Gagal memuat statistik logbook" });
         }
     }
 
-    // Review logbook (Supervisor)
+    // Review logbook note (Supervisor or Admin)
     async reviewLogbook(req, res) {
         try {
             const { id } = req.params;
-            const supervisorId = req.user.id;
+            const reviewerId = req.user.id;
             const { review_notes } = req.body;
 
             const logbook = await Logbook.findByPk(id, {
@@ -675,7 +1058,7 @@ class LogbookController {
                     {
                         model: User,
                         as: "user",
-                        attributes: ["division_id"],
+                        attributes: ["id", "name", "email", "division_id"],
                     },
                 ],
             });
@@ -683,35 +1066,37 @@ class LogbookController {
             if (!logbook) {
                 return res.status(404).json({
                     success: false,
-                    message: "Logbook not found",
+                    message: "Logbook tidak ditemukan",
                 });
             }
 
-            // Check if supervisor manages this user's division
-            const supervisor = await User.findByPk(supervisorId);
-            if (logbook.user.division_id !== supervisor.division_id) {
+            const actor = await User.findByPk(reviewerId);
+            if (!canAuditLogbook(actor, logbook)) {
                 return res.status(403).json({
                     success: false,
-                    message: "Access denied",
+                    message: "Anda tidak memiliki izin untuk mereview logbook ini",
                 });
             }
 
             await logbook.update({
-                reviewed_by: supervisorId,
+                reviewed_by: reviewerId,
                 reviewed_at: new Date(),
-                review_notes: review_notes || null,
+                review_notes:
+                    typeof review_notes === "string" && review_notes.trim()
+                        ? review_notes.trim()
+                        : null,
             });
 
             res.json({
                 success: true,
-                message: "Logbook reviewed successfully",
+                message: "Catatan review berhasil disimpan",
                 data: logbook,
             });
         } catch (error) {
             console.error("Review logbook error:", error);
             res.status(500).json({
                 success: false,
-                message: "Failed to review logbook",
+                message: "Gagal menyimpan catatan review",
             });
         }
     }
@@ -719,42 +1104,48 @@ class LogbookController {
     // Get logbook report
     async getLogbookReport(req, res) {
         try {
-            const { start_date, end_date, division_id, user_id, periode, sumber_magang } = req.query;
+            const {
+                start_date,
+                end_date,
+                date_from,
+                date_to,
+                division_id,
+                user_id,
+                periode,
+                sumber_magang,
+            } = req.query;
 
             const whereClause = {};
-            if (start_date && end_date) {
-                whereClause.date = {
-                    [Op.between]: [new Date(start_date), new Date(end_date)],
-                };
-            }
-
-            if (user_id) {
-                whereClause.user_id = user_id;
-            }
-
-            const include = [
-                {
-                    model: User,
-                    as: "user",
-                    attributes: [
-                        "id",
-                        "name",
-                        "email",
-                        "division_id",
-                        "avatar",
-                        "nip",
-                    ],
-                },
-            ];
+            const { filter: dateFilter } = buildDateRange({
+                start_date,
+                end_date,
+                date_from,
+                date_to,
+            });
+            if (dateFilter) whereClause.date = dateFilter;
+            if (user_id) whereClause.user_id = user_id;
 
             const userWhereClause = {};
             if (division_id) userWhereClause.division_id = division_id;
             if (periode) userWhereClause.periode = periode;
             if (sumber_magang) userWhereClause.sumber_magang = sumber_magang;
-            
-            if (Object.keys(userWhereClause).length > 0) {
-                include[0].where = userWhereClause;
-            }
+
+            const include = [
+                {
+                    model: User,
+                    as: "user",
+                    attributes: ["id", "name", "email", "division_id", "avatar", "nip"],
+                    ...(Object.keys(userWhereClause).length > 0
+                        ? { where: userWhereClause }
+                        : {}),
+                },
+                {
+                    model: User,
+                    as: "reviewer",
+                    attributes: ["id", "name", "role"],
+                    required: false,
+                },
+            ];
 
             const logbooks = await Logbook.findAll({
                 where: whereClause,
@@ -770,23 +1161,26 @@ class LogbookController {
             console.error("Get logbook report error:", error);
             res.status(500).json({
                 success: false,
-                message: "Failed to generate report",
+                message: "Gagal membuat laporan logbook",
             });
         }
     }
 
-    // Approve logbook (Supervisor)
+    // Approve logbook (Supervisor for own division, or Admin for any division)
     async approveLogbook(req, res) {
         try {
             const { id } = req.params;
-            const supervisorId = req.user.id;
+            const actorId = req.user.id;
+            const rawNotes = req.body?.notes ?? req.body?.review_notes ?? req.body?.feedback;
+            const cleanNotes =
+                typeof rawNotes === "string" && rawNotes.trim() ? rawNotes.trim() : null;
 
             const logbook = await Logbook.findByPk(id, {
                 include: [
                     {
                         model: User,
                         as: "user",
-                        attributes: ["id", "name", "division_id"],
+                        attributes: ["id", "name", "email", "division_id"],
                     },
                 ],
             });
@@ -794,57 +1188,84 @@ class LogbookController {
             if (!logbook) {
                 return res.status(404).json({
                     success: false,
-                    message: "Logbook not found",
+                    message: "Logbook tidak ditemukan",
                 });
             }
 
-            // Verify supervisor has authority
-            const supervisor = await User.findByPk(supervisorId);
-            if (logbook.user.division_id !== supervisor.division_id) {
+            if (logbook.status === "not_filled" || logbook.is_system_generated) {
+                return res.status(400).json({
+                    success: false,
+                    message:
+                        "Record 'Tidak Mengisi' otomatis sistem tidak dapat disetujui",
+                });
+            }
+
+            const actor = await User.findByPk(actorId);
+            if (!canAuditLogbook(actor, logbook)) {
                 return res.status(403).json({
                     success: false,
-                    message: "Not authorized to approve this logbook",
+                    message: "Anda tidak memiliki izin untuk menyetujui logbook ini",
                 });
             }
 
             await logbook.update({
                 status: "approved",
-                reviewed_by: supervisorId,
+                reviewed_by: actorId,
                 reviewed_at: new Date(),
+                review_notes: cleanNotes,
+            });
+
+            const refreshed = await Logbook.findByPk(logbook.id, {
+                include: [
+                    {
+                        model: User,
+                        as: "reviewer",
+                        attributes: ["id", "name", "role"],
+                        required: false,
+                    },
+                ],
             });
 
             // Notify user (non-blocking)
             try {
-                NotificationService.notifyLogbookProcessed(logbook, logbook.user, supervisor, "approved");
+                NotificationService.notifyLogbookProcessed(
+                    logbook,
+                    logbook.user,
+                    actor,
+                    "approved",
+                );
             } catch (notifyErr) {
                 console.error("[LogbookController] Failed to notify user:", notifyErr);
             }
 
             res.json({
                 success: true,
-                message: "Logbook approved successfully",
-                data: logbook,
+                message: "Logbook berhasil disetujui",
+                data: refreshed || logbook,
             });
         } catch (error) {
             console.error("Approve logbook error:", error);
             res.status(500).json({
                 success: false,
-                message: "Failed to approve logbook",
+                message: "Gagal menyetujui logbook",
             });
         }
     }
 
-    // Reject logbook (Supervisor)
+    // Reject logbook (Supervisor for own division, or Admin for any division)
     async rejectLogbook(req, res) {
         try {
             const { id } = req.params;
-            const { feedback } = req.body;
-            const supervisorId = req.user.id;
+            const rawFeedback = req.body?.feedback ?? req.body?.review_notes ?? "";
+            const cleanFeedback =
+                typeof rawFeedback === "string" ? rawFeedback.trim() : "";
+            const actorId = req.user.id;
 
-            if (!feedback) {
+            if (cleanFeedback.length < 5) {
                 return res.status(400).json({
                     success: false,
-                    message: "Feedback is required for rejection",
+                    message:
+                        "Alasan penolakan wajib diisi minimal 5 karakter agar karyawan tahu bagian yang perlu diperbaiki",
                 });
             }
 
@@ -853,7 +1274,7 @@ class LogbookController {
                     {
                         model: User,
                         as: "user",
-                        attributes: ["id", "name", "division_id"],
+                        attributes: ["id", "name", "email", "division_id"],
                     },
                 ],
             });
@@ -861,189 +1282,197 @@ class LogbookController {
             if (!logbook) {
                 return res.status(404).json({
                     success: false,
-                    message: "Logbook not found",
+                    message: "Logbook tidak ditemukan",
                 });
             }
 
-            // Verify supervisor has authority
-            const supervisor = await User.findByPk(supervisorId);
-            if (logbook.user.division_id !== supervisor.division_id) {
+            if (logbook.status === "not_filled" || logbook.is_system_generated) {
+                return res.status(400).json({
+                    success: false,
+                    message:
+                        "Record 'Tidak Mengisi' otomatis sistem tidak dapat ditolak",
+                });
+            }
+
+            const actor = await User.findByPk(actorId);
+            if (!canAuditLogbook(actor, logbook)) {
                 return res.status(403).json({
                     success: false,
-                    message: "Not authorized to reject this logbook",
+                    message: "Anda tidak memiliki izin untuk menolak logbook ini",
                 });
             }
 
             await logbook.update({
                 status: "rejected",
-                reviewed_by: supervisorId,
+                reviewed_by: actorId,
                 reviewed_at: new Date(),
-                review_notes: feedback,
+                review_notes: cleanFeedback,
+            });
+
+            const refreshed = await Logbook.findByPk(logbook.id, {
+                include: [
+                    {
+                        model: User,
+                        as: "reviewer",
+                        attributes: ["id", "name", "role"],
+                        required: false,
+                    },
+                ],
             });
 
             // Notify user (non-blocking)
             try {
-                NotificationService.notifyLogbookProcessed(logbook, logbook.user, supervisor, "rejected");
+                NotificationService.notifyLogbookProcessed(
+                    logbook,
+                    logbook.user,
+                    actor,
+                    "rejected",
+                );
             } catch (notifyErr) {
                 console.error("[LogbookController] Failed to notify user:", notifyErr);
             }
 
             res.json({
                 success: true,
-                message: "Logbook rejected successfully",
-                data: logbook,
+                message:
+                    "Logbook ditolak. Karyawan dapat melihat catatan Anda dan mengajukan perbaikan.",
+                data: refreshed || logbook,
             });
         } catch (error) {
             console.error("Reject logbook error:", error);
             res.status(500).json({
                 success: false,
-                message: "Failed to reject logbook",
+                message: "Gagal menolak logbook",
             });
         }
     }
 
-    // Get admin logbook stats - accurate counts per status
+    // Shared filter builder for Admin logbooks & stats
+    _buildAdminQuery(query) {
+        const {
+            start_date,
+            end_date,
+            date_from,
+            date_to,
+            status,
+            division_id,
+            search,
+            user_ids,
+            periode,
+            sumber_magang,
+        } = query;
+
+        const whereClause = {};
+        const userWhereClause = {};
+
+        if (division_id) userWhereClause.division_id = division_id;
+        if (periode) userWhereClause.periode = periode;
+        if (sumber_magang) userWhereClause.sumber_magang = sumber_magang;
+
+        const userIdsList = parseUserIds(user_ids);
+        if (userIdsList.length > 0) {
+            whereClause.user_id = { [Op.in]: userIdsList };
+        }
+
+        if (search && search.trim() !== "") {
+            const term = `%${search.trim()}%`;
+            whereClause[Op.or] = [
+                { activity: { [Op.like]: term } },
+                { description: { [Op.like]: term } },
+                { review_notes: { [Op.like]: term } },
+                { "$user.name$": { [Op.like]: term } },
+                { "$user.email$": { [Op.like]: term } },
+                { "$user.nip$": { [Op.like]: term } },
+            ];
+        }
+
+        const { filter: dateFilter } = buildDateRange({
+            date_from,
+            date_to,
+            start_date,
+            end_date,
+        });
+        if (dateFilter) {
+            whereClause.date = dateFilter;
+        }
+
+        const baseWhere = { ...whereClause };
+        if (status && status !== "all") {
+            whereClause.status = status;
+        }
+
+        return { whereClause, baseWhere, userWhereClause };
+    }
+
+    // Get admin logbook stats - accurate counts honoring ALL active filters
     async getAdminLogbookStats(req, res) {
         try {
-            const { start_date, end_date, date_from, date_to, division_id, search, periode, sumber_magang } = req.query;
-
-            const userWhereClause = {};
-            if (search && search.trim()) {
-                const term = `%${search.trim()}%`;
-                userWhereClause[Op.or] = [
-                    { name: { [Op.like]: term } },
-                    { email: { [Op.like]: term } },
-                    { nip: { [Op.like]: term } },
-                ];
-            }
-            if (division_id) userWhereClause.division_id = division_id;
-            if (periode) userWhereClause.periode = periode;
-            if (sumber_magang) userWhereClause.sumber_magang = sumber_magang;
-
-            const dateFrom = date_from || start_date;
-            const dateTo = date_to || end_date;
-            let dateFilter = {};
-            if (dateFrom || dateTo) {
-                if (dateFrom) dateFilter[Op.gte] = new Date(dateFrom);
-                if (dateTo) {
-                    const end = new Date(dateTo);
-                    end.setHours(23, 59, 59, 999);
-                    dateFilter[Op.lte] = end;
-                }
-            }
-
-            const baseWhere = Object.keys(dateFilter).length > 0 ? { date: dateFilter } : {};
+            const { baseWhere, userWhereClause } = buildAdminLogbookQuery(req.query);
+            const hasUserFilter = Object.keys(userWhereClause).length > 0;
             const userInclude = {
                 model: User,
                 as: "user",
-                where: Object.keys(userWhereClause).length > 0 ? userWhereClause : undefined,
+                where: hasUserFilter ? userWhereClause : undefined,
+                required: true,
                 attributes: [],
             };
 
             const [total, pending, approved, rejected, not_filled] = await Promise.all([
                 Logbook.count({ where: baseWhere, include: [userInclude] }),
-                Logbook.count({ where: { ...baseWhere, status: "pending" }, include: [userInclude] }),
-                Logbook.count({ where: { ...baseWhere, status: "approved" }, include: [userInclude] }),
-                Logbook.count({ where: { ...baseWhere, status: "rejected" }, include: [userInclude] }),
-                Logbook.count({ where: { ...baseWhere, status: "not_filled" }, include: [userInclude] }),
+                Logbook.count({
+                    where: { ...baseWhere, status: "pending" },
+                    include: [userInclude],
+                }),
+                Logbook.count({
+                    where: { ...baseWhere, status: "approved" },
+                    include: [userInclude],
+                }),
+                Logbook.count({
+                    where: { ...baseWhere, status: "rejected" },
+                    include: [userInclude],
+                }),
+                Logbook.count({
+                    where: { ...baseWhere, status: "not_filled" },
+                    include: [userInclude],
+                }),
             ]);
 
-            res.json({ success: true, data: { total, pending, approved, rejected, not_filled } });
+            res.json({
+                success: true,
+                data: { total, pending, approved, rejected, not_filled },
+            });
         } catch (error) {
             console.error("Get admin logbook stats error:", error);
-            res.status(500).json({ success: false, message: "Failed to get stats" });
+            res.status(500).json({ success: false, message: "Gagal memuat statistik logbook" });
         }
     }
 
     // Get all logbooks (Admin) - WITH PAGINATION
     async getAllLogbooks(req, res) {
         try {
-            const {
-                start_date,
-                end_date,
-                date_from,
-                date_to,
-                status,
-                division_id,
-                search,
-                user_ids,
-                periode,
-                sumber_magang,
-                page = 1,
-                limit = 20,
-            } = req.query;
-
-            // Parse pagination
-            const pageNum = parseInt(page) || 1;
-            const limitNum = parseInt(limit) || 20;
+            const pageNum = Math.max(1, parseInt(req.query.page, 10) || 1);
+            const limitNum = Math.min(100, Math.max(1, parseInt(req.query.limit, 10) || 20));
             const offset = (pageNum - 1) * limitNum;
 
-            const whereClause = {};
-            const userWhereClause = {};
+            const { whereClause, userWhereClause } = buildAdminLogbookQuery(req.query);
+            const hasUserFilter = Object.keys(userWhereClause).length > 0;
 
-            if (periode) userWhereClause.periode = periode;
-            if (sumber_magang) userWhereClause.sumber_magang = sumber_magang;
-
-            // Support single user_id or multi user_ids[]
-            const userIdsRaw = user_ids;
-            const userIdsList = userIdsRaw
-                ? (Array.isArray(userIdsRaw) 
-                    ? userIdsRaw 
-                    : typeof userIdsRaw === "string" 
-                        ? userIdsRaw.split(",") 
-                        : [userIdsRaw]
-                  ).map(Number).filter(Boolean)
-                : [];
-
-            if (userIdsList.length > 0) {
-                whereClause.user_id = { [Op.in]: userIdsList };
-            } else if (search && search.trim() !== "") {
-                // Server-side search for user name, email, NIP
-                const searchTerm = `%${search.trim()}%`;
-                userWhereClause[Op.or] = [
-                    { name: { [Op.like]: searchTerm } },
-                    { email: { [Op.like]: searchTerm } },
-                    { nip: { [Op.like]: searchTerm } },
-                ];
-            }
-
-
-
-            // Standardize to date_from/date_to (support old start_date/end_date for backward compatibility)
-            const dateFrom = date_from || start_date;
-            const dateTo = date_to || end_date;
-
-            // Filter by date range if provided
-            if (dateFrom || dateTo) {
-                whereClause.date = {};
-                if (dateFrom) {
-                    whereClause.date[Op.gte] = new Date(dateFrom);
-                }
-                if (dateTo) {
-                    const endDate = new Date(dateTo);
-                    endDate.setHours(23, 59, 59, 999);
-                    whereClause.date[Op.lte] = endDate;
-                }
-            }
-
-            // Filter by status if provided
-            if (status && status !== "all") {
-                whereClause.status = status;
-            }
-
-            // Filter by division if provided
-            if (division_id) {
-                userWhereClause.division_id = division_id;
-            }
+            const countInclude = [
+                {
+                    model: User,
+                    as: "user",
+                    where: hasUserFilter ? userWhereClause : undefined,
+                    required: true,
+                    attributes: [],
+                },
+            ];
 
             const includeClause = [
                 {
                     model: User,
                     as: "user",
-                    where:
-                        Object.keys(userWhereClause).length > 0
-                            ? userWhereClause
-                            : undefined,
+                    where: hasUserFilter ? userWhereClause : undefined,
+                    required: true,
                     attributes: [
                         "id",
                         "name",
@@ -1064,18 +1493,16 @@ class LogbookController {
                 {
                     model: User,
                     as: "reviewer",
-                    attributes: ["id", "name"],
+                    attributes: ["id", "name", "role"],
                     required: false,
                 },
             ];
 
-            // Get total count for pagination
             const totalRecords = await Logbook.count({
                 where: whereClause,
-                include: includeClause,
+                include: countInclude,
             });
 
-            // Get paginated data
             const logbooks = await Logbook.findAll({
                 where: whereClause,
                 include: includeClause,
@@ -1084,7 +1511,8 @@ class LogbookController {
                     ["time", "DESC"],
                 ],
                 limit: limitNum,
-                offset: offset,
+                offset,
+                subQuery: false,
             });
 
             const totalPages = Math.ceil(totalRecords / limitNum);
@@ -1105,7 +1533,7 @@ class LogbookController {
             console.error("[getAllLogbooks] Error:", error.message);
             res.status(500).json({
                 success: false,
-                message: "Failed to get logbooks",
+                message: "Gagal memuat data logbook",
             });
         }
     }

@@ -1,4 +1,5 @@
 import bcrypt from "bcryptjs";
+import crypto from "crypto";
 import jwt from "jsonwebtoken";
 import models from "../models/index.js";
 import { verifyGoogleToken } from "../middlewares/googleAuth.js";
@@ -76,6 +77,7 @@ class AuthController {
             // Set cookie
             res.cookie("token", token, {
                 httpOnly: true,
+                sameSite: "lax",
                 secure: process.env.NODE_ENV === "production",
                 maxAge: remember
                     ? 30 * 24 * 60 * 60 * 1000
@@ -219,40 +221,13 @@ class AuthController {
         }
     }
 
-    // Google OAuth
-    async googleAuth(req, res) {
-        // Redirect to Google OAuth URL
-        const googleAuthUrl = `https://accounts.google.com/o/oauth2/v2/auth?client_id=${process.env.GOOGLE_CLIENT_ID}&redirect_uri=${process.env.GOOGLE_CALLBACK_URL}&response_type=code&scope=email profile`;
-        res.redirect(googleAuthUrl);
-    }
-
-    // Google OAuth Callback
-    async googleCallback(req, res) {
-        try {
-            // Handle Google OAuth callback
-            // This is a simplified version - implement full OAuth flow
-            const { code } = req.query;
-
-            // Exchange code for token and get user info
-            // Create or find user in database
-            // Generate JWT token
-            // Redirect to frontend with token
-
-            res.redirect(
-                `${process.env.FRONTEND_URL}/auth/callback?token=YOUR_JWT_TOKEN`
-            );
-        } catch (error) {
-            console.error("Google callback error:", error);
-            res.redirect(
-                `${process.env.FRONTEND_URL}/login?error=google_auth_failed`
-            );
-        }
-    }
-
-    // Refresh Token
+    // Refresh Token (validates max 7-day grace window & fresh DB user/role/active state)
     async refreshToken(req, res) {
         try {
-            const { token } = req.body;
+            const token =
+                req.body?.token ||
+                req.cookies?.token ||
+                req.header("Authorization")?.replace("Bearer ", "");
 
             if (!token) {
                 return res.status(400).json({
@@ -261,28 +236,57 @@ class AuthController {
                 });
             }
 
-            // Verify old token
+            // Verify signature while allowing recently-expired tokens within a 7-day grace window
             const decoded = jwt.verify(token, process.env.JWT_SECRET, {
                 ignoreExpiration: true,
             });
 
-            // Generate new token
+            const MAX_REFRESH_WINDOW_SEC = 7 * 24 * 60 * 60;
+            const nowSec = Math.floor(Date.now() / 1000);
+            if (!decoded.exp || nowSec - decoded.exp > MAX_REFRESH_WINDOW_SEC) {
+                return res.status(401).json({
+                    success: false,
+                    message: "Session expired, please login again",
+                });
+            }
+
+            // Always re-verify active status and fresh role from DB
+            const user = await User.findByPk(decoded.id, {
+                attributes: ["id", "email", "role", "is_active"],
+            });
+
+            if (!user || !user.is_active) {
+                res.clearCookie("token");
+                return res.status(401).json({
+                    success: false,
+                    message: "Account inactive or not found",
+                });
+            }
+
+            // Generate new token with fresh DB role & email
             const newToken = jwt.sign(
                 {
-                    id: decoded.id,
-                    email: decoded.email,
-                    role: decoded.role,
+                    id: user.id,
+                    email: user.email,
+                    role: user.role,
                 },
                 process.env.JWT_SECRET,
                 { expiresIn: "1d" }
             );
+
+            res.cookie("token", newToken, {
+                httpOnly: true,
+                sameSite: "lax",
+                secure: process.env.NODE_ENV === "production",
+                maxAge: 24 * 60 * 60 * 1000,
+            });
 
             res.json({
                 success: true,
                 token: newToken,
             });
         } catch (error) {
-            console.error("Refresh token error:", error);
+            console.error("Refresh token error:", error.message);
             res.status(401).json({
                 success: false,
                 message: "Invalid token",
@@ -351,11 +355,14 @@ class AuthController {
                 // Log: existing user login via Google
                 console.log(`User ${user.email} logged in via Google OAuth`);
             } else {
-                // Create new user
+                // Create new user with cryptographically strong random password
                 user = await User.create({
                     name: googleUser.name || "User",
                     email: googleUser.email,
-                    password: await bcrypt.hash(Math.random().toString(36), 10), // Random password
+                    password: await bcrypt.hash(
+                        crypto.randomBytes(32).toString("hex"),
+                        10,
+                    ),
                     role: "user", // Default role
                     is_active: true, // Auto-activate for Google users
                     oauth_provider: "google",
@@ -380,6 +387,7 @@ class AuthController {
             // Set cookie
             res.cookie("token", token, {
                 httpOnly: true,
+                sameSite: "lax",
                 secure: process.env.NODE_ENV === "production",
                 maxAge: 30 * 24 * 60 * 60 * 1000, // 30 days
             });

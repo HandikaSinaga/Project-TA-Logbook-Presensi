@@ -1,4 +1,5 @@
-import { useState, useEffect } from "react";
+import { useState, useEffect, useRef } from "react";
+import { useSearchParams } from "react-router-dom";
 import axiosInstance from "../../utils/axiosInstance";
 import toast from "react-hot-toast";
 import {
@@ -9,18 +10,30 @@ import {
     Button,
     Badge,
     Spinner,
-    Modal,
-    Pagination,
     OverlayTrigger,
     Tooltip,
 } from "react-bootstrap";
 import { getAvatarUrl } from "../../utils/Constant";
-import { getJakartaDate } from "../../utils/dateUtils";
+import {
+    getJakartaDate,
+    getJakartaFirstDayOfMonth,
+} from "../../utils/dateUtils";
+import { parseModuleDeepLink } from "../../utils/calendarDeepLink";
 import LeaveDetailModal from "../../components/LeaveDetailModal";
+import AppModal from "../../components/common/AppModal";
 import AdvancedFilters from "../../components/common/AdvancedFilters";
 
 const AdminLeave = () => {
+    const [searchParams, setSearchParams] = useSearchParams();
+    const initialDeepLink = parseModuleDeepLink(searchParams, [
+        "pending",
+        "approved",
+        "rejected",
+    ]);
+    const openedLeaveRef = useRef(null);
+
     const [loading, setLoading] = useState(true);
+    const [submitting, setSubmitting] = useState(false);
     const [leaves, setLeaves] = useState([]);
     const [divisions, setDivisions] = useState([]);
     const [users, setUsers] = useState([]);
@@ -28,19 +41,29 @@ const AdminLeave = () => {
     // Pagination state
     const [page, setPage] = useState(1);
     const [pagination, setPagination] = useState(null);
-    const [searchTerm, setSearchTerm] = useState("");
+    const [activeQuickDate, setActiveQuickDate] = useState("");
 
     const [filters, setFilters] = useState({
-        start_date: getJakartaDate(),
-        end_date: getJakartaDate(),
-        division_id: "",
+        start_date: initialDeepLink.hasDateFilter
+            ? initialDeepLink.dateFrom
+            : initialDeepLink.status && !initialDeepLink.fromCalendar
+              ? ""
+              : getJakartaFirstDayOfMonth(),
+        end_date: initialDeepLink.hasDateFilter
+            ? initialDeepLink.dateTo
+            : initialDeepLink.status && !initialDeepLink.fromCalendar
+              ? ""
+              : getJakartaDate(),
+        division_id: initialDeepLink.divisionId,
         leave_type: "",
         periode: "",
         sumber_magang: "",
-        status: "",
+        status: initialDeepLink.status,
     });
-    
-    const [selectedUserIds, setSelectedUserIds] = useState([]);
+
+    const [selectedUserIds, setSelectedUserIds] = useState(
+        initialDeepLink.userIds,
+    );
     const [stats, setStats] = useState({
         total: 0,
         pending: 0,
@@ -48,9 +71,50 @@ const AdminLeave = () => {
         rejected: 0,
     });
     const [showDetailModal, setShowDetailModal] = useState(false);
+    const [showRejectModal, setShowRejectModal] = useState(false);
     const [selectedLeave, setSelectedLeave] = useState(null);
+    const [rejectionReason, setRejectionReason] = useState("");
 
+    useEffect(() => {
+        const dl = parseModuleDeepLink(searchParams, [
+            "pending",
+            "approved",
+            "rejected",
+        ]);
+        if (dl.hasDateFilter || dl.status || dl.divisionId) {
+            setFilters((prev) => ({
+                ...prev,
+                ...(dl.hasDateFilter
+                    ? { start_date: dl.dateFrom, end_date: dl.dateTo }
+                    : dl.status && !dl.fromCalendar
+                      ? { start_date: "", end_date: "" }
+                      : {}),
+                ...(dl.divisionId ? { division_id: dl.divisionId } : {}),
+                ...(dl.status ? { status: dl.status } : {}),
+            }));
+            setPage(1);
+        }
+        if (dl.userIds.length > 0) {
+            setSelectedUserIds(dl.userIds);
+            setPage(1);
+        }
+    }, [searchParams]);
 
+    useEffect(() => {
+        const dl = parseModuleDeepLink(searchParams);
+        if (
+            dl.openId &&
+            openedLeaveRef.current !== dl.openId &&
+            leaves.length > 0
+        ) {
+            const match = leaves.find((l) => Number(l.id) === dl.openId);
+            if (match) {
+                openedLeaveRef.current = dl.openId;
+                setSelectedLeave(match);
+                setShowDetailModal(true);
+            }
+        }
+    }, [leaves, searchParams]);
 
     useEffect(() => {
         fetchDivisions();
@@ -59,8 +123,10 @@ const AdminLeave = () => {
 
     useEffect(() => {
         fetchLeaves();
+        // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [
         filters.start_date,
+        filters.end_date,
         filters.division_id,
         filters.status,
         filters.leave_type,
@@ -108,22 +174,32 @@ const AdminLeave = () => {
                 params.user_ids = selectedUserIds.join(",");
             }
 
-            console.log("[Leave] Fetching with filters:", filters);
-            console.log("[Leave] Query params:", params);
-
             const response = await axiosInstance.get("/admin/izin", {
                 params,
             });
-            const data = response.data.data || [];
-
-            console.log("[Leave] Received", data.length, "records");
-            console.log("[Leave] First 3 records:", data.slice(0, 3));
+            const data = Array.isArray(response.data.data)
+                ? response.data.data
+                : [];
 
             setLeaves(data);
-            setPagination(response.data.pagination);
-            calculateStats(
-                response.data.pagination?.total_records || data.length
-            );
+            setPagination(response.data.pagination || null);
+
+            const apiStats = response.data.stats;
+            if (apiStats) {
+                setStats({
+                    total: apiStats.total ?? 0,
+                    pending: apiStats.pending ?? 0,
+                    approved: apiStats.approved ?? 0,
+                    rejected: apiStats.rejected ?? 0,
+                });
+            } else {
+                setStats({
+                    total: response.data.pagination?.total_records || data.length,
+                    pending: data.filter((l) => l.status === "pending").length,
+                    approved: data.filter((l) => l.status === "approved").length,
+                    rejected: data.filter((l) => l.status === "rejected").length,
+                });
+            }
         } catch (error) {
             console.error("Fetch leave error:", error);
             toast.error(
@@ -136,40 +212,105 @@ const AdminLeave = () => {
         }
     };
 
-    const calculateStats = (totalRecords) => {
-        const data = leaves;
-        const stats = {
-            total: totalRecords || data.length,
-            pending: data.filter((l) => l.status === "pending").length,
-            approved: data.filter((l) => l.status === "approved").length,
-            rejected: data.filter((l) => l.status === "rejected").length,
-        };
-        setStats(stats);
+    const handleApprove = async (id) => {
+        try {
+            setSubmitting(true);
+            await axiosInstance.put(`/admin/izin/${id}/approve`);
+            toast.success("Pengajuan izin berhasil disetujui");
+            setShowDetailModal(false);
+            setSelectedLeave(null);
+            fetchLeaves();
+        } catch (error) {
+            console.error("Admin approve leave error:", error);
+            toast.error(
+                error.response?.data?.message || "Gagal menyetujui pengajuan izin",
+            );
+        } finally {
+            setSubmitting(false);
+        }
+    };
+
+    const openRejectModal = (leave) => {
+        setSelectedLeave(leave);
+        setRejectionReason("");
+        setShowRejectModal(true);
+    };
+
+    const handleReject = async () => {
+        if (!rejectionReason.trim()) {
+            toast.error("Alasan penolakan harus diisi");
+            return;
+        }
+        try {
+            setSubmitting(true);
+            await axiosInstance.put(`/admin/izin/${selectedLeave.id}/reject`, {
+                rejection_reason: rejectionReason.trim(),
+            });
+            toast.success("Pengajuan izin ditolak");
+            setShowRejectModal(false);
+            setShowDetailModal(false);
+            setRejectionReason("");
+            setSelectedLeave(null);
+            fetchLeaves();
+        } catch (error) {
+            console.error("Admin reject leave error:", error);
+            toast.error(
+                error.response?.data?.message || "Gagal menolak pengajuan izin",
+            );
+        } finally {
+            setSubmitting(false);
+        }
     };
 
     const handleFilterChange = (field, value) => {
         setFilters((prev) => ({ ...prev, [field]: value }));
+        if (field === "start_date" || field === "end_date") {
+            setActiveQuickDate("");
+        }
         if (field !== "search") {
             setPage(1);
         }
     };
 
     const handleResetFilters = () => {
-        const today = getJakartaDate();
         setFilters({
-            start_date: today,
-            end_date: today,
+            start_date: getJakartaFirstDayOfMonth(),
+            end_date: getJakartaDate(),
             division_id: "",
             leave_type: "",
+            periode: "",
             sumber_magang: "",
             status: "",
         });
         setSelectedUserIds([]);
+        setActiveQuickDate("");
+        setPage(1);
+        if (searchParams.toString()) {
+            setSearchParams({}, { replace: true });
+        }
+    };
+
+    const handleKpiStatusFilter = (statusValue) => {
+        setFilters((prev) => ({
+            ...prev,
+            status:
+                statusValue === ""
+                    ? ""
+                    : prev.status === statusValue
+                      ? ""
+                      : statusValue,
+        }));
         setPage(1);
     };
 
     // Quick date filters
     const handleQuickDate = (type) => {
+        if (type === "all") {
+            setFilters((prev) => ({ ...prev, start_date: "", end_date: "" }));
+            setActiveQuickDate("");
+            setPage(1);
+            return;
+        }
         const today = new Date();
         let startDate, endDate;
 
@@ -177,7 +318,7 @@ const AdminLeave = () => {
             case "today":
                 startDate = endDate = new Date();
                 break;
-            case "thisWeek":
+            case "thisWeek": {
                 const dayOfWeek = today.getDay();
                 const diffToMonday = dayOfWeek === 0 ? -6 : 1 - dayOfWeek;
                 startDate = new Date(today);
@@ -185,6 +326,7 @@ const AdminLeave = () => {
                 endDate = new Date(startDate);
                 endDate.setDate(startDate.getDate() + 6);
                 break;
+            }
             case "thisMonth":
                 startDate = new Date(today.getFullYear(), today.getMonth(), 1);
                 endDate = new Date(
@@ -201,11 +343,12 @@ const AdminLeave = () => {
                 return;
         }
 
-        setFilters({
-            ...filters,
-            start_date: startDate.toISOString().split("T")[0],
-            end_date: endDate.toISOString().split("T")[0],
-        });
+        setFilters((prev) => ({
+            ...prev,
+            start_date: getJakartaDate(startDate),
+            end_date: getJakartaDate(endDate),
+        }));
+        setActiveQuickDate(type);
         setPage(1);
     };
 
@@ -234,8 +377,12 @@ const AdminLeave = () => {
 
     const getLeaveTypeBadge = (type) => {
         const badges = {
-            sakit: "danger",
-            izin: "warning",
+            izin_sakit: "warning",
+            sakit: "warning",
+            sick: "warning",
+            izin_keperluan: "info",
+            izin: "info",
+            permission: "info",
             cuti_tahunan: "primary",
             cuti_bersama: "info",
             keperluan_keluarga: "secondary",
@@ -246,8 +393,12 @@ const AdminLeave = () => {
 
     const getLeaveTypeText = (type) => {
         const texts = {
+            izin_sakit: "Sakit",
             sakit: "Sakit",
-            izin: "Izin",
+            sick: "Sakit",
+            izin_keperluan: "Izin Keperluan",
+            izin: "Izin Keperluan",
+            permission: "Izin Keperluan",
             cuti_tahunan: "Cuti Tahunan",
             cuti_bersama: "Cuti Bersama",
             keperluan_keluarga: "Keperluan Keluarga",
@@ -275,20 +426,6 @@ const AdminLeave = () => {
         return diffDays;
     };
 
-    if (loading) {
-        return (
-            <div
-                className="d-flex justify-content-center align-items-center"
-                style={{ minHeight: "400px" }}
-            >
-                <div className="text-center">
-                    <Spinner animation="border" variant="primary" />
-                    <p className="mt-3 text-muted">Memuat data izin...</p>
-                </div>
-            </div>
-        );
-    }
-
     return (
         <div className="admin-leave">
             {/* Header */}
@@ -311,143 +448,95 @@ const AdminLeave = () => {
                 </button>
             </div>
 
-            {/* Statistics Cards */}
+            {/* Statistics Cards (Interactive Filter) */}
             <div className="row g-3 mb-4">
-                <div className="col-md-3">
-                    <div className="card border-0 shadow-sm">
-                        <div className="card-body">
-                            <div className="d-flex align-items-center">
-                                <div
-                                    className="me-3"
-                                    style={{
-                                        width: "48px",
-                                        height: "48px",
-                                        borderRadius: "12px",
-                                        background:
-                                            "linear-gradient(135deg, #3b82f6 0%, #2563eb 100%)",
-                                        display: "flex",
-                                        alignItems: "center",
-                                        justifyContent: "center",
-                                        color: "white",
-                                        fontSize: "1.5rem",
-                                    }}
-                                >
-                                    <i className="bi bi-calendar-x"></i>
-                                </div>
-                                <div>
-                                    <p className="mb-0 text-muted small">
-                                        Total Izin
-                                    </p>
-                                    <h3 className="mb-0">{stats.total}</h3>
-                                </div>
+                <div className="col-6 col-lg-3">
+                    <button
+                        type="button"
+                        className={`kpi-card kpi-blue h-100 ${!filters.status ? "is-active" : ""}`}
+                        onClick={() => handleKpiStatusFilter("")}
+                        aria-pressed={!filters.status}
+                        title="Tampilkan semua pengajuan izin"
+                    >
+                        <div className="kpi-card-body">
+                            <div>
+                                <h3 className="kpi-card-value">{stats.total}</h3>
+                                <p className="kpi-card-label">Total Izin</p>
                             </div>
+                            <span className="kpi-card-icon" aria-hidden="true">
+                                <i className="bi bi-calendar-x-fill"></i>
+                            </span>
                         </div>
-                    </div>
+                    </button>
                 </div>
-                <div className="col-md-3">
-                    <div className="card border-0 shadow-sm">
-                        <div className="card-body">
-                            <div className="d-flex align-items-center">
-                                <div
-                                    className="me-3"
-                                    style={{
-                                        width: "48px",
-                                        height: "48px",
-                                        borderRadius: "12px",
-                                        background:
-                                            "linear-gradient(135deg, #f59e0b 0%, #d97706 100%)",
-                                        display: "flex",
-                                        alignItems: "center",
-                                        justifyContent: "center",
-                                        color: "white",
-                                        fontSize: "1.5rem",
-                                    }}
-                                >
-                                    <i className="bi bi-clock-history"></i>
-                                </div>
-                                <div>
-                                    <p className="mb-0 text-muted small">
-                                        Menunggu
-                                    </p>
-                                    <h3 className="mb-0">{stats.pending}</h3>
-                                </div>
+                <div className="col-6 col-lg-3">
+                    <button
+                        type="button"
+                        className={`kpi-card kpi-orange h-100 ${filters.status === "pending" ? "is-active" : ""}`}
+                        onClick={() => handleKpiStatusFilter("pending")}
+                        aria-pressed={filters.status === "pending"}
+                        title="Filter status Menunggu"
+                    >
+                        <div className="kpi-card-body">
+                            <div>
+                                <h3 className="kpi-card-value">{stats.pending}</h3>
+                                <p className="kpi-card-label">Menunggu</p>
                             </div>
+                            <span className="kpi-card-icon" aria-hidden="true">
+                                <i className="bi bi-clock-history"></i>
+                            </span>
                         </div>
-                    </div>
+                    </button>
                 </div>
-                <div className="col-md-3">
-                    <div className="card border-0 shadow-sm">
-                        <div className="card-body">
-                            <div className="d-flex align-items-center">
-                                <div
-                                    className="me-3"
-                                    style={{
-                                        width: "48px",
-                                        height: "48px",
-                                        borderRadius: "12px",
-                                        background:
-                                            "linear-gradient(135deg, #10b981 0%, #059669 100%)",
-                                        display: "flex",
-                                        alignItems: "center",
-                                        justifyContent: "center",
-                                        color: "white",
-                                        fontSize: "1.5rem",
-                                    }}
-                                >
-                                    <i className="bi bi-check-circle"></i>
-                                </div>
-                                <div>
-                                    <p className="mb-0 text-muted small">
-                                        Disetujui
-                                    </p>
-                                    <h3 className="mb-0">{stats.approved}</h3>
-                                </div>
+                <div className="col-6 col-lg-3">
+                    <button
+                        type="button"
+                        className={`kpi-card kpi-green h-100 ${filters.status === "approved" ? "is-active" : ""}`}
+                        onClick={() => handleKpiStatusFilter("approved")}
+                        aria-pressed={filters.status === "approved"}
+                        title="Filter status Disetujui"
+                    >
+                        <div className="kpi-card-body">
+                            <div>
+                                <h3 className="kpi-card-value">{stats.approved}</h3>
+                                <p className="kpi-card-label">Disetujui</p>
                             </div>
+                            <span className="kpi-card-icon" aria-hidden="true">
+                                <i className="bi bi-check-circle-fill"></i>
+                            </span>
                         </div>
-                    </div>
+                    </button>
                 </div>
-                <div className="col-md-3">
-                    <div className="card border-0 shadow-sm">
-                        <div className="card-body">
-                            <div className="d-flex align-items-center">
-                                <div
-                                    className="me-3"
-                                    style={{
-                                        width: "48px",
-                                        height: "48px",
-                                        borderRadius: "12px",
-                                        background:
-                                            "linear-gradient(135deg, #ef4444 0%, #dc2626 100%)",
-                                        display: "flex",
-                                        alignItems: "center",
-                                        justifyContent: "center",
-                                        color: "white",
-                                        fontSize: "1.5rem",
-                                    }}
-                                >
-                                    <i className="bi bi-x-circle"></i>
-                                </div>
-                                <div>
-                                    <p className="mb-0 text-muted small">
-                                        Ditolak
-                                    </p>
-                                    <h3 className="mb-0">{stats.rejected}</h3>
-                                </div>
+                <div className="col-6 col-lg-3">
+                    <button
+                        type="button"
+                        className={`kpi-card kpi-rose h-100 ${filters.status === "rejected" ? "is-active" : ""}`}
+                        onClick={() => handleKpiStatusFilter("rejected")}
+                        aria-pressed={filters.status === "rejected"}
+                        title="Filter status Ditolak"
+                    >
+                        <div className="kpi-card-body">
+                            <div>
+                                <h3 className="kpi-card-value">{stats.rejected}</h3>
+                                <p className="kpi-card-label">Ditolak</p>
                             </div>
+                            <span className="kpi-card-icon" aria-hidden="true">
+                                <i className="bi bi-x-circle-fill"></i>
+                            </span>
                         </div>
-                    </div>
+                    </button>
                 </div>
             </div>
 
             {/* Filters */}
             <Card className="border-0 shadow-sm mb-4">
                 <Card.Body>
-                    <div className="d-flex justify-content-between align-items-center mb-3">
+                    <div className="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
                         <h5 className="mb-0">
                             <i className="bi bi-funnel me-2"></i>
                             Filter Data
                         </h5>
-                        <div className="d-flex gap-2">
+                        <div className="d-flex flex-wrap gap-2">
                             <OverlayTrigger
                                 placement="top"
                                 overlay={
@@ -455,8 +544,9 @@ const AdminLeave = () => {
                                 }
                             >
                                 <Button
+                                    type="button"
                                     size="sm"
-                                    variant="outline-primary"
+                                    variant={activeQuickDate === "today" ? "primary" : "outline-primary"}
                                     onClick={() => handleQuickDate("today")}
                                 >
                                     <i className="bi bi-calendar-day me-1"></i>
@@ -473,8 +563,9 @@ const AdminLeave = () => {
                                 }
                             >
                                 <Button
+                                    type="button"
                                     size="sm"
-                                    variant="outline-primary"
+                                    variant={activeQuickDate === "thisWeek" ? "primary" : "outline-primary"}
                                     onClick={() => handleQuickDate("thisWeek")}
                                 >
                                     <i className="bi bi-calendar-week me-1"></i>
@@ -488,8 +579,9 @@ const AdminLeave = () => {
                                 }
                             >
                                 <Button
+                                    type="button"
                                     size="sm"
-                                    variant="outline-primary"
+                                    variant={activeQuickDate === "thisMonth" ? "primary" : "outline-primary"}
                                     onClick={() => handleQuickDate("thisMonth")}
                                 >
                                     <i className="bi bi-calendar-month me-1"></i>
@@ -503,8 +595,9 @@ const AdminLeave = () => {
                                 }
                             >
                                 <Button
+                                    type="button"
                                     size="sm"
-                                    variant="outline-primary"
+                                    variant={activeQuickDate === "thisYear" ? "primary" : "outline-primary"}
                                     onClick={() => handleQuickDate("thisYear")}
                                 >
                                     <i className="bi bi-calendar-range me-1"></i>
@@ -581,11 +674,8 @@ const AdminLeave = () => {
                                     }
                                 >
                                     <option value="">Semua Tipe</option>
-                                    <option value="sick">Sakit</option>
-                                    <option value="leave">Izin</option>
-                                    <option value="annual">Cuti Tahunan</option>
-                                    <option value="emergency">Darurat</option>
-                                    <option value="other">Lainnya</option>
+                                    <option value="izin_sakit">Sakit</option>
+                                    <option value="izin_keperluan">Izin Keperluan</option>
                                 </Form.Select>
                             </Form.Group>
                         </Col>
@@ -883,12 +973,68 @@ const AdminLeave = () => {
                 </Card.Body>
             </Card>
 
-            {/* Detail Modal – shared component */}
+            {/* Detail Modal – shared component (Admin can also audit escalated pending leaves) */}
             <LeaveDetailModal
                 show={showDetailModal}
                 onClose={() => setShowDetailModal(false)}
                 leave={selectedLeave}
+                onApprove={handleApprove}
+                onReject={openRejectModal}
             />
+
+            {/* Admin Reject Modal */}
+            <AppModal
+                show={showRejectModal}
+                onClose={() => {
+                    if (submitting) return;
+                    setShowRejectModal(false);
+                    setRejectionReason("");
+                }}
+                title="Tolak Pengajuan Izin"
+                subtitle={selectedLeave?.user?.name || ""}
+                icon="bi-x-circle-fill"
+                tone="danger"
+                size="md"
+                staticBackdrop
+                footer={
+                    <>
+                        <button
+                            type="button"
+                            className="btn btn-outline-secondary btn-compact-mobile"
+                            disabled={submitting}
+                            onClick={() => {
+                                setShowRejectModal(false);
+                                setRejectionReason("");
+                            }}
+                        >
+                            Batal
+                        </button>
+                        <button
+                            type="button"
+                            className="btn btn-danger btn-compact-mobile"
+                            onClick={handleReject}
+                            disabled={submitting || !rejectionReason.trim()}
+                        >
+                            <i className="bi bi-x-circle" aria-hidden="true" />
+                            {submitting ? "Menyimpan..." : "Ya, Tolak Pengajuan"}
+                        </button>
+                    </>
+                }
+            >
+                <Form.Group>
+                    <Form.Label className="fw-semibold">
+                        Alasan Penolakan <span className="text-danger">*</span>
+                    </Form.Label>
+                    <Form.Control
+                        as="textarea"
+                        rows={4}
+                        placeholder="Jelaskan alasan penolakan pengajuan izin ini..."
+                        value={rejectionReason}
+                        onChange={(e) => setRejectionReason(e.target.value)}
+                        disabled={submitting}
+                    />
+                </Form.Group>
+            </AppModal>
         </div>
     );
 };

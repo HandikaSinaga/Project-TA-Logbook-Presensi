@@ -1,17 +1,10 @@
+import { useEffect, useState } from "react";
 import { getAvatarUrl } from "../utils/Constant";
+import AppModal from "./common/AppModal";
 
 /**
- * LogbookDetailModal — Komponen modal detail logbook yang seragam
+ * LogbookDetailModal — Modal detail & audit logbook seragam
  * digunakan oleh role user, supervisor, dan admin.
- *
- * Props:
- *  - show {boolean}
- *  - onClose {function}
- *  - logbook {object} — data logbook yang dipilih
- *  - showUserInfo {boolean} — tampilkan info karyawan (supervisor/admin)
- *  - onEdit {function} — callback untuk edit (opsional, role user)
- *  - onApprove {function} — callback approve (opsional, role supervisor)
- *  - onReject {function} — callback reject (opsional, role supervisor)
  */
 const LogbookDetailModal = ({
     show,
@@ -21,12 +14,28 @@ const LogbookDetailModal = ({
     onEdit,
     onApprove,
     onReject,
+    submitting = false,
 }) => {
+    const [approvalNote, setApprovalNote] = useState("");
+
+    useEffect(() => {
+        if (show) {
+            setApprovalNote("");
+        }
+    }, [show, logbook?.id]);
+
     if (!show || !logbook) return null;
 
     const formatDate = (dateStr) => {
         if (!dateStr) return "-";
-        return new Date(dateStr).toLocaleDateString("id-ID", {
+        const clean = String(dateStr).slice(0, 10);
+        const parts = clean.split("-").map(Number);
+        const d =
+            parts.length === 3 && !parts.some(Number.isNaN)
+                ? new Date(parts[0], parts[1] - 1, parts[2])
+                : new Date(dateStr);
+        if (Number.isNaN(d.getTime())) return clean;
+        return d.toLocaleDateString("id-ID", {
             weekday: "long",
             year: "numeric",
             month: "long",
@@ -49,585 +58,572 @@ const LogbookDetailModal = ({
     const getStatusInfo = (status) => {
         const map = {
             approved: {
-                color: "#16a34a",
-                textColor: "var(--color-approved, #16a34a)",
-                bg: "#dcfce7",
+                softBg: "var(--success-soft)",
+                softBorder: "var(--success-soft-border)",
+                softText: "var(--success-soft-text)",
                 label: "Disetujui",
                 icon: "check-circle-fill",
-                headerGradient: "linear-gradient(135deg, #4f46e5 0%, #059669 100%)",
             },
             pending: {
-                color: "#d97706",
-                textColor: "var(--color-pending, #d97706)",
-                bg: "#fef3c7",
+                softBg: "var(--warning-soft)",
+                softBorder: "var(--warning-soft-border)",
+                softText: "var(--warning-soft-text)",
                 label: "Menunggu Review",
                 icon: "clock-fill",
-                headerGradient: "linear-gradient(135deg, #4f46e5 0%, #7c3aed 50%, #a855f7 100%)",
             },
             rejected: {
-                color: "#dc2626",
-                textColor: "var(--color-rejected, #dc2626)",
-                bg: "#fee2e2",
-                label: "Ditolak",
+                softBg: "var(--danger-soft)",
+                softBorder: "var(--danger-soft-border)",
+                softText: "var(--danger-soft-text)",
+                label: "Ditolak — Perlu Perbaikan",
                 icon: "x-circle-fill",
-                headerGradient: "linear-gradient(135deg, #4f46e5 0%, #dc2626 100%)",
             },
             not_filled: {
-                color: "#64748b",
-                textColor: "var(--color-not_filled, #64748b)",
-                bg: "#f1f5f9",
+                softBg: "var(--neutral-soft)",
+                softBorder: "var(--neutral-soft-border)",
+                softText: "var(--neutral-soft-text)",
                 label: "Tidak Mengisi",
                 icon: "dash-circle-fill",
-                headerGradient: "linear-gradient(135deg, #4f46e5 0%, #64748b 100%)",
             },
         };
-        return map[status] || {
-            color: "#64748b",
-            textColor: "var(--color-unknown, #64748b)",
-            bg: "#f1f5f9",
-            label: status || "-",
-            icon: "question-circle",
-            headerGradient: "linear-gradient(135deg, #4f46e5 0%, #7c3aed 100%)",
-        };
+        return (
+            map[status] || {
+                softBg: "var(--neutral-soft)",
+                softBorder: "var(--neutral-soft-border)",
+                softText: "var(--neutral-soft-text)",
+                label: status || "-",
+                icon: "question-circle",
+            }
+        );
     };
 
     const statusInfo = getStatusInfo(logbook.status);
+    const isPending = logbook.status === "pending";
+    const isRejected = logbook.status === "rejected";
+    const isApproved = logbook.status === "approved";
+    const isNotFilled =
+        logbook.status === "not_filled" || Boolean(logbook.is_system_generated);
+    const canUserEdit = (isPending || isRejected) && Boolean(onEdit);
+    const canAuditApprove = !isNotFilled && !isApproved && Boolean(onApprove);
+    const canAuditReject = !isNotFilled && Boolean(onReject);
 
-    const handleOverlayClick = (e) => {
-        if (e.target === e.currentTarget) onClose();
-    };
+    const reviewerRoleLabel =
+        logbook.reviewer?.role === "admin"
+            ? "Admin"
+            : logbook.reviewer?.role === "supervisor"
+              ? "Supervisor"
+              : null;
 
     return (
-        <>
-            {/* Backdrop */}
-            <div
-                onClick={handleOverlayClick}
-                style={{
-                    position: "fixed",
-                    inset: 0,
-                    backgroundColor: "rgba(0,0,0,0.55)",
-                    backdropFilter: "blur(4px)",
-                    zIndex: 1050,
-                    display: "flex",
-                    alignItems: "center",
-                    justifyContent: "center",
-                    padding: "1rem",
-                    overflowY: "auto",
-                }}
-            >
+        <AppModal
+            show={show}
+            onClose={onClose}
+            title="Detail Logbook"
+            subtitle={formatDate(logbook.date)}
+            icon="bi-journal-bookmark-fill"
+            tone="hero"
+            size="lg"
+            footer={
+                <>
+                    <button
+                        type="button"
+                        className="btn btn-outline-secondary btn-compact-mobile"
+                        onClick={onClose}
+                        disabled={submitting}
+                    >
+                        Tutup
+                    </button>
+                    {canUserEdit && (
+                        <button
+                            type="button"
+                            className="btn btn-primary btn-compact-mobile"
+                            onClick={() => {
+                                onClose();
+                                onEdit(logbook);
+                            }}
+                        >
+                            <i
+                                className={`bi ${
+                                    isRejected
+                                        ? "bi-arrow-repeat"
+                                        : "bi-pencil-square"
+                                }`}
+                                aria-hidden="true"
+                            />
+                            {isRejected
+                                ? "Perbaiki & Ajukan Ulang"
+                                : "Edit Logbook"}
+                        </button>
+                    )}
+                    {canAuditReject && (
+                        <button
+                            type="button"
+                            className="btn btn-outline-danger btn-compact-mobile"
+                            disabled={submitting}
+                            onClick={() => {
+                                onClose();
+                                onReject(logbook);
+                            }}
+                        >
+                            <i
+                                className="bi bi-x-circle-fill"
+                                aria-hidden="true"
+                            />
+                            {isRejected
+                                ? "Ubah Alasan Tolak"
+                                : isApproved
+                                  ? "Minta Revisi"
+                                  : "Tolak"}
+                        </button>
+                    )}
+                    {canAuditApprove && (
+                        <button
+                            type="button"
+                            className="btn btn-success btn-compact-mobile"
+                            disabled={submitting}
+                            onClick={() =>
+                                onApprove(logbook.id, approvalNote.trim())
+                            }
+                        >
+                            {submitting ? (
+                                <>
+                                    <span
+                                        className="spinner-border spinner-border-sm"
+                                        aria-hidden="true"
+                                    />
+                                    Menyimpan...
+                                </>
+                            ) : (
+                                <>
+                                    <i
+                                        className="bi bi-check-circle-fill"
+                                        aria-hidden="true"
+                                    />
+                                    {isRejected ? "Setujui Sekarang" : "Setujui"}
+                                </>
+                            )}
+                        </button>
+                    )}
+                </>
+            }
+        >
+            {/* Info Karyawan (Supervisor / Admin only) */}
+            {showUserInfo && logbook.user && (
+                <div className="modal-target-box d-flex align-items-center gap-3 mb-3">
+                    <img
+                        src={getAvatarUrl(logbook.user)}
+                        alt={logbook.user?.name || "User"}
+                        width={54}
+                        height={54}
+                        className="rounded-circle flex-shrink-0 border"
+                        style={{ objectFit: "cover" }}
+                        onError={(e) => {
+                            e.target.src = `https://ui-avatars.com/api/?name=${encodeURIComponent(
+                                logbook.user?.name || "User",
+                            )}&background=2C8AD6&color=fff&size=128`;
+                        }}
+                    />
+                    <div className="flex-grow-1 min-w-0">
+                        <div className="fw-bold text-truncate">
+                            {logbook.user?.name || "-"}
+                        </div>
+                        <div className="small text-secondary text-truncate mb-1">
+                            {logbook.user?.email || "-"}
+                            {logbook.user?.nip ? ` • ${logbook.user.nip}` : ""}
+                        </div>
+                        <div className="d-flex flex-wrap gap-1">
+                            {logbook.user?.division?.name && (
+                                <span className="badge bg-primary bg-opacity-10 text-primary">
+                                    <i
+                                        className="bi bi-diagram-3 me-1"
+                                        aria-hidden="true"
+                                    />
+                                    {logbook.user.division.name}
+                                </span>
+                            )}
+                            {logbook.user?.periode && (
+                                <span className="badge bg-secondary bg-opacity-10 text-secondary">
+                                    <i
+                                        className="bi bi-calendar-range me-1"
+                                        aria-hidden="true"
+                                    />
+                                    {logbook.user.periode}
+                                </span>
+                            )}
+                            {logbook.user?.sumber_magang && (
+                                <span className="badge bg-warning bg-opacity-10 text-warning">
+                                    <i
+                                        className="bi bi-building me-1"
+                                        aria-hidden="true"
+                                    />
+                                    {logbook.user.sumber_magang}
+                                </span>
+                            )}
+                        </div>
+                    </div>
+                </div>
+            )}
+
+            {/* Status & Tanggal Summary */}
+            <div className="modal-grid-2 mb-3">
                 <div
-                    onClick={(e) => e.stopPropagation()}
+                    className="p-3 rounded-3"
                     style={{
-                        width: "100%",
-                        maxWidth: "680px",
-                        borderRadius: "1.25rem",
-                        overflow: "hidden",
-                        backgroundColor: "var(--bg-card, #fff)",
-                        boxShadow: "0 25px 60px rgba(0,0,0,0.3)",
-                        border: "1px solid var(--border-color, rgba(0,0,0,0.1))",
-                        animation: "slideUpModal 0.25s ease",
+                        backgroundColor: statusInfo.softBg,
+                        border: `1px solid ${statusInfo.softBorder}`,
                     }}
                 >
-                    {/* ─── HEADER ─── */}
-                    <div
-                        style={{
-                            background: statusInfo.headerGradient,
-                            padding: "1.5rem 1.75rem",
-                            position: "relative",
-                        }}
-                    >
-                        <div style={{ display: "flex", alignItems: "center", gap: "0.875rem" }}>
-                            <div
-                                style={{
-                                    width: "44px",
-                                    height: "44px",
-                                    borderRadius: "50%",
-                                    backgroundColor: "rgba(255,255,255,0.2)",
-                                    display: "flex",
-                                    alignItems: "center",
-                                    justifyContent: "center",
-                                    flexShrink: 0,
-                                }}
-                            >
-                                <i className="bi bi-journal-bookmark-fill" style={{ color: "#fff", fontSize: "1.25rem" }} />
-                            </div>
-                            <div>
-                                <h5 style={{ color: "#fff", margin: 0, fontWeight: 700, letterSpacing: "-0.02em" }}>
-                                    Detail Logbook
-                                </h5>
-                                <small style={{ color: "rgba(255,255,255,0.75)" }}>
-                                    {formatDate(logbook.date)}
-                                </small>
-                            </div>
-                        </div>
-                        <button
-                            onClick={onClose}
-                            style={{
-                                position: "absolute",
-                                top: "1rem",
-                                right: "1.25rem",
-                                background: "rgba(255,255,255,0.15)",
-                                border: "none",
-                                borderRadius: "50%",
-                                width: "32px",
-                                height: "32px",
-                                display: "flex",
-                                alignItems: "center",
-                                justifyContent: "center",
-                                cursor: "pointer",
-                                color: "#fff",
-                                fontSize: "1.1rem",
-                                transition: "background 0.2s",
-                            }}
-                            onMouseOver={(e) => e.currentTarget.style.background = "rgba(255,255,255,0.3)"}
-                            onMouseOut={(e) => e.currentTarget.style.background = "rgba(255,255,255,0.15)"}
-                        >
-                            <i className="bi bi-x-lg" />
-                        </button>
+                    <div className="small fw-semibold text-secondary mb-1">
+                        Status Logbook
                     </div>
-
-                    {/* ─── BODY ─── */}
-                    <div style={{ padding: "1.5rem 1.75rem", maxHeight: "72vh", overflowY: "auto" }}>
-
-                        {/* ── INFO KARYAWAN (supervisor/admin only) ── */}
-                        {showUserInfo && logbook.user && (
-                            <div
-                                style={{
-                                    display: "flex",
-                                    alignItems: "center",
-                                    gap: "1rem",
-                                    padding: "1rem 1.25rem",
-                                    borderRadius: "0.875rem",
-                                    backgroundColor: "var(--bg-body, #f8f9fa)",
-                                    border: "1px solid var(--border-color, rgba(0,0,0,0.08))",
-                                    marginBottom: "1.25rem",
-                                }}
-                            >
-                                <img
-                                    src={getAvatarUrl(logbook.user)}
-                                    alt={logbook.user?.name}
-                                    style={{
-                                        width: "60px",
-                                        height: "60px",
-                                        borderRadius: "50%",
-                                        objectFit: "cover",
-                                        flexShrink: 0,
-                                        border: "3px solid rgba(79,70,229,0.3)",
-                                    }}
-                                    onError={(e) => {
-                                        e.target.src = `https://ui-avatars.com/api/?name=${encodeURIComponent(logbook.user?.name || "User")}&background=4f46e5&color=fff&size=128`;
-                                    }}
-                                />
-                                <div style={{ flex: 1, minWidth: 0 }}>
-                                    <div style={{ fontWeight: 700, fontSize: "1rem", marginBottom: "0.2rem" }}>
-                                        {logbook.user?.name || "-"}
-                                    </div>
-                                    <div style={{ color: "var(--text-secondary, #6c757d)", fontSize: "0.85rem", marginBottom: "0.35rem" }}>
-                                        {logbook.user?.email || "-"}
-                                    </div>
-                                    <div style={{ display: "flex", flexWrap: "wrap", gap: "0.375rem" }}>
-                                        {logbook.user?.division?.name && (
-                                            <span className="badge bg-primary-subtle text-primary" style={{ display: "inline-flex", alignItems: "center", gap: "0.25rem", padding: "0.35rem 0.6rem", borderRadius: "999px", fontSize: "0.75rem", fontWeight: 600 }}>
-                                                <i className="bi bi-diagram-3" style={{ fontSize: "0.7rem" }} />
-                                                {logbook.user.division.name}
-                                            </span>
-                                        )}
-                                        {logbook.user?.periode && (
-                                            <span className="badge bg-info-subtle text-info" style={{ display: "inline-flex", alignItems: "center", gap: "0.25rem", padding: "0.35rem 0.6rem", borderRadius: "999px", fontSize: "0.75rem", fontWeight: 600 }}>
-                                                <i className="bi bi-calendar-range" style={{ fontSize: "0.7rem" }} />
-                                                {logbook.user.periode}
-                                            </span>
-                                        )}
-                                        {logbook.user?.sumber_magang && (
-                                            <span className="badge bg-warning-subtle text-warning" style={{ display: "inline-flex", alignItems: "center", gap: "0.25rem", padding: "0.35rem 0.6rem", borderRadius: "999px", fontSize: "0.75rem", fontWeight: 600 }}>
-                                                <i className="bi bi-building" style={{ fontSize: "0.7rem" }} />
-                                                {logbook.user.sumber_magang}
-                                            </span>
-                                        )}
-                                    </div>
-                                </div>
-                            </div>
-                        )}
-
-                        {/* ── STATUS + TANGGAL SUMMARY ── */}
-                        <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "0.875rem", marginBottom: "1.25rem" }}>
-                            {/* Status */}
-                            <div
-                                style={{
-                                    borderRadius: "0.875rem",
-                                    padding: "1rem 1.125rem",
-                                    border: `1.5px solid ${statusInfo.color}40`,
-                                    background: `${statusInfo.color}12`,
-                                }}
-                            >
-                                <div style={{ fontSize: "0.75rem", color: "var(--text-secondary, #6c757d)", marginBottom: "0.35rem", fontWeight: 600, textTransform: "uppercase", letterSpacing: "0.05em" }}>
-                                    Status Logbook
-                                </div>
-                                <div style={{ display: "flex", alignItems: "center", gap: "0.5rem" }}>
-                                    <i className={`bi bi-${statusInfo.icon}`} style={{ color: statusInfo.textColor, fontSize: "1.15rem" }} />
-                                    <span style={{ fontWeight: 700, color: statusInfo.textColor, fontSize: "0.95rem" }}>
-                                        {statusInfo.label}
-                                    </span>
-                                </div>
-                            </div>
-
-                            {/* Tanggal & Dibuat */}
-                            <div
-                                style={{
-                                    borderRadius: "0.875rem",
-                                    padding: "1rem 1.125rem",
-                                    border: "1.5px solid #0dcaf030",
-                                    background: "#0dcaf010",
-                                }}
-                            >
-                                <div style={{ fontSize: "0.75rem", color: "var(--text-secondary, #6c757d)", marginBottom: "0.35rem", fontWeight: 600, textTransform: "uppercase", letterSpacing: "0.05em" }}>
-                                    Tanggal Aktivitas
-                                </div>
-                                <div style={{ display: "flex", alignItems: "center", gap: "0.5rem" }}>
-                                    <i className="bi bi-calendar-event-fill" style={{ color: "var(--color-cyan, #0dcaf0)", fontSize: "1.15rem" }} />
-                                    <span style={{ fontWeight: 700, color: "var(--color-cyan, #0dcaf0)", fontSize: "0.88rem" }}>
-                                        {formatDate(logbook.date)}
-                                    </span>
-                                </div>
-                            </div>
-                        </div>
-
-                        {/* ── AKTIVITAS ── */}
-                        <div style={{ marginBottom: "1.25rem" }}>
-                            <SectionTitle icon="briefcase-fill" label="Aktivitas" color="var(--color-cyan, #0dcaf0)" />
-                            <div
-                                style={{
-                                    padding: "0.875rem 1rem",
-                                    borderRadius: "0.875rem",
-                                    border: "1.5px solid #0dcaf025",
-                                    background: "#0dcaf008",
-                                    fontSize: "1rem",
-                                    fontWeight: 600,
-                                    lineHeight: 1.5,
-                                    color: "var(--text-primary, #1e293b)",
-                                }}
-                            >
-                                {logbook.activity || <span style={{ color: "var(--text-secondary, #6c757d)", fontStyle: "italic", fontWeight: 400 }}>Tidak ada aktivitas</span>}
-                            </div>
-                        </div>
-
-                        {/* ── DESKRIPSI ── */}
-                        <div style={{ marginBottom: "1.25rem" }}>
-                            <SectionTitle icon="text-paragraph" label="Deskripsi Detail" color="var(--color-darkcyan, #0891b2)" />
-                            <div
-                                style={{
-                                    padding: "0.875rem 1rem",
-                                    borderRadius: "0.875rem",
-                                    border: "1.5px solid #0891b225",
-                                    background: "#0891b208",
-                                    fontSize: "0.9rem",
-                                    whiteSpace: "pre-wrap",
-                                    lineHeight: 1.8,
-                                    color: "var(--text-primary, #1e293b)",
-                                    minHeight: "80px",
-                                }}
-                            >
-                                {logbook.description || <span style={{ color: "var(--text-secondary, #6c757d)", fontStyle: "italic" }}>Tidak ada deskripsi</span>}
-                            </div>
-                        </div>
-
-                        {/* ── HASIL REVIEW ── */}
-                        {(logbook.status === "approved" || logbook.status === "rejected") && (
-                            <div style={{ marginBottom: "1.25rem" }}>
-                                <SectionTitle
-                                    icon={logbook.status === "approved" ? "check-circle-fill" : "x-circle-fill"}
-                                    label={logbook.status === "approved" ? "Catatan Persetujuan" : "Alasan Penolakan"}
-                                    color={logbook.status === "approved" ? "#16a34a" : "#dc2626"}
-                                />
-                                <div
-                                    style={{
-                                        borderRadius: "0.875rem",
-                                        border: `1.5px solid ${logbook.status === "approved" ? "#16a34a25" : "#dc262625"}`,
-                                        overflow: "hidden",
-                                    }}
-                                >
-                                    {/* Review Notes Box */}
-                                    <div style={{ padding: "0.875rem 1rem" }}>
-                                        <div
-                                            style={{
-                                                padding: "0.625rem 0.875rem",
-                                                borderRadius: "0.5rem",
-                                                background: logbook.status === "approved" ? "#16a34a10" : "#dc262610",
-                                                border: `1px solid ${logbook.status === "approved" ? "#16a34a35" : "#dc262635"}`,
-                                                fontSize: "0.9rem",
-                                                whiteSpace: "pre-wrap",
-                                                lineHeight: 1.6,
-                                                color: "var(--text-primary, #1e293b)",
-                                            }}
-                                        >
-                                            {logbook.review_notes
-                                                ? logbook.review_notes
-                                                : <span style={{ color: "var(--text-secondary, #6c757d)", fontStyle: "italic" }}>Tidak ada catatan review</span>
-                                            }
-                                        </div>
-                                    </div>
-
-                                    {/* Review Metadata */}
-                                    {(logbook.reviewed_at || logbook.reviewer?.name) && (
-                                        <div
-                                            style={{
-                                                padding: "0.75rem 1rem",
-                                                borderTop: `1px solid var(--border-color, rgba(0,0,0,0.08))`,
-                                                display: "flex",
-                                                flexWrap: "wrap",
-                                                gap: "1rem",
-                                                background: "var(--bg-body, #f8f9fa)",
-                                            }}
-                                        >
-                                            {logbook.reviewed_at && (
-                                                <div style={{ display: "flex", alignItems: "center", gap: "0.4rem" }}>
-                                                    <i className="bi bi-calendar-check" style={{ color: "var(--text-secondary, #6c757d)", fontSize: "0.85rem" }} />
-                                                    <div>
-                                                        <div style={{ fontSize: "0.7rem", color: "var(--text-secondary, #6c757d)", textTransform: "uppercase", letterSpacing: "0.04em", fontWeight: 600 }}>
-                                                            Direview pada
-                                                        </div>
-                                                        <div style={{ fontSize: "0.82rem", fontWeight: 600, color: "var(--text-primary, #1e293b)" }}>
-                                                            {formatDateTime(logbook.reviewed_at)}
-                                                        </div>
-                                                    </div>
-                                                </div>
-                                            )}
-                                            {logbook.reviewer?.name && (
-                                                <div style={{ display: "flex", alignItems: "center", gap: "0.4rem" }}>
-                                                    <i className="bi bi-person-check" style={{ color: "var(--text-secondary, #6c757d)", fontSize: "0.85rem" }} />
-                                                    <div>
-                                                        <div style={{ fontSize: "0.7rem", color: "var(--text-secondary, #6c757d)", textTransform: "uppercase", letterSpacing: "0.04em", fontWeight: 600 }}>
-                                                            Direview oleh
-                                                        </div>
-                                                        <div style={{ fontSize: "0.82rem", fontWeight: 600, color: "var(--text-primary, #1e293b)" }}>
-                                                            {logbook.reviewer.name}
-                                                        </div>
-                                                    </div>
-                                                </div>
-                                            )}
-                                        </div>
-                                    )}
-                                </div>
-                            </div>
-                        )}
-
-                        {/* ── PENDING: Menunggu review ── */}
-                        {logbook.status === "pending" && (
-                            <div style={{ marginBottom: "1.25rem" }}>
-                                <div
-                                    style={{
-                                        display: "flex",
-                                        alignItems: "center",
-                                        gap: "0.75rem",
-                                        padding: "0.875rem 1rem",
-                                        borderRadius: "0.875rem",
-                                        background: "#d9770610",
-                                        border: "1.5px solid #d9770630",
-                                    }}
-                                >
-                                    <i className="bi bi-hourglass-split" style={{ color: "var(--color-pending, #d97706)", fontSize: "1.25rem", flexShrink: 0 }} />
-                                    <div>
-                                        <div style={{ fontWeight: 700, fontSize: "0.88rem", color: "var(--color-pending, #d97706)", marginBottom: "0.15rem" }}>
-                                            Menunggu Review Supervisor
-                                        </div>
-                                        <div style={{ fontSize: "0.8rem", color: "var(--text-secondary, #6c757d)" }}>
-                                            Logbook ini sedang menunggu review dari supervisor Anda
-                                        </div>
-                                    </div>
-                                </div>
-                            </div>
-                        )}
-
-                        {/* ── TIMELINE ── */}
-                        <div style={{ marginBottom: "0.25rem" }}>
-                            <SectionTitle icon="clock-history" label="Timeline" />
-                            <div
-                                style={{
-                                    padding: "0.875rem 1rem",
-                                    borderRadius: "0.875rem",
-                                    border: "1.5px solid var(--border-color, rgba(0,0,0,0.1))",
-                                    background: "var(--bg-body, #f8f9fa)",
-                                    display: "flex",
-                                    flexWrap: "wrap",
-                                    gap: "1.25rem",
-                                }}
-                            >
-                                <TimelineItem label="Dibuat" value={logbook.created_at} />
-                                {logbook.updated_at && logbook.updated_at !== logbook.created_at && (
-                                    <TimelineItem label="Diperbarui" value={logbook.updated_at} />
-                                )}
-                                {logbook.reviewed_at && (
-                                    <TimelineItem label="Direview" value={logbook.reviewed_at} />
-                                )}
-                            </div>
-                        </div>
-                    </div>
-
-                    {/* ─── FOOTER ─── */}
                     <div
-                        style={{
-                            padding: "1rem 1.75rem",
-                            borderTop: "1px solid var(--border-color, rgba(0,0,0,0.08))",
-                            display: "flex",
-                            justifyContent: "flex-end",
-                            alignItems: "center",
-                            gap: "0.625rem",
-                            background: "var(--bg-body, #f8f9fa)",
-                        }}
+                        className="d-flex align-items-center gap-2 fw-bold"
+                        style={{ color: statusInfo.softText }}
                     >
-                        {/* Supervisor/Admin: Approve & Reject buttons */}
-                        {logbook.status === "pending" && onApprove && (
-                            <button
-                                onClick={() => onApprove(logbook.id)}
-                                style={{
-                                    padding: "0.55rem 1.25rem",
-                                    borderRadius: "0.625rem",
-                                    border: "none",
-                                    background: "linear-gradient(135deg, #16a34a, #059669)",
-                                    color: "#fff",
-                                    fontWeight: 600,
-                                    fontSize: "0.9rem",
-                                    cursor: "pointer",
-                                    display: "flex",
-                                    alignItems: "center",
-                                    gap: "0.4rem",
-                                    transition: "opacity 0.2s",
-                                }}
-                                onMouseOver={(e) => e.currentTarget.style.opacity = "0.88"}
-                                onMouseOut={(e) => e.currentTarget.style.opacity = "1"}
-                            >
-                                <i className="bi bi-check-circle-fill" />
-                                Setujui
-                            </button>
-                        )}
-                        {logbook.status === "pending" && onReject && (
-                            <button
-                                onClick={() => { onClose(); onReject(logbook); }}
-                                style={{
-                                    padding: "0.55rem 1.25rem",
-                                    borderRadius: "0.625rem",
-                                    border: "1.5px solid #dc2626",
-                                    background: "transparent",
-                                    color: "#dc2626",
-                                    fontWeight: 600,
-                                    fontSize: "0.9rem",
-                                    cursor: "pointer",
-                                    display: "flex",
-                                    alignItems: "center",
-                                    gap: "0.4rem",
-                                    transition: "all 0.2s",
-                                }}
-                                onMouseOver={(e) => { e.currentTarget.style.background = "#dc262612"; }}
-                                onMouseOut={(e) => { e.currentTarget.style.background = "transparent"; }}
-                            >
-                                <i className="bi bi-x-circle-fill" />
-                                Tolak
-                            </button>
-                        )}
+                        <i
+                            className={`bi bi-${statusInfo.icon}`}
+                            aria-hidden="true"
+                        />
+                        {statusInfo.label}
+                    </div>
+                </div>
 
-                        {/* User: Edit button */}
-                        {(logbook.status === "pending") && onEdit && (
-                            <button
-                                onClick={() => { onClose(); onEdit(logbook); }}
-                                style={{
-                                    padding: "0.55rem 1.25rem",
-                                    borderRadius: "0.625rem",
-                                    border: "none",
-                                    background: "linear-gradient(135deg, #4f46e5, #7c3aed)",
-                                    color: "#fff",
-                                    fontWeight: 600,
-                                    fontSize: "0.9rem",
-                                    cursor: "pointer",
-                                    display: "flex",
-                                    alignItems: "center",
-                                    gap: "0.4rem",
-                                    transition: "opacity 0.2s",
-                                }}
-                                onMouseOver={(e) => e.currentTarget.style.opacity = "0.88"}
-                                onMouseOut={(e) => e.currentTarget.style.opacity = "1"}
-                            >
-                                <i className="bi bi-pencil-square" />
-                                Edit Logbook
-                            </button>
-                        )}
-
-                        {/* Tutup */}
-                        <button
-                            onClick={onClose}
-                            style={{
-                                padding: "0.55rem 1.5rem",
-                                borderRadius: "0.625rem",
-                                border: "1px solid var(--border-color, rgba(0,0,0,0.15))",
-                                background: "var(--bg-card, #fff)",
-                                color: "var(--text-primary, #212529)",
-                                fontWeight: 600,
-                                fontSize: "0.9rem",
-                                cursor: "pointer",
-                                display: "flex",
-                                alignItems: "center",
-                                gap: "0.4rem",
-                                transition: "all 0.2s",
-                            }}
-                            onMouseOver={(e) => { e.currentTarget.style.background = "var(--bg-body, #e9ecef)"; }}
-                            onMouseOut={(e) => { e.currentTarget.style.background = "var(--bg-card, #fff)"; }}
-                        >
-                            <i className="bi bi-x-circle" />
-                            Tutup
-                        </button>
+                <div
+                    className="p-3 rounded-3"
+                    style={{
+                        backgroundColor: "var(--primary-soft)",
+                        border: "1px solid var(--primary-soft-border)",
+                    }}
+                >
+                    <div className="small fw-semibold text-secondary mb-1">
+                        Tanggal Aktivitas
+                    </div>
+                    <div
+                        className="d-flex align-items-center gap-2 fw-bold small"
+                        style={{ color: "var(--primary-soft-text)" }}
+                    >
+                        <i
+                            className="bi bi-calendar-event-fill"
+                            aria-hidden="true"
+                        />
+                        {formatDate(logbook.date)}
                     </div>
                 </div>
             </div>
 
-            <style>{`
-                @keyframes slideUpModal {
-                    from { opacity: 0; transform: translateY(24px) scale(0.98); }
-                    to   { opacity: 1; transform: translateY(0) scale(1); }
-                }
+            {/* Alasan Penolakan — diletakkan paling atas jika ditolak agar user langsung melihat */}
+            {isRejected && (
+                <div className="mb-3">
+                    <div className="modal-section-title">
+                        <i
+                            className="bi bi-exclamation-octagon-fill text-danger"
+                            aria-hidden="true"
+                        />
+                        Alasan Penolakan &amp; Catatan Revisi
+                    </div>
+                    <div
+                        className="rounded-3 overflow-hidden"
+                        style={{
+                            border: "1px solid var(--danger-soft-border)",
+                        }}
+                    >
+                        <div
+                            className="p-3 small"
+                            style={{
+                                backgroundColor: "var(--danger-soft)",
+                                color: "var(--danger-soft-text)",
+                                whiteSpace: "pre-wrap",
+                                lineHeight: 1.6,
+                            }}
+                        >
+                            <div className="fw-semibold">
+                                {logbook.review_notes ||
+                                    "Tidak ada catatan alasan penolakan."}
+                            </div>
+                            {onEdit && (
+                                <div
+                                    className="mt-2 pt-2 border-top"
+                                    style={{
+                                        borderColor:
+                                            "var(--danger-soft-border)",
+                                        fontSize: "0.78rem",
+                                    }}
+                                >
+                                    Klik{" "}
+                                    <strong>Perbaiki &amp; Ajukan Ulang</strong>{" "}
+                                    di bawah untuk memperbaiki logbook ini agar
+                                    dapat ditinjau kembali.
+                                </div>
+                            )}
+                        </div>
+                        {(logbook.reviewed_at || logbook.reviewer?.name) && (
+                            <div className="px-3 py-2 d-flex flex-wrap gap-3 border-top small">
+                                {logbook.reviewer?.name && (
+                                    <span>
+                                        <i
+                                            className="bi bi-person-check text-secondary me-1"
+                                            aria-hidden="true"
+                                        />
+                                        <span className="text-secondary">
+                                            Ditolak oleh:{" "}
+                                        </span>
+                                        <strong>
+                                            {logbook.reviewer.name}
+                                            {reviewerRoleLabel
+                                                ? ` (${reviewerRoleLabel})`
+                                                : ""}
+                                        </strong>
+                                    </span>
+                                )}
+                                {logbook.reviewed_at && (
+                                    <span>
+                                        <i
+                                            className="bi bi-calendar-check text-secondary me-1"
+                                            aria-hidden="true"
+                                        />
+                                        <span className="text-secondary">
+                                            Pada:{" "}
+                                        </span>
+                                        <strong>
+                                            {formatDateTime(logbook.reviewed_at)}
+                                        </strong>
+                                    </span>
+                                )}
+                            </div>
+                        )}
+                    </div>
+                </div>
+            )}
 
-                :root {
-                    --color-approved: #16a34a;
-                    --color-pending: #d97706;
-                    --color-rejected: #dc2626;
-                    --color-not_filled: #64748b;
-                    --color-unknown: #64748b;
-                    --color-cyan: #0dcaf0;
-                    --color-darkcyan: #0891b2;
-                }
-                
-                [data-theme="dark"] {
-                    --color-approved: #4ade80;
-                    --color-pending: #fbbf24;
-                    --color-rejected: #f87171;
-                    --color-not_filled: #94a3b8;
-                    --color-unknown: #94a3b8;
-                    --color-cyan: #22d3ee;
-                    --color-darkcyan: #38bdf8;
-                }
-            `}</style>
-        </>
+            {/* Aktivitas */}
+            <div className="mb-3">
+                <div className="modal-section-title">
+                    <i
+                        className="bi bi-briefcase-fill text-primary"
+                        aria-hidden="true"
+                    />
+                    Aktivitas
+                </div>
+                <div className="modal-target-box fw-semibold">
+                    {logbook.activity || (
+                        <span className="text-muted fst-italic fw-normal">
+                            Tidak ada aktivitas
+                        </span>
+                    )}
+                </div>
+            </div>
+
+            {/* Deskripsi Detail */}
+            <div className="mb-3">
+                <div className="modal-section-title">
+                    <i
+                        className="bi bi-text-paragraph text-primary"
+                        aria-hidden="true"
+                    />
+                    Deskripsi Detail
+                </div>
+                <div
+                    className="modal-target-box small"
+                    style={{
+                        whiteSpace: "pre-wrap",
+                        lineHeight: 1.7,
+                        minHeight: "76px",
+                    }}
+                >
+                    {logbook.description || (
+                        <span className="text-muted fst-italic">
+                            Tidak ada deskripsi
+                        </span>
+                    )}
+                </div>
+            </div>
+
+            {/* Lokasi jika tersedia */}
+            {logbook.location && (
+                <div className="mb-3">
+                    <div className="modal-section-title">
+                        <i
+                            className="bi bi-geo-alt-fill text-primary"
+                            aria-hidden="true"
+                        />
+                        Lokasi Kerja
+                    </div>
+                    <div className="modal-target-box small">
+                        {logbook.location}
+                    </div>
+                </div>
+            )}
+
+            {/* Hasil Review Persetujuan */}
+            {isApproved && (
+                <div className="mb-3">
+                    <div className="modal-section-title">
+                        <i
+                            className="bi bi-check-circle-fill text-success"
+                            aria-hidden="true"
+                        />
+                        Hasil Audit &amp; Persetujuan
+                    </div>
+                    <div
+                        className="rounded-3 overflow-hidden"
+                        style={{
+                            border: "1px solid var(--success-soft-border)",
+                        }}
+                    >
+                        <div
+                            className="p-3 small"
+                            style={{
+                                backgroundColor: "var(--success-soft)",
+                                color: "var(--success-soft-text)",
+                                whiteSpace: "pre-wrap",
+                                lineHeight: 1.6,
+                            }}
+                        >
+                            {logbook.review_notes || (
+                                <span className="fst-italic opacity-75">
+                                    Disetujui tanpa catatan tambahan.
+                                </span>
+                            )}
+                        </div>
+                        {(logbook.reviewed_at || logbook.reviewer?.name) && (
+                            <div className="px-3 py-2 d-flex flex-wrap gap-3 border-top small">
+                                {logbook.reviewer?.name && (
+                                    <span>
+                                        <i
+                                            className="bi bi-person-check text-secondary me-1"
+                                            aria-hidden="true"
+                                        />
+                                        <span className="text-secondary">
+                                            Disetujui oleh:{" "}
+                                        </span>
+                                        <strong>
+                                            {logbook.reviewer.name}
+                                            {reviewerRoleLabel
+                                                ? ` (${reviewerRoleLabel})`
+                                                : ""}
+                                        </strong>
+                                    </span>
+                                )}
+                                {logbook.reviewed_at && (
+                                    <span>
+                                        <i
+                                            className="bi bi-calendar-check text-secondary me-1"
+                                            aria-hidden="true"
+                                        />
+                                        <span className="text-secondary">
+                                            Pada:{" "}
+                                        </span>
+                                        <strong>
+                                            {formatDateTime(logbook.reviewed_at)}
+                                        </strong>
+                                    </span>
+                                )}
+                            </div>
+                        )}
+                    </div>
+                </div>
+            )}
+
+            {/* Pending Notice */}
+            {isPending && !canAuditApprove && (
+                <div
+                    className="p-3 rounded-3 d-flex align-items-center gap-3 mb-3"
+                    style={{
+                        backgroundColor: "var(--warning-soft)",
+                        border: "1px solid var(--warning-soft-border)",
+                    }}
+                >
+                    <i
+                        className="bi bi-hourglass-split fs-5 flex-shrink-0"
+                        style={{ color: "var(--warning-soft-text)" }}
+                        aria-hidden="true"
+                    />
+                    <div>
+                        <div
+                            className="fw-bold small"
+                            style={{ color: "var(--warning-soft-text)" }}
+                        >
+                            Menunggu Review Supervisor
+                        </div>
+                        <div
+                            className="text-secondary"
+                            style={{ fontSize: "0.78rem" }}
+                        >
+                            Logbook ini sedang menunggu peninjauan. Anda masih
+                            dapat mengeditnya sebelum disetujui.
+                        </div>
+                    </div>
+                </div>
+            )}
+
+            {/* Panel Catatan Audit (Supervisor / Admin saat akan menyetujui) */}
+            {canAuditApprove && (
+                <div className="mb-3">
+                    <label
+                        htmlFor="logbook-approval-note"
+                        className="modal-section-title"
+                    >
+                        <i
+                            className="bi bi-chat-left-text-fill text-success"
+                            aria-hidden="true"
+                        />
+                        Catatan Audit untuk Persetujuan (Opsional)
+                    </label>
+                    <textarea
+                        id="logbook-approval-note"
+                        className="form-control form-control-sm"
+                        rows={2}
+                        maxLength={500}
+                        placeholder="Tambahkan catatan apresiasi atau arahan singkat (opsional) sebelum klik Setujui..."
+                        value={approvalNote}
+                        onChange={(e) => setApprovalNote(e.target.value)}
+                        disabled={submitting}
+                    />
+                </div>
+            )}
+
+            {/* Timeline */}
+            <div>
+                <div className="modal-section-title">
+                    <i
+                        className="bi bi-clock-history text-primary"
+                        aria-hidden="true"
+                    />
+                    Timeline
+                </div>
+                <div className="modal-target-box d-flex flex-wrap gap-3">
+                    <TimelineItem label="Dibuat" value={logbook.created_at} />
+                    {logbook.updated_at &&
+                        logbook.updated_at !== logbook.created_at && (
+                            <TimelineItem
+                                label="Diperbarui"
+                                value={logbook.updated_at}
+                            />
+                        )}
+                    {logbook.reviewed_at && (
+                        <TimelineItem
+                            label="Direview"
+                            value={logbook.reviewed_at}
+                        />
+                    )}
+                </div>
+            </div>
+        </AppModal>
     );
 };
-
-/* ─── Sub-components ─── */
-
-const SectionTitle = ({ icon, label, color }) => (
-    <div style={{ display: "flex", alignItems: "center", gap: "0.5rem", marginBottom: "0.625rem" }}>
-        <i className={`bi bi-${icon}`} style={{ color: color || "var(--text-secondary, #6c757d)", fontSize: "1rem" }} />
-        <span style={{ fontWeight: 700, fontSize: "0.85rem", textTransform: "uppercase", letterSpacing: "0.06em", color: "var(--text-secondary, #6c757d)" }}>
-            {label}
-        </span>
-    </div>
-);
 
 const TimelineItem = ({ label, value }) => {
     if (!value) return null;
     const d = new Date(value);
     return (
         <div>
-            <div style={{ fontSize: "0.7rem", color: "var(--text-secondary, #6c757d)", textTransform: "uppercase", letterSpacing: "0.04em", fontWeight: 600, marginBottom: "0.15rem" }}>
+            <div
+                className="text-secondary fw-semibold text-uppercase"
+                style={{ fontSize: "0.7rem", letterSpacing: "0.04em" }}
+            >
                 {label}
             </div>
-            <div style={{ fontSize: "0.82rem", fontWeight: 600, color: "var(--text-primary, #1e293b)" }}>
+            <div className="fw-semibold" style={{ fontSize: "0.82rem" }}>
                 {d.toLocaleString("id-ID")}
             </div>
         </div>

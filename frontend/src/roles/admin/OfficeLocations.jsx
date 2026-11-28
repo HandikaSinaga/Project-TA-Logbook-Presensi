@@ -1,6 +1,8 @@
 import { useState, useEffect, useRef } from "react";
 import axiosInstance from "../../utils/axiosInstance";
 import toast from "react-hot-toast";
+import AppModal from "../../components/common/AppModal";
+import ConfirmModal from "../../components/common/ConfirmModal";
 
 const OfficeLocations = () => {
     const [loading, setLoading] = useState(true);
@@ -645,59 +647,53 @@ const OfficeLocations = () => {
             </div>
 
             {/* Add/Edit Modal */}
-            {showModal && (
-                <div
-                    className="modal fade show d-block"
-                    style={{ backgroundColor: "rgba(0,0,0,0.5)" }}
-                    onClick={(e) => {
-                        if (e.target === e.currentTarget) {
-                            setShowModal(false);
-                            setEditingId(null);
-                            resetForm();
-                        }
-                    }}
-                >
-                    <div className="modal-dialog modal-xl modal-dialog-centered">
-                        <div className="modal-content shadow-lg border-0">
-                            <div className="modal-header bg-primary text-white border-0">
-                                <h5 className="modal-title d-flex align-items-center">
-                                    <i
-                                        className={`bi ${
-                                            editingId
-                                                ? "bi-pencil-square"
-                                                : "bi-plus-circle"
-                                        } me-2`}
-                                    ></i>
-                                    {editingId
-                                        ? "Edit Lokasi Kantor"
-                                        : "Tambah Lokasi Kantor"}
-                                </h5>
-                                <button
-                                    type="button"
-                                    className="btn-close btn-close-white"
-                                    onClick={() => {
-                                        setShowModal(false);
-                                        setEditingId(null);
-                                        resetForm();
-                                    }}
-                                ></button>
-                            </div>
-                            <form onSubmit={handleSubmit}>
-                                <div
-                                    className="modal-body"
-                                    ref={modalBodyRef}
-                                    style={{
-                                        maxHeight: "70vh",
-                                        overflowY: "auto",
-                                    }}
-                                >
-                                    {/* Basic Info */}
-                                    <div className="border-bottom pb-4 mb-4">
-                                        <h6 className="text-primary mb-3">
-                                            <i className="bi bi-info-circle me-2"></i>
-                                            Informasi Dasar
-                                        </h6>
-                                        <div className="row g-3">
+            {/* Add / Edit Office Location Modal */}
+            <AppModal
+                show={showModal}
+                onClose={() => {
+                    setShowModal(false);
+                    setEditingId(null);
+                    resetForm();
+                }}
+                title={editingId ? "Edit Lokasi Kantor" : "Tambah Lokasi Kantor"}
+                subtitle="Atur koordinat GPS, radius geofencing, dan rentang IP WiFi kantor"
+                icon={editingId ? "bi-pencil-square" : "bi-building-add"}
+                tone={editingId ? "warning" : "primary"}
+                size="xl"
+                staticBackdrop
+                footer={
+                    <>
+                        <button
+                            type="button"
+                            className="btn btn-outline-secondary btn-compact-mobile"
+                            onClick={() => {
+                                setShowModal(false);
+                                setEditingId(null);
+                                resetForm();
+                            }}
+                        >
+                            Batal
+                        </button>
+                        <button
+                            type="submit"
+                            form="admin-office-location-form"
+                            className="btn btn-primary btn-compact-mobile"
+                        >
+                            <i className="bi bi-save" aria-hidden="true" />
+                            {editingId ? "Simpan Perubahan" : "Simpan Lokasi"}
+                        </button>
+                    </>
+                }
+            >
+                <form id="admin-office-location-form" onSubmit={handleSubmit}>
+                    <div ref={modalBodyRef}>
+                        {/* Basic Info */}
+                        <div className="border-bottom pb-4 mb-4">
+                            <h6 className="text-primary mb-3">
+                                <i className="bi bi-info-circle me-2"></i>
+                                Informasi Dasar
+                            </h6>
+                            <div className="row g-3">
                                             <div className="col-md-8">
                                                 <label className="form-label fw-semibold">
                                                     Nama Kantor{" "}
@@ -1135,115 +1131,52 @@ const OfficeLocations = () => {
                                             validasi
                                         </div>
                                     </div>
-                                </div>
-                                <div className="modal-footer border-top">
-                                    <button
-                                        type="button"
-                                        className="btn btn-secondary px-4"
-                                        onClick={() => {
-                                            setShowModal(false);
-                                            setEditingId(null);
-                                            resetForm();
-                                        }}
-                                    >
-                                        <i className="bi bi-x-circle me-2"></i>
-                                        Batal
-                                    </button>
-                                    <button
-                                        type="submit"
-                                        className="btn btn-primary px-4"
-                                    >
-                                        <i className="bi bi-save me-2"></i>
-                                        {editingId ? "Update" : "Simpan"}
-                                    </button>
-                                </div>
-                            </form>
-                        </div>
                     </div>
-                </div>
-            )}
+                </form>
+            </AppModal>
 
             {/* Delete Confirmation Modal */}
-            {showDeleteModal && deleteTarget && (
-                <div
-                    className="modal fade show d-block"
-                    style={{ backgroundColor: "rgba(0,0,0,0.5)" }}
-                    onClick={(e) => {
-                        if (e.target === e.currentTarget) {
-                            setShowDeleteModal(false);
-                            setDeleteTarget(null);
-                        }
-                    }}
-                >
-                    <div className="modal-dialog modal-dialog-centered">
-                        <div className="modal-content shadow-lg border-0">
-                            <div className="modal-header bg-danger text-white border-0">
-                                <h5 className="modal-title d-flex align-items-center">
-                                    <i className="bi bi-exclamation-triangle-fill me-2"></i>
-                                    Konfirmasi Hapus Kantor
-                                </h5>
-                                <button
-                                    type="button"
-                                    className="btn-close btn-close-white"
-                                    onClick={() => {
-                                        setShowDeleteModal(false);
-                                        setDeleteTarget(null);
-                                    }}
-                                ></button>
+            <ConfirmModal
+                show={Boolean(showDeleteModal && deleteTarget)}
+                onClose={() => {
+                    setShowDeleteModal(false);
+                    setDeleteTarget(null);
+                }}
+                onConfirm={handleDelete}
+                title="Hapus Lokasi Kantor"
+                subtitle="Tindakan ini tidak dapat dibatalkan"
+                message="Apakah Anda yakin ingin menghapus lokasi kantor berikut?"
+                confirmText="Ya, Hapus"
+                confirmIcon="bi-trash"
+                variant="danger"
+                size="sm"
+            >
+                {deleteTarget && (
+                    <div className="d-flex flex-column gap-2">
+                        <div className="modal-target-box">
+                            <div className="fw-bold small">
+                                <i
+                                    className="bi bi-building text-primary me-1"
+                                    aria-hidden="true"
+                                />
+                                {deleteTarget.name}
                             </div>
-                            <div className="modal-body">
-                                <div className="text-center mb-4">
-                                    <i
-                                        className="bi bi-trash-fill text-danger"
-                                        style={{ fontSize: "4rem" }}
-                                    ></i>
+                            {deleteTarget.description && (
+                                <div className="small text-secondary mt-1">
+                                    {deleteTarget.description}
                                 </div>
-                                <p className="text-center mb-3">
-                                    Apakah Anda yakin ingin menghapus kantor:
-                                </p>
-                                <div className="alert alert-warning border-warning">
-                                    <h6 className="mb-1">
-                                        <i className="bi bi-building me-2"></i>
-                                        {deleteTarget.name}
-                                    </h6>
-                                    {deleteTarget.description && (
-                                        <small className="text-muted">
-                                            {deleteTarget.description}
-                                        </small>
-                                    )}
-                                </div>
-                                <div className="alert alert-danger">
-                                    <i className="bi bi-exclamation-circle-fill me-2"></i>
-                                    <strong>Perhatian:</strong> Tindakan ini
-                                    tidak dapat dibatalkan. User tidak akan bisa
-                                    terdeteksi ONSITE di lokasi ini.
-                                </div>
-                            </div>
-                            <div className="modal-footer border-top">
-                                <button
-                                    type="button"
-                                    className="btn btn-secondary px-4"
-                                    onClick={() => {
-                                        setShowDeleteModal(false);
-                                        setDeleteTarget(null);
-                                    }}
-                                >
-                                    <i className="bi bi-x-circle me-2"></i>
-                                    Batal
-                                </button>
-                                <button
-                                    type="button"
-                                    className="btn btn-danger px-4"
-                                    onClick={handleDelete}
-                                >
-                                    <i className="bi bi-trash me-2"></i>
-                                    Ya, Hapus
-                                </button>
-                            </div>
+                            )}
+                        </div>
+                        <div className="modal-target-box target-danger small">
+                            <i
+                                className="bi bi-exclamation-circle-fill me-1"
+                                aria-hidden="true"
+                            />
+                            User tidak akan lagi terdeteksi ONSITE pada lokasi ini setelah dihapus.
                         </div>
                     </div>
-                </div>
-            )}
+                )}
+            </ConfirmModal>
         </div>
     );
 };

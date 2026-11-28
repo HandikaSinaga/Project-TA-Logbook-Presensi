@@ -1,9 +1,6 @@
 /**
- * Confirmation dialog matching Bootstrap Modal structure
- * Uses direct DOM manipulation for proper centering
- * @param {string} message - Confirmation message
- * @param {Object} options - Configuration options
- * @returns {Promise<boolean>} - Returns true if confirmed, false if cancelled
+ * Theme-aware confirmation dialog using Cobalt & Ice CSS variables.
+ * Supports Escape key and backdrop click dismissal.
  */
 export const confirmDialog = (message, options = {}) => {
     const {
@@ -18,214 +15,202 @@ export const confirmDialog = (message, options = {}) => {
     } = options;
 
     return new Promise((resolve) => {
-        const colors = {
+        const variants = {
             warning: {
-                titleColor: "#ffc107",
-                confirmBg: "#ffc107",
-                confirmHover: "#e0a800",
+                btnBg: "var(--warning)",
+                btnHover: "var(--warning-hover)",
+                iconClass: "bi-exclamation-triangle-fill",
+                iconBg: "var(--warning-soft)",
+                iconColor: "var(--warning-soft-text)",
             },
             danger: {
-                titleColor: "#e9342d",
-                confirmBg: "#e9342d",
-                confirmHover: "#d82721",
+                btnBg: "var(--danger)",
+                btnHover: "var(--danger-hover)",
+                iconClass: "bi-exclamation-octagon-fill",
+                iconBg: "var(--danger-soft)",
+                iconColor: "var(--danger-soft-text)",
             },
             info: {
-                titleColor: "#0dcaf0",
-                confirmBg: "#0dcaf0",
-                confirmHover: "#0aa2c0",
+                btnBg: "var(--primary)",
+                btnHover: "var(--primary-hover)",
+                iconClass: "bi-check-circle-fill",
+                iconBg: "var(--primary-soft)",
+                iconColor: "var(--primary-soft-text)",
             },
         };
 
-        const color = colors[type] || colors.warning;
+        const v = variants[type] || variants.info;
 
-        // Create container
         const container = document.createElement("div");
+        container.setAttribute("role", "dialog");
+        container.setAttribute("aria-modal", "true");
         container.style.cssText = `
             position: fixed;
-            top: 0;
-            left: 0;
-            right: 0;
-            bottom: 0;
+            inset: 0;
             z-index: 10000;
             display: flex;
             align-items: center;
             justify-content: center;
+            padding: 1rem;
         `;
 
-        // Create backdrop
         const backdrop = document.createElement("div");
         backdrop.style.cssText = `
             position: absolute;
-            top: 0;
-            left: 0;
-            right: 0;
-            bottom: 0;
-            background-color: rgba(0, 0, 0, 0.5);
+            inset: 0;
+            background-color: var(--backdrop-bg, rgba(11, 18, 32, 0.55));
             z-index: 1040;
         `;
 
-        const cleanup = () => {
-            document.body.removeChild(container);
+        let closed = false;
+        const cleanup = (result) => {
+            if (closed) return;
+            closed = true;
+            window.removeEventListener("keydown", handleKeyDown);
+            if (container.parentNode) {
+                document.body.removeChild(container);
+            }
+            resolve(result);
         };
 
-        backdrop.onclick = () => {
-            cleanup();
-            resolve(false);
+        const handleKeyDown = (e) => {
+            if (e.key === "Escape") cleanup(false);
         };
+        window.addEventListener("keydown", handleKeyDown);
 
-        // Create modal content
+        backdrop.onclick = () => cleanup(false);
+
         const modal = document.createElement("div");
         modal.style.cssText = `
             position: relative;
-            width: 500px;
-            max-width: 90vw;
-            background-color: #fff;
-            border-radius: 0.5rem;
-            box-shadow: 0 0.5rem 1rem rgba(0, 0, 0, 0.15);
+            width: 440px;
+            max-width: 100%;
+            background-color: var(--bg-surface, #ffffff);
+            color: var(--text-primary, #111c33);
+            border: 1px solid var(--border-subtle, #dce5f4);
+            border-radius: var(--radius-xl, 18px);
+            box-shadow: var(--shadow-modal, 0 20px 48px rgba(11, 18, 32, 0.22));
             padding: 1.5rem;
             display: flex;
             flex-direction: column;
             align-items: center;
+            text-align: center;
             z-index: 1050;
+            font-family: var(--font-sans, sans-serif);
         `;
 
         modal.onclick = (e) => e.stopPropagation();
 
-        // Process title for highlighting
-        const titleWords = title.split(" ");
-        const titleHTML = titleWords
-            .map((word) => {
-                const lowerWord = word.toLowerCase();
-                const shouldHighlight =
-                    lowerWord.includes("hapus") ||
-                    lowerWord.includes("delete") ||
-                    lowerWord.includes("tolak") ||
-                    lowerWord.includes("reject") ||
-                    lowerWord.includes("konfirmasi") ||
-                    type === "danger";
-
-                if (shouldHighlight && type === "danger") {
-                    return `<span style="color: ${color.titleColor}">${word}</span>`;
-                }
-                return word;
-            })
-            .join(" ");
-
         modal.innerHTML = `
-            <h4 style="
+            <div style="
+                width: 48px;
+                height: 48px;
+                border-radius: 12px;
+                background-color: ${v.iconBg};
+                color: ${v.iconColor};
+                display: flex;
+                align-items: center;
+                justify-content: center;
+                font-size: 1.35rem;
                 margin-bottom: 1rem;
+            "><i class="bi ${v.iconClass}" aria-hidden="true"></i></div>
+            <h4 style="
+                margin: 0 0 0.5rem;
                 font-weight: 700;
-                color: #212529;
-                text-align: center;
-                font-size: 1.5rem;
-            ">${titleHTML}</h4>
+                color: var(--text-primary, #111c33);
+                font-size: 1.15rem;
+            ">${title}</h4>
             <p style="
-                margin: 0.75rem 0 1.5rem;
-                color: #6c757d;
-                font-weight: 300;
-                text-align: center;
-                font-size: 1rem;
-                line-height: 1.5;
+                margin: 0 0 1.5rem;
+                color: var(--text-secondary, #475874);
+                font-size: 0.92rem;
+                line-height: 1.55;
             ">${message}</p>
             <div style="
-                margin-top: 1.5rem;
                 width: 100%;
                 display: flex;
                 justify-content: center;
-                gap: 0.5rem;
+                gap: 0.65rem;
+                flex-wrap: wrap;
             ">
-                <button id="confirmCancelBtn" style="
-                    padding: 0.5rem 2.5rem;
-                    background-color: transparent;
-                    border: 1px solid #a3a3a3;
-                    border-radius: 12px;
-                    color: #a3a3a3;
-                    font-size: 1rem;
+                <button id="confirmCancelBtn" type="button" style="
+                    flex: 1 1 120px;
+                    min-height: 44px;
+                    padding: 0.55rem 1.25rem;
+                    background-color: var(--bg-surface-subtle, #f7fafe);
+                    border: 1px solid var(--border-strong, #b8c8e0);
+                    border-radius: 10px;
+                    color: var(--text-primary, #111c33);
+                    font-size: 0.92rem;
+                    font-weight: 600;
                     cursor: pointer;
-                    transition: all 0.15s ease-in-out;
                 ">${cancelText}</button>
-                <button id="confirmOkBtn" style="
-                    padding: 0.5rem 2.5rem;
-                    background-color: ${color.confirmBg};
-                    border: 1px solid ${color.confirmBg};
-                    border-radius: 12px;
+                <button id="confirmOkBtn" type="button" style="
+                    flex: 1 1 120px;
+                    min-height: 44px;
+                    padding: 0.55rem 1.25rem;
+                    background-color: ${v.btnBg};
+                    border: 1px solid ${v.btnBg};
+                    border-radius: 10px;
                     color: #ffffff;
-                    font-size: 1rem;
+                    font-size: 0.92rem;
+                    font-weight: 600;
                     cursor: pointer;
-                    transition: all 0.15s ease-in-out;
                 ">${confirmText}</button>
             </div>
         `;
 
-        // Add button event listeners
         const cancelBtn = modal.querySelector("#confirmCancelBtn");
         const okBtn = modal.querySelector("#confirmOkBtn");
 
         cancelBtn.onmouseover = () => {
-            cancelBtn.style.backgroundColor = "#a3a3a3";
-            cancelBtn.style.color = "#ffffff";
+            cancelBtn.style.backgroundColor = "var(--bg-surface-hover)";
         };
         cancelBtn.onmouseout = () => {
-            cancelBtn.style.backgroundColor = "transparent";
-            cancelBtn.style.color = "#a3a3a3";
+            cancelBtn.style.backgroundColor = "var(--bg-surface-subtle)";
         };
-        cancelBtn.onclick = () => {
-            cleanup();
-            resolve(false);
-        };
+        cancelBtn.onclick = () => cleanup(false);
 
         okBtn.onmouseover = () => {
-            okBtn.style.backgroundColor = color.confirmHover;
-            okBtn.style.borderColor = color.confirmHover;
+            okBtn.style.backgroundColor = v.btnHover;
+            okBtn.style.borderColor = v.btnHover;
         };
         okBtn.onmouseout = () => {
-            okBtn.style.backgroundColor = color.confirmBg;
-            okBtn.style.borderColor = color.confirmBg;
+            okBtn.style.backgroundColor = v.btnBg;
+            okBtn.style.borderColor = v.btnBg;
         };
-        okBtn.onclick = () => {
-            cleanup();
-            resolve(true);
-        };
+        okBtn.onclick = () => cleanup(true);
 
-        // Append to body
         container.appendChild(backdrop);
         container.appendChild(modal);
         document.body.appendChild(container);
+        okBtn.focus();
     });
 };
 
-/**
- * Shorthand for delete confirmation
- */
 export const confirmDelete = (itemName = "item ini") => {
-    return confirmDialog(`Aksi ini tidak dapat dibatalkan. Lanjutkan?`, {
+    return confirmDialog("Aksi ini tidak dapat dibatalkan. Lanjutkan?", {
         title: `Hapus ${itemName}?`,
         confirmText: "Ya, hapus",
-        cancelText: "Tidak",
+        cancelText: "Batal",
         type: "danger",
     });
 };
 
-/**
- * Shorthand for approval confirmation
- */
 export const confirmApprove = (message = "Lanjutkan persetujuan?") => {
     return confirmDialog(message, {
-        title: "Setujui Aksi",
+        title: "Setujui Pengajuan",
         confirmText: "Ya, setujui",
         cancelText: "Batal",
         type: "info",
     });
 };
 
-/**
- * Shorthand for rejection confirmation
- */
 export const confirmReject = (
-    message = "Apakah Anda yakin ingin menolak ini?"
+    message = "Apakah Anda yakin ingin menolak pengajuan ini?",
 ) => {
     return confirmDialog(message, {
-        title: "Tolak Aksi",
+        title: "Tolak Pengajuan",
         confirmText: "Ya, tolak",
         cancelText: "Batal",
         type: "danger",

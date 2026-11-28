@@ -1,16 +1,23 @@
 import React, { useState, useEffect } from "react";
-import { Nav, Form, InputGroup, Modal, Button } from "react-bootstrap";
+import { Nav, Button } from "react-bootstrap";
+import ConfirmModal from "../../common/ConfirmModal";
 import { NavLink } from "react-router-dom";
 import { logout } from "../../../services/authService";
-import logo from "../../../assets/images/logo.png";
-import logoutIllustration from "../../../assets/images/logout.png";
+import { clearStorage } from "../../../utils/storageHelper";
+import logoWhite from "../../../assets/images/logo-w.png";
 
 const UserSideNav = ({ isOpen, onClose }) => {
     const [isMinimized, setIsMinimized] = useState(false);
-    const [show, setShow] = useState(false);
+    const [showLogout, setShowLogout] = useState(false);
 
-    const handleClose = () => setShow(false);
-    const handleShow = () => setShow(true);
+    useEffect(() => {
+        if (!isOpen) return;
+        const handleKeyDown = (e) => {
+            if (e.key === "Escape") onClose();
+        };
+        window.addEventListener("keydown", handleKeyDown);
+        return () => window.removeEventListener("keydown", handleKeyDown);
+    }, [isOpen, onClose]);
 
     const handleLogout = async () => {
         try {
@@ -18,235 +25,194 @@ const UserSideNav = ({ isOpen, onClose }) => {
             window.location.href = "/login";
         } catch (error) {
             console.error("Logout failed:", error);
+            clearStorage();
+            window.location.href = "/login";
         }
     };
 
-    const toggleMinimize = () => {
-        setIsMinimized(!isMinimized);
-    };
-
-    // Close sidebar when clicking outside on mobile
-    useEffect(() => {
-        const handleClickOutside = (e) => {
-            if (isOpen && window.innerWidth < 768) {
-                const sidebar = document.getElementById("sidebarMenu");
-                if (sidebar && !sidebar.contains(e.target)) {
-                    onClose();
-                }
-            }
-        };
-
-        document.addEventListener("mousedown", handleClickOutside);
-        return () =>
-            document.removeEventListener("mousedown", handleClickOutside);
-    }, [isOpen, onClose]);
-
-    // Close sidebar on navigation for mobile
     const handleNavClick = () => {
-        if (window.innerWidth < 768) {
-            onClose();
-        }
+        if (isOpen) onClose();
     };
 
     return (
         <>
-            {/* Overlay for mobile */}
             {isOpen && (
                 <div
-                    className="sidebar-overlay d-lg-none"
+                    className="portal-sidebar-overlay d-lg-none"
                     onClick={onClose}
-                    style={{
-                        position: "fixed",
-                        top: 0,
-                        left: 0,
-                        width: "100%",
-                        height: "100%",
-                        backgroundColor: "rgba(0, 0, 0, 0.5)",
-                        zIndex: 1040,
-                    }}
+                    aria-hidden="true"
                 />
             )}
 
             <nav
                 id="sidebarMenu"
-                className={`col-md-3 col-lg-2 sticky-top bg-white shadow-end sidebar sidebar-admin ${
+                aria-label="Navigasi Karyawan"
+                className={`portal-sidebar sidebar ${
                     isMinimized ? "minimized" : ""
                 } ${isOpen ? "show" : ""}`}
-                style={{
-                    position: window.innerWidth < 768 ? "fixed" : "sticky",
-                    left: isOpen || window.innerWidth >= 768 ? 0 : "-100%",
-                    top: 0,
-                    height: "100vh",
-                    zIndex: 1050,
-                    transition: "left 0.3s ease-in-out",
-                }}
             >
-                <div className="position-sticky">
-                    <div
-                        className="d-flex align-items-center top-logo px-3"
-                        style={{
-                            justifyContent: isMinimized
-                                ? "center"
-                                : "space-between",
-                        }}
-                    >
-                        {!isMinimized && (
-                            <div className="sidebar-title">
-                                <h5 className="mb-0 fw-bold text-info">
-                                    Employee
-                                </h5>
-                            </div>
-                        )}
-                        {!isMinimized && (
-                            <div className="d-flex align-items-center">
-                                <i
-                                    className="bi bi-x-lg text-grey cursor-pointer d-lg-none me-3"
-                                    onClick={onClose}
-                                    style={{ fontSize: "1.2rem" }}
-                                ></i>
-                                <i
-                                    className="bi bi-caret-left-square text-grey cursor-pointer d-none d-lg-block"
-                                    onClick={toggleMinimize}
-                                ></i>
-                            </div>
-                        )}
-                        {isMinimized && (
+                <div className="top-logo">
+                    {!isMinimized && (
+                        <img
+                            src={logoWhite}
+                            alt="Logo"
+                            height="32"
+                            style={{ objectFit: "contain" }}
+                        />
+                    )}
+
+                    <div className="d-flex align-items-center gap-1">
+                        <Button
+                            type="button"
+                            variant="link"
+                            className="portal-sidebar-toggle-btn d-lg-none"
+                            onClick={onClose}
+                            aria-label="Tutup menu navigasi"
+                        >
+                            <i className="bi bi-x-lg" aria-hidden="true"></i>
+                        </Button>
+                        <Button
+                            type="button"
+                            variant="link"
+                            className="portal-sidebar-toggle-btn d-none d-lg-inline-flex"
+                            onClick={() => setIsMinimized((prev) => !prev)}
+                            aria-label={
+                                isMinimized
+                                    ? "Perlebar sidebar"
+                                    : "Perkecil sidebar"
+                            }
+                            aria-expanded={!isMinimized}
+                        >
                             <i
-                                className="bi bi-caret-right-square text-grey cursor-pointer d-none d-lg-block"
-                                onClick={toggleMinimize}
+                                className={`bi ${
+                                    isMinimized
+                                        ? "bi-layout-sidebar-inset"
+                                        : "bi-layout-sidebar-inset-reverse"
+                                }`}
+                                aria-hidden="true"
                             ></i>
-                        )}
+                        </Button>
+                    </div>
+                </div>
+
+                <Nav className="nav-container flex-column flex-nowrap">
+                    <div className="menu-box">
+                        <p className="sidebar-section-label">Utama</p>
+                        <Nav.Link
+                            as={NavLink}
+                            to="/user/dashboard"
+                            title="Dashboard"
+                            onClick={handleNavClick}
+                        >
+                            <i className="bi bi-house" aria-hidden="true"></i>
+                            <span>Dashboard</span>
+                        </Nav.Link>
+
+                        <Nav.Link
+                            as={NavLink}
+                            to="/user/attendance"
+                            title="Presensi"
+                            onClick={handleNavClick}
+                        >
+                            <i
+                                className="bi bi-calendar-check"
+                                aria-hidden="true"
+                            ></i>
+                            <span>Presensi</span>
+                        </Nav.Link>
+
+                        <Nav.Link
+                            as={NavLink}
+                            to="/user/logbook"
+                            title="Logbook"
+                            onClick={handleNavClick}
+                        >
+                            <i
+                                className="bi bi-journal-text"
+                                aria-hidden="true"
+                            ></i>
+                            <span>Logbook</span>
+                        </Nav.Link>
+
+                        <Nav.Link
+                            as={NavLink}
+                            to="/user/leave"
+                            title="Pengajuan Izin"
+                            onClick={handleNavClick}
+                        >
+                            <i
+                                className="bi bi-calendar-x"
+                                aria-hidden="true"
+                            ></i>
+                            <span>Pengajuan Izin</span>
+                        </Nav.Link>
+
+                        <p className="sidebar-section-label">Jadwal &amp; Tim</p>
+                        <Nav.Link
+                            as={NavLink}
+                            to="/user/work-calendar"
+                            title="Kalender Kerja"
+                            onClick={handleNavClick}
+                        >
+                            <i
+                                className="bi bi-calendar-week"
+                                aria-hidden="true"
+                            ></i>
+                            <span>Kalender Kerja</span>
+                        </Nav.Link>
+
+                        <Nav.Link
+                            as={NavLink}
+                            to="/user/division"
+                            title="Divisi Saya"
+                            onClick={handleNavClick}
+                        >
+                            <i className="bi bi-people" aria-hidden="true"></i>
+                            <span>Divisi Saya</span>
+                        </Nav.Link>
                     </div>
 
-                    <Nav className="nav-container flex-column px-3">
-                        <div className="menu-box">
-                            <Nav.Link
-                                as={NavLink}
-                                to="/user/dashboard"
-                                className="rounded rounded-35"
-                                onClick={handleNavClick}
-                            >
-                                <i className="bi bi-house me-2"></i>
-                                <span className="text-truncate">Dashboard</span>
-                            </Nav.Link>
+                    <div className="setting-box">
+                        <Nav.Link
+                            as={NavLink}
+                            to="/user/profile"
+                            title="Profil"
+                            onClick={handleNavClick}
+                        >
+                            <i
+                                className="bi bi-person-circle"
+                                aria-hidden="true"
+                            ></i>
+                            <span>Profil</span>
+                        </Nav.Link>
 
-                            <Nav.Link
-                                as={NavLink}
-                                to="/user/attendance"
-                                className="rounded rounded-35"
-                                onClick={handleNavClick}
-                            >
-                                <i className="bi bi-calendar-check me-2"></i>
-                                <span className="text-truncate">
-                                    Attendance
-                                </span>
-                            </Nav.Link>
-
-                            <Nav.Link
-                                as={NavLink}
-                                to="/user/logbook"
-                                className="rounded rounded-35"
-                                onClick={handleNavClick}
-                            >
-                                <i className="bi bi-journal-text me-2"></i>
-                                <span className="text-truncate">Logbook</span>
-                            </Nav.Link>
-
-                            <Nav.Link
-                                as={NavLink}
-                                to="/user/leave"
-                                className="rounded rounded-35"
-                                onClick={handleNavClick}
-                            >
-                                <i className="bi bi-calendar-x me-2"></i>
-                                <span className="text-truncate">
-                                    Leave Request
-                                </span>
-                            </Nav.Link>
-
-                            <Nav.Link
-                                as={NavLink}
-                                to="/user/work-calendar"
-                                className="rounded rounded-35"
-                                onClick={handleNavClick}
-                            >
-                                <i className="bi bi-calendar-week me-2"></i>
-                                <span className="text-truncate">
-                                    Work Calendar
-                                </span>
-                            </Nav.Link>
-
-                            <Nav.Link
-                                as={NavLink}
-                                to="/user/division"
-                                className="rounded rounded-35"
-                                onClick={handleNavClick}
-                            >
-                                <i className="bi bi-people me-2"></i>
-                                <span className="text-truncate">
-                                    My Division
-                                </span>
-                            </Nav.Link>
-                        </div>
-
-                        <div className="setting-box">
-                            <Nav.Link
-                                as={NavLink}
-                                to="/user/profile"
-                                className="rounded rounded-35"
-                                onClick={handleNavClick}
-                            >
-                                <i className="bi bi-person-circle me-2"></i>
-                                <span className="text-truncate">Profile</span>
-                            </Nav.Link>
-
-                            <Nav.Link
-                                className="rounded rounded-35"
-                                onClick={handleShow}
-                                style={{ cursor: "pointer" }}
-                            >
-                                <i className="bi bi-box-arrow-right me-2 text-danger"></i>
-                                <span className="text-truncate">Logout</span>
-                            </Nav.Link>
-                        </div>
-                    </Nav>
-                </div>
+                        <button
+                            type="button"
+                            className="nav-link nav-logout"
+                            title="Keluar"
+                            onClick={() => setShowLogout(true)}
+                        >
+                            <i
+                                className="bi bi-box-arrow-right"
+                                aria-hidden="true"
+                            ></i>
+                            <span>Keluar</span>
+                        </button>
+                    </div>
+                </Nav>
             </nav>
 
-            {/* Logout Modal */}
-            <Modal show={show} onHide={handleClose} centered>
-                <Modal.Header closeButton>
-                    <Modal.Title>
-                        <i className="bi bi-box-arrow-right me-2"></i>
-                        Konfirmasi Logout
-                    </Modal.Title>
-                </Modal.Header>
-                <Modal.Body className="p-4 d-flex flex-column items-center">
-                    <h4 className="mb-4 fw-bold text-dark">
-                        Time to <span className="text-red">logout</span>?
-                    </h4>
-                    <img src={logoutIllustration} alt="" />
-                    <p className="my-3 text-muted fw-light">
-                        Confirm logout? We'll be here when you return.
-                    </p>
-                    <div className="mt-4 w-100 d-flex justify-content-center">
-                        <Button
-                            variant="outline-muted"
-                            className="py-2 px-5 mx-1 rounded-35"
-                            onClick={handleClose}
-                        >
-                            No, I'll stay
-                        </Button>
-                        <Button
-                            variant="red"
-                            className="py-2 px-5 mx-1 rounded-35"
-                            onClick={handleLogout}
-                        >
-                            Yes, I'm done
-                        </Button>
-                    </div>
-                </Modal.Body>
-            </Modal>
+            <ConfirmModal
+                show={showLogout}
+                onClose={() => setShowLogout(false)}
+                onConfirm={handleLogout}
+                title="Konfirmasi Keluar"
+                message="Anda yakin ingin keluar dari sesi Portal Karyawan?"
+                confirmText="Ya, Keluar"
+                confirmIcon="bi-box-arrow-right"
+                icon="bi-box-arrow-right"
+                variant="danger"
+            />
         </>
     );
 };

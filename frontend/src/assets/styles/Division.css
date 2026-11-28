@@ -1,0 +1,384 @@
+/* ==========================================================================
+   UNIFIED DIVISION SYSTEM — ENTERPRISE HRIS (LIGHT & DARK NATIVE)
+   Tokens anchored to theme.css (Azure Pro Design System)
+   ========================================================================== */
+
+.div-page {
+    max-width: 1400px;
+    margin: 0 auto;
+}
+
+.div-tabular {
+    font-variant-numeric: tabular-nums;
+}
+
+/* ── Division Overview Hero (Solid Azure Pro, zero decorative orbs) ── */
+.div-hero {
+    background-color: var(--hero-bg);
+    color: #ffffff;
+    border-radius: 14px;
+    padding: 1.5rem;
+    box-shadow: var(--shadow-sm);
+}
+
+.div-hero-meta {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.5rem;
+    margin-bottom: 0.65rem;
+}
+
+.div-hero-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.35rem;
+    padding: 0.28rem 0.7rem;
+    border-radius: 999px;
+    font-size: 0.75rem;
+    font-weight: 600;
+    background-color: rgba(255, 255, 255, 0.18);
+    border: 1px solid rgba(255, 255, 255, 0.32);
+    color: #ffffff;
+}
+
+.div-hero-desc {
+    color: rgba(255, 255, 255, 0.92);
+    font-size: 0.92rem;
+    line-height: 1.55;
+    max-width: 620px;
+    margin-bottom: 1.15rem;
+}
+
+.div-hero-metrics {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 1.25rem 2rem;
+    padding-top: 0.85rem;
+    border-top: 1px solid rgba(255, 255, 255, 0.22);
+}
+
+.div-hero-metric-val {
+    font-size: 1.65rem;
+    font-weight: 700;
+    line-height: 1.15;
+    color: #ffffff;
+    font-variant-numeric: tabular-nums;
+}
+
+.div-hero-metric-lbl {
+    font-size: 0.72rem;
+    font-weight: 600;
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+    color: rgba(255, 255, 255, 0.84);
+}
+
+/* Supervisor Spotlight inside Hero */
+.div-sup-card {
+    background-color: var(--bg-surface);
+    color: var(--text-primary);
+    border: 1px solid var(--border-subtle);
+    border-radius: 12px;
+    padding: 1.1rem;
+    height: 100%;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    gap: 0.85rem;
+}
+
+/* ── Surface Cards & Toolbars ── */
+.div-surface {
+    background-color: var(--bg-surface);
+    border: 1px solid var(--border-subtle);
+    border-radius: 14px;
+    box-shadow: var(--shadow-sm);
+}
+
+.div-toolbar {
+    padding: 0.9rem 1.1rem;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.65rem;
+}
+
+.div-kpi-card {
+    background-color: var(--bg-surface);
+    border: 1px solid var(--border-subtle);
+    border-radius: 12px;
+    padding: 1rem 1.1rem;
+    height: 100%;
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 0.75rem;
+}
+
+.div-kpi-icon {
+    width: 38px;
+    height: 38px;
+    border-radius: 10px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 1.05rem;
+    flex-shrink: 0;
+}
+
+/* ── Member Directory Cards ── */
+.div-member-card {
+    background-color: var(--bg-surface);
+    border: 1px solid var(--border-subtle);
+    border-radius: 12px;
+    padding: 1.15rem;
+    height: 100%;
+    display: flex;
+    flex-direction: column;
+    gap: 0.85rem;
+    transition: border-color 0.15s ease, box-shadow 0.15s ease;
+}
+
+.div-member-card:hover {
+    border-color: var(--primary-soft-border);
+    box-shadow: var(--shadow-sm);
+}
+
+.div-member-trigger {
+    background: transparent;
+    border: 0;
+    padding: 0;
+    text-align: left;
+    color: inherit;
+    width: 100%;
+    cursor: pointer;
+    border-radius: 8px;
+}
+
+.div-member-trigger:focus-visible {
+    outline: 2px solid var(--primary);
+    outline-offset: 4px;
+}
+
+.div-avatar {
+    border-radius: 50%;
+    object-fit: cover;
+    border: 2px solid var(--border-subtle);
+    background-color: var(--bg-surface-subtle);
+    flex-shrink: 0;
+}
+
+.div-info-line {
+    display: flex;
+    align-items: flex-start;
+    gap: 0.45rem;
+    font-size: 0.82rem;
+    color: var(--text-secondary);
+    min-width: 0;
+    line-height: 1.38;
+}
+
+.div-info-line > i {
+    margin-top: 2px;
+}
+
+.div-info-line > span {
+    white-space: normal;
+    overflow-wrap: anywhere;
+    min-width: 0;
+}
+
+.div-stat-strip {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 0.5rem;
+    background-color: var(--bg-surface-subtle);
+    border: 1px solid var(--border-subtle);
+    border-radius: 9px;
+    padding: 0.5rem 0.65rem;
+    text-align: center;
+}
+
+.div-stat-strip strong {
+    display: block;
+    font-size: 0.95rem;
+    line-height: 1.2;
+    font-variant-numeric: tabular-nums;
+}
+
+.div-stat-strip small {
+    font-size: 0.72rem;
+    color: var(--text-secondary);
+}
+
+/* ── Live Today Status Badges (WCAG AA Soft Tints + Icon) ── */
+.div-status-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.3rem;
+    font-size: 0.72rem;
+    font-weight: 600;
+    padding: 0.22rem 0.58rem;
+    border-radius: 999px;
+    white-space: normal;
+    line-height: 1.25;
+    max-width: 100%;
+    overflow-wrap: anywhere;
+}
+
+.div-status-present {
+    background-color: var(--success-soft);
+    color: var(--success-soft-text);
+    border: 1px solid var(--success-soft-border);
+}
+
+.div-status-late {
+    background-color: var(--warning-soft);
+    color: var(--warning-soft-text);
+    border: 1px solid var(--warning-soft-border);
+}
+
+.div-status-leave {
+    background-color: var(--primary-soft);
+    color: var(--primary-soft-text);
+    border: 1px solid var(--primary-soft-border);
+}
+
+.div-status-none {
+    background-color: var(--neutral-soft);
+    color: var(--neutral-soft-text);
+    border: 1px solid var(--neutral-soft-border);
+}
+
+.div-status-inactive {
+    background-color: var(--danger-soft);
+    color: var(--danger-soft-text);
+    border: 1px solid var(--danger-soft-border);
+}
+
+.div-status-holiday {
+    background-color: var(--danger-soft);
+    color: var(--danger-soft-text);
+    border: 1px solid var(--danger-soft-border);
+}
+
+/* ── ManageDivision Workbench Rows & Admin Modal List Rows ── */
+.div-list-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.75rem;
+    padding: 0.75rem 0.9rem;
+    border-radius: 10px;
+    border: 1px solid var(--border-subtle);
+    background-color: var(--bg-surface-subtle);
+    transition: background-color 0.14s ease, border-color 0.14s ease;
+}
+
+.div-list-row:hover {
+    background-color: var(--bg-surface-hover);
+    border-color: var(--primary-soft-border);
+}
+
+.div-list-row.is-selected {
+    background-color: var(--primary-soft);
+    border-color: var(--primary);
+}
+
+.div-scroll-pane {
+    max-height: 440px;
+    overflow-y: auto;
+    display: flex;
+    flex-direction: column;
+    gap: 0.5rem;
+}
+
+/* ── Segmented Tabs inside Modals & Views ── */
+.div-segmented {
+    display: inline-flex;
+    flex-wrap: wrap;
+    gap: 4px;
+    padding: 4px;
+    border-radius: 10px;
+    background-color: var(--bg-surface-subtle);
+    border: 1px solid var(--border-subtle);
+}
+
+.div-segmented-btn {
+    border: 0;
+    background: transparent;
+    color: var(--text-secondary);
+    font-size: 0.82rem;
+    font-weight: 600;
+    padding: 0.38rem 0.75rem;
+    border-radius: 7px;
+    display: inline-flex;
+    align-items: center;
+    gap: 0.35rem;
+    cursor: pointer;
+    transition: background-color 0.14s ease, color 0.14s ease;
+}
+
+.div-segmented-btn:hover {
+    color: var(--text-primary);
+}
+
+.div-segmented-btn:focus-visible {
+    outline: 2px solid var(--primary);
+    outline-offset: 1px;
+}
+
+.div-segmented-btn.is-active {
+    background-color: var(--bg-surface);
+    color: var(--primary-link);
+    box-shadow: 0 1px 2px rgba(15, 23, 42, 0.08);
+}
+
+/* ── Modal Detail Blocks ── */
+.div-detail-grid-4 {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 0.6rem;
+}
+
+.div-detail-tile {
+    background-color: var(--bg-surface-subtle);
+    border: 1px solid var(--border-subtle);
+    border-radius: 10px;
+    padding: 0.7rem 0.6rem;
+    text-align: center;
+}
+
+.div-detail-tile strong {
+    display: block;
+    font-size: 1.25rem;
+    line-height: 1.2;
+    font-variant-numeric: tabular-nums;
+}
+
+.div-detail-tile span {
+    font-size: 0.72rem;
+    color: var(--text-secondary);
+    font-weight: 500;
+}
+
+/* ── Mobile Reflow (< 768px) ── */
+@media (max-width: 767.98px) {
+    .div-hero {
+        padding: 1.15rem;
+    }
+
+    .div-hero-metric-val {
+        font-size: 1.35rem;
+    }
+
+    .div-detail-grid-4 {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+
+    .div-list-row {
+        flex-wrap: wrap;
+        padding: 0.65rem 0.75rem;
+    }
+}

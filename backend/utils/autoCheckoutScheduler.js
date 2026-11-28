@@ -152,21 +152,21 @@ const performAutoCheckout = async (isForceCheckout = false) => {
             } checkout process...`
         );
 
-        // For force checkout at end of day (23:59:59), we check TODAY's data
-        const targetDate = new Date();
-        if (isForceCheckout) {
-            // End of day (23:59:59), check today's attendance
-            // No need to adjust date
-        }
-        targetDate.setHours(0, 0, 0, 0);
+        // For force checkout at end of day (23:59:59), query DATEONLY using Jakarta YYYY-MM-DD
+        const nowJakarta = new Date(
+            new Date().toLocaleString("en-US", { timeZone: "Asia/Jakarta" }),
+        );
+        const targetDateStr = `${nowJakarta.getFullYear()}-${String(
+            nowJakarta.getMonth() + 1,
+        ).padStart(2, "0")}-${String(nowJakarta.getDate()).padStart(2, "0")}`;
 
         // Find all attendances where:
-        // - Date is target date (today for auto, yesterday for force)
+        // - Date is target date (today in Asia/Jakarta)
         // - Has check_in_time
         // - Does NOT have check_out_time
         const pendingAttendances = await Attendance.findAll({
             where: {
-                date: targetDate,
+                date: targetDateStr,
                 check_in_time: {
                     [Op.ne]: null,
                 },
@@ -524,8 +524,10 @@ const startLogbookDigestScheduler = () => {
         digestCronJob = cron.schedule(
             cronExpression,
             async () => {
-                console.log("[DigestEmail] Starting daily logbook digest...");
+                console.log("[DigestEmail] Starting daily logbook digest & escalations...");
                 await NotificationService.sendLogbookDigest();
+                await NotificationService.notifyAdminEscalations();
+                await NotificationService.cleanupOldNotifications(30);
             },
             {
                 scheduled: true,

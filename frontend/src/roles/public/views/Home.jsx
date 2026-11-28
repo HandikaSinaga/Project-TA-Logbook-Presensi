@@ -3,132 +3,117 @@ import { Container, Row, Col, Button, Card } from "react-bootstrap";
 import { Link } from "react-router-dom";
 import MainNav from "../../../components/layout/public/MainNav";
 
-/**
- * Landing Page - Logbook & Presensi System
- * Original design - NO references to english-adaptive-learning
- * Created: December 2024
- */
 const Home = () => {
     return (
         <>
             <MainNav />
-            <div className="landing-page">
+            <main className="landing-page">
                 {/* Hero Section */}
-                <section
-                    id="hero"
-                    className="hero-section bg-gd text-white py-5"
-                >
+                <section id="hero" className="hero-section hero-surface">
                     <Container>
-                        <Row className="align-items-center min-vh-50 py-5">
-                            <Col
-                                lg={6}
-                                className="text-center text-lg-start mb-4 mb-lg-0"
-                            >
-                                <h1 className="display-4 fw-bold mb-4">
-                                    Kelola Presensi & Logbook dengan Mudah
+                        <Row className="align-items-center g-4 py-4">
+                            <Col lg={6} className="text-center text-lg-start">
+                                <h1 className="fw-bold mb-3">
+                                    Kelola Presensi &amp; Logbook Tim Secara Terstruktur
                                 </h1>
                                 <p className="lead mb-4">
-                                    Sistem manajemen presensi dan logbook
-                                    berbasis web yang modern, efisien, dan
-                                    terintegrasi. Pantau kehadiran, catat
-                                    aktivitas harian, dan hasilkan laporan
-                                    secara real-time.
+                                    Catat kehadiran berbasis lokasi, dokumentasikan
+                                    aktivitas kerja harian, dan tinjau pengajuan izin
+                                    dalam satu portal untuk karyawan, supervisor, dan admin.
                                 </p>
-                                <div className="d-flex gap-3 justify-content-center justify-content-lg-start">
+                                <div className="hero-actions d-flex gap-3 justify-content-center justify-content-lg-start">
                                     <Link to="/login">
                                         <Button
                                             variant="light"
                                             size="lg"
-                                            className="px-4 rounded-35"
+                                            className="px-4"
                                         >
-                                            <i className="bi bi-box-arrow-in-right me-2"></i>
-                                            Masuk
+                                            <i
+                                                className="bi bi-box-arrow-in-right"
+                                                aria-hidden="true"
+                                            ></i>
+                                            Masuk ke Portal
                                         </Button>
                                     </Link>
                                     <Button
+                                        type="button"
                                         variant="outline-light"
                                         size="lg"
-                                        className="px-4 rounded-35"
+                                        className="px-4"
                                         onClick={() =>
                                             document
-                                                .getElementById("whatis")
+                                                .getElementById("feature")
                                                 ?.scrollIntoView({
                                                     behavior: "smooth",
                                                 })
                                         }
                                     >
-                                        <i className="bi bi-info-circle me-2"></i>
-                                        Pelajari Lebih Lanjut
+                                        Lihat Fitur
                                     </Button>
                                 </div>
                             </Col>
                             <Col lg={6} className="text-center">
-                                {/* Simple geometric SVG - original, no copyright */}
                                 <svg
                                     width="100%"
-                                    height="350"
-                                    viewBox="0 0 500 350"
+                                    height="300"
+                                    viewBox="0 0 500 320"
                                     fill="none"
                                     xmlns="http://www.w3.org/2000/svg"
+                                    aria-hidden="true"
+                                    style={{ maxWidth: "460px" }}
                                 >
                                     <rect
-                                        x="50"
-                                        y="30"
-                                        width="400"
-                                        height="290"
-                                        rx="20"
-                                        fill="white"
-                                        fillOpacity="0.1"
-                                        stroke="white"
-                                        strokeWidth="2"
+                                        x="30"
+                                        y="20"
+                                        width="440"
+                                        height="280"
+                                        rx="16"
+                                        fill="rgba(255,255,255,0.08)"
+                                        stroke="rgba(255,255,255,0.28)"
+                                        strokeWidth="1.5"
                                     />
                                     <rect
-                                        x="80"
-                                        y="70"
-                                        width="110"
-                                        height="80"
+                                        x="60"
+                                        y="56"
+                                        width="115"
+                                        height="76"
                                         rx="10"
-                                        fill="white"
-                                        fillOpacity="0.2"
+                                        fill="rgba(255,255,255,0.16)"
                                     />
                                     <rect
-                                        x="210"
-                                        y="70"
-                                        width="110"
-                                        height="80"
+                                        x="192"
+                                        y="56"
+                                        width="115"
+                                        height="76"
                                         rx="10"
-                                        fill="white"
-                                        fillOpacity="0.2"
+                                        fill="rgba(255,255,255,0.16)"
                                     />
                                     <rect
-                                        x="340"
-                                        y="70"
-                                        width="80"
-                                        height="80"
+                                        x="324"
+                                        y="56"
+                                        width="115"
+                                        height="76"
                                         rx="10"
-                                        fill="white"
-                                        fillOpacity="0.2"
+                                        fill="rgba(255,255,255,0.16)"
                                     />
                                     <rect
-                                        x="80"
-                                        y="170"
-                                        width="340"
-                                        height="120"
+                                        x="60"
+                                        y="152"
+                                        width="379"
+                                        height="116"
                                         rx="10"
-                                        fill="white"
-                                        fillOpacity="0.15"
+                                        fill="rgba(255,255,255,0.12)"
                                     />
                                     <circle
                                         cx="250"
-                                        cy="230"
-                                        r="35"
-                                        fill="white"
-                                        fillOpacity="0.3"
+                                        cy="210"
+                                        r="32"
+                                        fill="rgba(255,255,255,0.22)"
                                     />
                                     <path
-                                        d="M250 210 L250 230 L265 245"
-                                        stroke="white"
-                                        strokeWidth="4"
+                                        d="M250 192 L250 210 L264 222"
+                                        stroke="#FFFFFF"
+                                        strokeWidth="3.5"
                                         strokeLinecap="round"
                                     />
                                 </svg>
@@ -137,103 +122,112 @@ const Home = () => {
                     </Container>
                 </section>
 
-                {/* What Is Section - Benefits Preview */}
-                <section id="whatis" className="py-5">
+                {/* About Section */}
+                <section id="whatis">
                     <Container>
-                        <div className="text-center mb-5">
-                            <h2 className="fw-bold text-blue mb-3">
-                                Apa itu Sistem Presensi & Logbook?
+                        <div
+                            className="text-center mx-auto"
+                            style={{ maxWidth: "760px" }}
+                        >
+                            <h2 className="fw-bold mb-3">
+                                Apa itu Sistem Presensi &amp; Logbook?
                             </h2>
-                            <p className="text-secondary lead">
-                                Solusi digital terpadu untuk manajemen kehadiran
-                                dan dokumentasi aktivitas kerja harian secara
-                                real-time, membantu perusahaan meningkatkan
-                                produktivitas dan transparansi.
+                            <p className="text-secondary lead mb-0">
+                                Platform operasional untuk mencatat kehadiran harian,
+                                memvalidasi lokasi kerja, merekap logbook, dan
+                                mempermudah persetujuan izin antara karyawan,
+                                supervisor, dan admin.
                             </p>
                         </div>
                     </Container>
                 </section>
 
                 {/* Features Section */}
-                <section
-                    id="feature"
-                    className="features-section py-5 bg-light"
-                >
+                <section id="feature" className="features-section">
                     <Container>
                         <div className="text-center mb-5">
-                            <h2 className="fw-bold text-blue mb-3">
-                                Fitur Unggulan
-                            </h2>
-                            <p className="text-secondary">
-                                Solusi lengkap untuk manajemen kehadiran dan
-                                aktivitas karyawan
+                            <h2 className="fw-bold mb-2">Fitur Utama</h2>
+                            <p className="text-secondary mb-0">
+                                Modul operasional untuk kehadiran, dokumentasi, dan pelaporan
                             </p>
                         </div>
                         <Row className="g-4">
-                            <Col md={6} lg={3}>
-                                <Card className="h-100 border-0 shadow-sm hover-lift rounded-35">
+                            <Col sm={6} lg={3}>
+                                <Card className="h-100 hover-lift">
                                     <Card.Body className="text-center p-4">
-                                        <div className="feature-icon mb-3">
-                                            <i className="bi bi-calendar-check fs-1 text-blue"></i>
+                                        <div
+                                            className="feature-icon"
+                                            aria-hidden="true"
+                                        >
+                                            <i className="bi bi-calendar-check"></i>
                                         </div>
-                                        <h5 className="fw-bold mb-3">
+                                        <h3 className="h5 fw-bold mb-2">
                                             Presensi Digital
-                                        </h5>
+                                        </h3>
                                         <p className="text-secondary small mb-0">
-                                            Catat kehadiran secara digital
-                                            dengan mudah dan akurat. Support
-                                            absen masuk, pulang, dan lembur.
+                                            Catat check-in dan check-out dengan
+                                            validasi lokasi kantor serta keterangan
+                                            kerja onsite atau offsite.
                                         </p>
                                     </Card.Body>
                                 </Card>
                             </Col>
-                            <Col md={6} lg={3}>
-                                <Card className="h-100 border-0 shadow-sm hover-lift rounded-35">
+                            <Col sm={6} lg={3}>
+                                <Card className="h-100 hover-lift">
                                     <Card.Body className="text-center p-4">
-                                        <div className="feature-icon mb-3">
-                                            <i className="bi bi-journal-text fs-1 text-blue"></i>
+                                        <div
+                                            className="feature-icon"
+                                            aria-hidden="true"
+                                        >
+                                            <i className="bi bi-journal-text"></i>
                                         </div>
-                                        <h5 className="fw-bold mb-3">
+                                        <h3 className="h5 fw-bold mb-2">
                                             Logbook Harian
-                                        </h5>
+                                        </h3>
                                         <p className="text-secondary small mb-0">
-                                            Dokumentasikan aktivitas kerja
-                                            harian dengan sistematis. Mudah
-                                            diakses dan dilaporkan.
+                                            Catat aktivitas kerja harian lengkap
+                                            dengan alur tinjauan dan persetujuan
+                                            oleh supervisor divisi.
                                         </p>
                                     </Card.Body>
                                 </Card>
                             </Col>
-                            <Col md={6} lg={3}>
-                                <Card className="h-100 border-0 shadow-sm hover-lift rounded-35">
+                            <Col sm={6} lg={3}>
+                                <Card className="h-100 hover-lift">
                                     <Card.Body className="text-center p-4">
-                                        <div className="feature-icon mb-3">
-                                            <i className="bi bi-graph-up fs-1 text-blue"></i>
+                                        <div
+                                            className="feature-icon"
+                                            aria-hidden="true"
+                                        >
+                                            <i className="bi bi-calendar-week"></i>
                                         </div>
-                                        <h5 className="fw-bold mb-3">
-                                            Dashboard Real-time
-                                        </h5>
+                                        <h3 className="h5 fw-bold mb-2">
+                                            Kalender &amp; Izin
+                                        </h3>
                                         <p className="text-secondary small mb-0">
-                                            Pantau data presensi dan logbook
-                                            secara real-time dengan visualisasi
-                                            yang informatif.
+                                            Pantau jadwal hari kerja, hari libur,
+                                            serta status pengajuan cuti dan izin
+                                            dalam tampilan kalender.
                                         </p>
                                     </Card.Body>
                                 </Card>
                             </Col>
-                            <Col md={6} lg={3}>
-                                <Card className="h-100 border-0 shadow-sm hover-lift rounded-35">
+                            <Col sm={6} lg={3}>
+                                <Card className="h-100 hover-lift">
                                     <Card.Body className="text-center p-4">
-                                        <div className="feature-icon mb-3">
-                                            <i className="bi bi-file-earmark-bar-graph fs-1 text-blue"></i>
+                                        <div
+                                            className="feature-icon"
+                                            aria-hidden="true"
+                                        >
+                                            <i className="bi bi-file-earmark-bar-graph"></i>
                                         </div>
-                                        <h5 className="fw-bold mb-3">
-                                            Laporan Otomatis
-                                        </h5>
+                                        <h3 className="h5 fw-bold mb-2">
+                                            Laporan Terpusat
+                                        </h3>
                                         <p className="text-secondary small mb-0">
-                                            Generate laporan presensi dan
-                                            aktivitas dengan satu klik. Export
-                                            ke PDF atau Excel.
+                                            Saring data per periode, divisi, atau
+                                            karyawan lalu ekspor rekap kehadiran
+                                            untuk evaluasi rutin.
                                         </p>
                                     </Card.Body>
                                 </Card>
@@ -243,233 +237,126 @@ const Home = () => {
                 </section>
 
                 {/* Benefits Section */}
-                <section id="youget" className="benefits-section py-5">
+                <section id="youget" className="benefits-section">
                     <Container>
-                        <Row className="align-items-center">
-                            <Col lg={6} className="mb-4 mb-lg-0">
-                                <h2 className="fw-bold text-blue mb-4">
-                                    Mengapa Pilih Sistem Kami?
+                        <Row className="align-items-center g-4">
+                            <Col lg={7}>
+                                <h2 className="fw-bold mb-4">
+                                    Alur Kerja Jelas untuk Setiap Peran
                                 </h2>
-                                <div className="benefits-list">
-                                    <div className="benefit-item d-flex align-items-start mb-3">
-                                        <i className="bi bi-check-circle-fill text-success fs-5 me-3 mt-1 flex-shrink-0"></i>
+                                <div className="d-flex flex-column gap-3">
+                                    <div className="d-flex align-items-start gap-3">
+                                        <span
+                                            className="stat-icon-chip chip-success"
+                                            aria-hidden="true"
+                                        >
+                                            <i className="bi bi-person-check"></i>
+                                        </span>
                                         <div>
-                                            <h6 className="fw-bold mb-1">
-                                                Mudah Digunakan
-                                            </h6>
+                                            <h3 className="h6 fw-bold mb-1">
+                                                Karyawan
+                                            </h3>
                                             <p className="text-secondary small mb-0">
-                                                Interface intuitif yang dapat
-                                                digunakan oleh semua level
-                                                karyawan tanpa training khusus.
+                                                Check-in/out cepat, isi logbook harian,
+                                                ajukan izin, dan cek riwayat pribadi
+                                                dari desktop maupun ponsel.
                                             </p>
                                         </div>
                                     </div>
-                                    <div className="benefit-item d-flex align-items-start mb-3">
-                                        <i className="bi bi-check-circle-fill text-success fs-5 me-3 mt-1 flex-shrink-0"></i>
+                                    <div className="d-flex align-items-start gap-3">
+                                        <span
+                                            className="stat-icon-chip"
+                                            aria-hidden="true"
+                                        >
+                                            <i className="bi bi-people"></i>
+                                        </span>
                                         <div>
-                                            <h6 className="fw-bold mb-1">
-                                                Data Terpusat & Aman
-                                            </h6>
+                                            <h3 className="h6 fw-bold mb-1">
+                                                Supervisor
+                                            </h3>
                                             <p className="text-secondary small mb-0">
-                                                Semua data tersimpan aman di
-                                                server terpusat dengan enkripsi
-                                                dan backup otomatis.
+                                                Pantau kehadiran anggota divisi, setujui
+                                                atau tolak pengajuan izin dan logbook,
+                                                serta tinjau kalender kerja tim.
                                             </p>
                                         </div>
                                     </div>
-                                    <div className="benefit-item d-flex align-items-start mb-3">
-                                        <i className="bi bi-check-circle-fill text-success fs-5 me-3 mt-1 flex-shrink-0"></i>
+                                    <div className="d-flex align-items-start gap-3">
+                                        <span
+                                            className="stat-icon-chip"
+                                            aria-hidden="true"
+                                        >
+                                            <i className="bi bi-sliders"></i>
+                                        </span>
                                         <div>
-                                            <h6 className="fw-bold mb-1">
-                                                Akses Multi-Platform
-                                            </h6>
+                                            <h3 className="h6 fw-bold mb-1">
+                                                Administrator
+                                            </h3>
                                             <p className="text-secondary small mb-0">
-                                                Akses dari desktop, tablet, atau
-                                                smartphone. Bekerja dengan semua
-                                                browser modern.
-                                            </p>
-                                        </div>
-                                    </div>
-                                    <div className="benefit-item d-flex align-items-start mb-3">
-                                        <i className="bi bi-check-circle-fill text-success fs-5 me-3 mt-1 flex-shrink-0"></i>
-                                        <div>
-                                            <h6 className="fw-bold mb-1">
-                                                Laporan Komprehensif
-                                            </h6>
-                                            <p className="text-secondary small mb-0">
-                                                Berbagai template laporan siap
-                                                pakai untuk kebutuhan monitoring
-                                                dan evaluasi.
-                                            </p>
-                                        </div>
-                                    </div>
-                                    <div className="benefit-item d-flex align-items-start">
-                                        <i className="bi bi-check-circle-fill text-success fs-5 me-3 mt-1 flex-shrink-0"></i>
-                                        <div>
-                                            <h6 className="fw-bold mb-1">
-                                                Dukungan Teknis
-                                            </h6>
-                                            <p className="text-secondary small mb-0">
-                                                Tim support siap membantu
-                                                mengatasi kendala teknis yang
-                                                Anda hadapi.
+                                                Kelola akun pengguna, divisi, lokasi
+                                                kantor, hari libur, aturan jam kerja,
+                                                dan laporan menyeluruh.
                                             </p>
                                         </div>
                                     </div>
                                 </div>
                             </Col>
-                            <Col lg={6} className="text-center">
-                                {/* Simple geometric illustration */}
-                                <svg
-                                    width="100%"
-                                    height="350"
-                                    viewBox="0 0 500 350"
-                                    fill="none"
-                                    xmlns="http://www.w3.org/2000/svg"
-                                >
-                                    <circle
-                                        cx="250"
-                                        cy="175"
-                                        r="130"
-                                        fill="#0090FF"
-                                        fillOpacity="0.08"
-                                    />
-                                    <circle
-                                        cx="250"
-                                        cy="175"
-                                        r="90"
-                                        fill="#0090FF"
-                                        fillOpacity="0.12"
-                                    />
-                                    <circle
-                                        cx="250"
-                                        cy="175"
-                                        r="50"
-                                        fill="#0090FF"
-                                        fillOpacity="0.18"
-                                    />
-                                    <rect
-                                        x="210"
-                                        y="135"
-                                        width="80"
-                                        height="80"
-                                        rx="8"
-                                        fill="#0090FF"
-                                        fillOpacity="0.25"
-                                    />
-                                    <path
-                                        d="M225 175 L240 190 L275 155"
-                                        stroke="#0090FF"
-                                        strokeWidth="5"
-                                        strokeLinecap="round"
-                                        strokeLinejoin="round"
-                                    />
-                                </svg>
+                            <Col lg={5}>
+                                <Card className="p-4">
+                                    <h3 className="h5 fw-bold mb-2">
+                                        Siap Menggunakan Portal?
+                                    </h3>
+                                    <p className="text-secondary small mb-4">
+                                        Masuk menggunakan akun yang telah
+                                        didaftarkan oleh administrator instansi Anda.
+                                    </p>
+                                    <Link to="/login" className="w-100">
+                                        <Button
+                                            variant="primary"
+                                            size="lg"
+                                            className="w-100"
+                                        >
+                                            Masuk Sekarang
+                                        </Button>
+                                    </Link>
+                                </Card>
                             </Col>
                         </Row>
                     </Container>
                 </section>
+            </main>
 
-                {/* CTA Section */}
-                <section className="cta-section bg-blue text-white py-5">
-                    <Container>
-                        <div className="text-center py-4">
-                            <h2 className="fw-bold mb-3">
-                                Siap Untuk Memulai?
-                            </h2>
-                            <p className="lead mb-4">
-                                Bergabunglah dengan ratusan perusahaan yang
-                                telah meningkatkan efisiensi manajemen kehadiran
-                                mereka.
+            <footer className="landing-footer py-4">
+                <Container>
+                    <Row className="align-items-center g-2">
+                        <Col md={7} className="text-center text-md-start">
+                            <p className="mb-1 small">
+                                &copy; {new Date().getFullYear()} Sistem Presensi
+                                &amp; Logbook.
                             </p>
-                            <div className="d-flex gap-3 justify-content-center flex-wrap">
-                                <Link to="/login">
-                                    <Button
-                                        variant="light"
-                                        size="lg"
-                                        className="px-5 rounded-35"
-                                    >
-                                        Masuk Sekarang
-                                    </Button>
-                                </Link>
-                                <Button
-                                    variant="outline-light"
-                                    size="lg"
-                                    className="px-5 rounded-35"
-                                    onClick={() =>
-                                        window.scrollTo({
-                                            top: document.body.scrollHeight,
-                                            behavior: "smooth",
-                                        })
-                                    }
-                                >
-                                    Hubungi Kami
-                                </Button>
-                            </div>
-                        </div>
-                    </Container>
-                </section>
-
-                {/* Footer */}
-                <footer className="bg-dark text-white py-4">
-                    <Container>
-                        <Row>
-                            <Col
-                                md={6}
-                                className="text-center text-md-start mb-2 mb-md-0"
-                            >
-                                <p className="mb-0">
-                                    &copy; 2024 Logbook Presensi. Hak Cipta
-                                    Dilindungi.
-                                </p>
-                            </Col>
-                            <Col md={6} className="text-center text-md-end">
-                                <a
-                                    href="#whatis"
-                                    className="text-white text-decoration-none me-3"
-                                    onClick={(e) => {
-                                        e.preventDefault();
-                                        document
-                                            .getElementById("whatis")
-                                            ?.scrollIntoView({
-                                                behavior: "smooth",
-                                            });
-                                    }}
-                                >
-                                    Tentang
-                                </a>
-                                <a
-                                    href="#feature"
-                                    className="text-white text-decoration-none me-3"
-                                    onClick={(e) => {
-                                        e.preventDefault();
-                                        document
-                                            .getElementById("feature")
-                                            ?.scrollIntoView({
-                                                behavior: "smooth",
-                                            });
-                                    }}
-                                >
-                                    Bantuan
-                                </a>
-                                <a
-                                    href="#hero"
-                                    className="text-white text-decoration-none"
-                                    onClick={(e) => {
-                                        e.preventDefault();
-                                        window.scrollTo({
-                                            top: 0,
-                                            behavior: "smooth",
-                                        });
-                                    }}
-                                >
-                                    Kontak
-                                </a>
-                            </Col>
-                        </Row>
-                    </Container>
-                </footer>
-            </div>
+                            <p className="mb-0 small opacity-75">
+                                <i
+                                    className="bi bi-code-slash me-1"
+                                    aria-hidden="true"
+                                />
+                                Dikembangkan oleh{" "}
+                                <strong className="fw-semibold">
+                                    Handika Juan Putra Sinaga
+                                </strong>
+                            </p>
+                        </Col>
+                        <Col md={5} className="text-center text-md-end small">
+                            <a href="#whatis" className="me-3">
+                                Tentang
+                            </a>
+                            <a href="#feature" className="me-3">
+                                Fitur
+                            </a>
+                            <a href="#youget">Peran</a>
+                        </Col>
+                    </Row>
+                </Container>
+            </footer>
         </>
     );
 };

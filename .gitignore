@@ -63,6 +63,8 @@ lerna-debug.log*
 !/backend/public/uploads/.gitkeep
 /uploads/
 /storage/
+/backend/storage/
+*.sql.gz
 
 # ==========================================
 # IDE & Editors

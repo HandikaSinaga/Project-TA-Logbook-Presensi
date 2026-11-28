@@ -1,18 +1,10 @@
 import { useState, useCallback } from "react";
-import { Modal, Button } from "react-bootstrap";
 import Cropper from "react-easy-crop";
 import toast from "react-hot-toast";
+import AppModal from "./AppModal";
 
 /**
- * ImageCropModal Component
- *
- * Best practice image crop component for profile photos:
- * - Circular crop for profile avatars
- * - Auto-centers image
- * - Maintains aspect ratio
- * - Outputs optimized blob for upload
- * - Max file size validation (2MB default)
- * - Supported formats: JPG, PNG, WebP
+ * ImageCropModal — Modal crop foto profil responsif dengan AppModal.
  */
 const ImageCropModal = ({
     show,
@@ -27,16 +19,8 @@ const ImageCropModal = ({
     const [croppedAreaPixels, setCroppedAreaPixels] = useState(null);
     const [loading, setLoading] = useState(false);
 
-    const onCropChange = (crop) => {
-        setCrop(crop);
-    };
-
-    const onZoomChange = (zoom) => {
-        setZoom(zoom);
-    };
-
-    const onCropAreaChange = useCallback((croppedArea, croppedAreaPixels) => {
-        setCroppedAreaPixels(croppedAreaPixels);
+    const onCropAreaChange = useCallback((_, pixels) => {
+        setCroppedAreaPixels(pixels);
     }, []);
 
     const createImage = (url) =>
@@ -48,12 +32,11 @@ const ImageCropModal = ({
             image.src = url;
         });
 
-    const getCroppedImg = async (imageSrc, pixelCrop) => {
-        const image = await createImage(imageSrc);
+    const getCroppedImg = async (src, pixelCrop) => {
+        const image = await createImage(src);
         const canvas = document.createElement("canvas");
         const ctx = canvas.getContext("2d");
 
-        // Set canvas size to cropped area
         canvas.width = pixelCrop.width;
         canvas.height = pixelCrop.height;
 
@@ -66,37 +49,30 @@ const ImageCropModal = ({
             0,
             0,
             pixelCrop.width,
-            pixelCrop.height
+            pixelCrop.height,
         );
 
         return new Promise((resolve) => {
-            canvas.toBlob(
-                (blob) => {
-                    resolve(blob);
-                },
-                "image/jpeg",
-                0.95
-            );
+            canvas.toBlob((blob) => resolve(blob), "image/jpeg", 0.92);
         });
     };
 
     const handleSave = async () => {
+        if (!croppedAreaPixels) return;
         try {
             setLoading(true);
             const croppedImageBlob = await getCroppedImg(
                 imageSrc,
-                croppedAreaPixels
+                croppedAreaPixels,
             );
 
-            // Validate file size
             if (croppedImageBlob.size > maxFileSize) {
                 toast.error(
-                    `Ukuran file maksimal ${maxFileSize / (1024 * 1024)}MB`
+                    `Ukuran file maksimal ${maxFileSize / (1024 * 1024)}MB`,
                 );
                 return;
             }
 
-            // Convert blob to File object
             const file = new File([croppedImageBlob], "avatar.jpg", {
                 type: "image/jpeg",
             });
@@ -112,81 +88,103 @@ const ImageCropModal = ({
     };
 
     const handleCancel = () => {
+        if (loading) return;
         setCrop({ x: 0, y: 0 });
         setZoom(1);
         onHide();
     };
 
     return (
-        <Modal show={show} onHide={handleCancel} size="lg" centered>
-            <Modal.Header closeButton>
-                <Modal.Title>Crop Foto Profil</Modal.Title>
-            </Modal.Header>
-            <Modal.Body>
-                <div style={{ position: "relative", height: 400 }}>
-                    <Cropper
-                        image={imageSrc}
-                        crop={crop}
-                        zoom={zoom}
-                        aspect={aspectRatio}
-                        cropShape="round"
-                        showGrid={false}
-                        onCropChange={onCropChange}
-                        onZoomChange={onZoomChange}
-                        onCropComplete={onCropAreaChange}
-                    />
-                </div>
-                <div className="mt-3">
-                    <label htmlFor="zoom" className="form-label">
-                        <i className="bi bi-zoom-in me-2"></i>
-                        Zoom
+        <AppModal
+            show={show}
+            onClose={handleCancel}
+            title="Crop Foto Profil"
+            subtitle={`Seret posisi & atur zoom · Maks. ${maxFileSize / (1024 * 1024)}MB`}
+            icon="bi-crop"
+            tone="primary"
+            size="lg"
+            staticBackdrop
+            preventClose={loading}
+            footer={
+                <>
+                    <button
+                        type="button"
+                        className="btn btn-outline-secondary btn-compact-mobile"
+                        onClick={handleCancel}
+                        disabled={loading}
+                    >
+                        Batal
+                    </button>
+                    <button
+                        type="button"
+                        className="btn btn-primary btn-compact-mobile"
+                        onClick={handleSave}
+                        disabled={loading || !croppedAreaPixels}
+                    >
+                        {loading ? (
+                            <>
+                                <span
+                                    className="spinner-border spinner-border-sm"
+                                    role="status"
+                                    aria-hidden="true"
+                                />
+                                Memproses...
+                            </>
+                        ) : (
+                            <>
+                                <i className="bi bi-check-lg" aria-hidden="true" />
+                                Simpan Foto
+                            </>
+                        )}
+                    </button>
+                </>
+            }
+        >
+            <div
+                className="position-relative rounded-3 overflow-hidden border"
+                style={{
+                    height: "min(360px, 48dvh)",
+                    backgroundColor: "#0b1220",
+                }}
+            >
+                <Cropper
+                    image={imageSrc}
+                    crop={crop}
+                    zoom={Number(zoom)}
+                    aspect={aspectRatio}
+                    cropShape="round"
+                    showGrid={false}
+                    onCropChange={setCrop}
+                    onZoomChange={setZoom}
+                    onCropComplete={onCropAreaChange}
+                />
+            </div>
+
+            <div className="mt-3">
+                <div className="d-flex justify-content-between align-items-center mb-1">
+                    <label htmlFor="avatar-crop-zoom" className="form-label mb-0">
+                        <i
+                            className="bi bi-zoom-in me-1 text-primary"
+                            aria-hidden="true"
+                        />
+                        Perbesar (Zoom)
                     </label>
-                    <input
-                        type="range"
-                        id="zoom"
-                        className="form-range"
-                        min={1}
-                        max={3}
-                        step={0.1}
-                        value={zoom}
-                        onChange={(e) => setZoom(e.target.value)}
-                    />
+                    <span className="badge bg-primary bg-opacity-10 text-primary">
+                        {Number(zoom).toFixed(1)}x
+                    </span>
                 </div>
-                <div className="alert alert-info mt-3 mb-0">
-                    <i className="bi bi-info-circle me-2"></i>
-                    <small>
-                        Seret gambar untuk mengatur posisi, gunakan slider untuk
-                        zoom. Ukuran maksimal {maxFileSize / (1024 * 1024)}MB.
-                    </small>
-                </div>
-            </Modal.Body>
-            <Modal.Footer>
-                <Button
-                    variant="outline-secondary"
-                    onClick={handleCancel}
-                    disabled={loading}
-                >
-                    Batal
-                </Button>
-                <Button
-                    variant="primary"
-                    onClick={handleSave}
-                    disabled={loading}
-                >
-                    {loading ? (
-                        <>
-                            <span className="spinner-border spinner-border-sm me-2" />
-                            Memproses...
-                        </>
-                    ) : (
-                        <>
-                            <i className="bi bi-check-lg me-2"></i>
-                            Simpan
-                        </>
-                    )}
-                </Button>
-            </Modal.Footer>
-        </Modal>
+                <input
+                    type="range"
+                    id="avatar-crop-zoom"
+                    className="form-range"
+                    min={1}
+                    max={3}
+                    step={0.1}
+                    value={zoom}
+                    onChange={(e) => setZoom(Number(e.target.value))}
+                />
+            </div>
+        </AppModal>
     );
 };
 

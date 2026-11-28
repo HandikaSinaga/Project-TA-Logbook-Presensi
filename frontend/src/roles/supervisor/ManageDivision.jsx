@@ -1,819 +1,591 @@
-import { useState, useEffect } from "react";
+import { useState, useEffect, useCallback, useMemo } from "react";
+import { Link } from "react-router-dom";
+import { Row, Col, Spinner, Alert } from "react-bootstrap";
+import toast from "react-hot-toast";
 import axiosInstance from "../../utils/axiosInstance";
 import { getAvatarUrl } from "../../utils/Constant";
-import toast from "react-hot-toast";
+import { getAttendanceTodayMeta } from "../../utils/dailyStatusHelper";
 import MemberDetailModal from "../../components/MemberDetailModal";
-import {
-    Card,
-    Row,
-    Col,
-    Form,
-    InputGroup,
-    Button,
-    Badge,
-    Spinner,
-} from "react-bootstrap";
+import ConfirmModal from "../../components/common/ConfirmModal";
+import "../../assets/styles/Division.css";
 
 const ManageDivision = () => {
     const [loading, setLoading] = useState(true);
+    const [error, setError] = useState(null);
     const [division, setDivision] = useState(null);
-    const [currentUser, setCurrentUser] = useState(null);
-    const [supervisedUsers, setSupervisedUsers] = useState([]);
+    const [members, setMembers] = useState([]);
     const [availableUsers, setAvailableUsers] = useState([]);
-    const [selectedSupervisedUser, setSelectedSupervisedUser] = useState(null);
-    const [selectedAvailableUser, setSelectedAvailableUser] = useState(null);
-    const [searchSupervised, setSearchSupervised] = useState("");
-    const [searchAvailable, setSearchAvailable] = useState("");
-    const [showRemoveModal, setShowRemoveModal] = useState(false);
-    const [showAddModal, setShowAddModal] = useState(false);
-    const [showDetailModal, setShowDetailModal] = useState(false);
-    const [userToRemove, setUserToRemove] = useState(null);
-    const [userToAdd, setUserToAdd] = useState(null);
-    const [detailUser, setDetailUser] = useState(null);
     const [stats, setStats] = useState({
         totalMembers: 0,
-        totalPresent: 0,
-        totalLeave: 0,
+        presentToday: 0,
+        leaveToday: 0,
     });
 
-    useEffect(() => {
-        fetchCurrentUser();
-        fetchDivisionData();
-    }, []);
+    const [searchMembers, setSearchMembers] = useState("");
+    const [searchAvailable, setSearchAvailable] = useState("");
+    const [submitting, setSubmitting] = useState(false);
 
-    const fetchCurrentUser = async () => {
-        try {
-            const res = await axiosInstance.get("/supervisor/profile");
-            setCurrentUser(res.data.data || res.data);
-        } catch (error) {
-            console.error("Error fetching current user:", error);
-        }
-    };
+    const [userToAdd, setUserToAdd] = useState(null);
+    const [userToRemove, setUserToRemove] = useState(null);
+    const [detailUser, setDetailUser] = useState(null);
+    const [showDetailModal, setShowDetailModal] = useState(false);
 
-    const fetchDivisionData = async () => {
+    const fetchData = useCallback(async () => {
         try {
             setLoading(true);
-            const [divisionRes, supervisedRes, availableRes] =
-                await Promise.all([
-                    axiosInstance.get("/supervisor/division"),
-                    axiosInstance.get("/supervisor/division/members"),
-                    axiosInstance.get("/supervisor/division/available-users"),
-                ]);
+            setError(null);
+            const [divisionRes, membersRes, availableRes] = await Promise.all([
+                axiosInstance.get("/supervisor/division"),
+                axiosInstance.get("/supervisor/division/members"),
+                axiosInstance.get("/supervisor/division/available-users"),
+            ]);
 
-            setDivision(divisionRes.data.data || divisionRes.data);
-            setSupervisedUsers(
-                supervisedRes.data.data || supervisedRes.data || [],
-            );
-            setAvailableUsers(
-                availableRes.data.data || availableRes.data || [],
-            );
-            calculateStats(supervisedRes.data.data || supervisedRes.data || []);
-        } catch (error) {
-            console.error("Error fetching division data:", error);
-            toast.error("Gagal memuat data divisi");
+            const divObj = divisionRes.data?.division || null;
+            const memberList = membersRes.data?.data || [];
+            const availList = availableRes.data?.data || [];
+            const liveStats = membersRes.data?.stats || {
+                totalMembers: memberList.length,
+                presentToday: memberList.filter(
+                    (u) => u.today_status === "present" || u.today_status === "late",
+                ).length,
+                leaveToday: memberList.filter((u) => u.today_status === "leave").length,
+            };
+
+            setDivision(divObj);
+            setMembers(memberList);
+            setAvailableUsers(availList);
+            setStats(liveStats);
+        } catch (err) {
+            const msg =
+                err.response?.data?.message || "Gagal memuat data kelola divisi";
+            setError(msg);
+            toast.error(msg);
         } finally {
             setLoading(false);
         }
-    };
+    }, []);
 
-    const calculateStats = (users) => {
-        setStats({
-            totalMembers: users.length,
-            totalPresent: users.filter((u) => u.status === "present").length,
-            totalLeave: users.filter((u) => u.status === "leave").length,
-        });
-    };
+    useEffect(() => {
+        fetchData();
+    }, [fetchData]);
 
-    const handleAssignUser = async () => {
-        if (!userToAdd) {
-            toast.error("Pilih user yang akan ditambahkan");
-            return;
-        }
-
+    const handleConfirmAdd = async () => {
+        if (!userToAdd) return;
         try {
+            setSubmitting(true);
             await axiosInstance.post("/supervisor/division/assign", {
                 user_id: userToAdd.id,
             });
             toast.success(`${userToAdd.name} berhasil ditambahkan ke divisi`);
             setUserToAdd(null);
-            setSelectedAvailableUser(null);
-            setShowAddModal(false);
-            fetchDivisionData();
-        } catch (error) {
-            console.error("Error assigning user:", error);
+            fetchData();
+        } catch (err) {
             toast.error(
-                error.response?.data?.message || "Gagal menambahkan user",
+                err.response?.data?.message || "Gagal menambahkan anggota",
             );
+        } finally {
+            setSubmitting(false);
         }
     };
 
-    const openAddModal = () => {
-        if (!selectedAvailableUser) {
-            toast.error("Pilih user yang akan ditambahkan");
-            return;
-        }
-        setUserToAdd(selectedAvailableUser);
-        setShowAddModal(true);
-    };
-
-    const handleRemoveUser = async () => {
-        if (!userToRemove) {
-            toast.error("Pilih user yang akan dihapus");
-            return;
-        }
-
+    const handleConfirmRemove = async () => {
+        if (!userToRemove) return;
         try {
+            setSubmitting(true);
             await axiosInstance.post("/supervisor/division/remove", {
                 user_id: userToRemove.id,
             });
-            toast.success(`${userToRemove.name} berhasil dihapus dari divisi`);
+            toast.success(`${userToRemove.name} berhasil dikeluarkan dari divisi`);
             setUserToRemove(null);
-            setSelectedSupervisedUser(null);
-            setShowRemoveModal(false);
-            fetchDivisionData();
-        } catch (error) {
-            console.error("Error removing user:", error);
+            fetchData();
+        } catch (err) {
             toast.error(
-                error.response?.data?.message || "Gagal menghapus user",
+                err.response?.data?.message || "Gagal mengeluarkan anggota",
             );
+        } finally {
+            setSubmitting(false);
         }
     };
 
-    const openRemoveModal = () => {
-        if (!selectedSupervisedUser) {
-            toast.error("Pilih user yang akan dihapus");
-            return;
-        }
-        // Cegah supervisor menghapus dirinya sendiri
-        if (currentUser && selectedSupervisedUser.id === currentUser.id) {
-            toast.error("Anda tidak dapat menghapus diri sendiri dari divisi");
-            return;
-        }
-        setUserToRemove(selectedSupervisedUser);
-        setShowRemoveModal(true);
-    };
+    const filteredMembers = useMemo(() => {
+        const q = searchMembers.trim().toLowerCase();
+        if (!q) return members;
+        return members.filter(
+            (u) =>
+                u.name?.toLowerCase().includes(q) ||
+                u.email?.toLowerCase().includes(q) ||
+                u.position?.toLowerCase().includes(q) ||
+                u.nip?.toLowerCase().includes(q),
+        );
+    }, [members, searchMembers]);
 
-    const openDetailModal = (user) => {
-        setDetailUser(user);
-        setShowDetailModal(true);
-    };
-
-    const filteredSupervisedUsers = supervisedUsers.filter((user) =>
-        user.name.toLowerCase().includes(searchSupervised.toLowerCase()),
-    );
-
-    const filteredAvailableUsers = availableUsers.filter((user) =>
-        user.name.toLowerCase().includes(searchAvailable.toLowerCase()),
-    );
+    const filteredAvailable = useMemo(() => {
+        const q = searchAvailable.trim().toLowerCase();
+        if (!q) return availableUsers;
+        return availableUsers.filter(
+            (u) =>
+                u.name?.toLowerCase().includes(q) ||
+                u.email?.toLowerCase().includes(q) ||
+                u.position?.toLowerCase().includes(q) ||
+                u.nip?.toLowerCase().includes(q),
+        );
+    }, [availableUsers, searchAvailable]);
 
     if (loading) {
         return (
-            <div
-                className="d-flex justify-content-center align-items-center"
-                style={{ minHeight: "400px" }}
-            >
+            <div className="div-page text-center py-5">
                 <Spinner animation="border" variant="primary" />
+                <p className="text-muted small mt-2 mb-0">
+                    Memuat data keanggotaan divisi...
+                </p>
             </div>
         );
     }
 
     return (
-        <div className="manage-division p-4">
-            <div className="mb-4">
-                <h2>Kelola Divisi</h2>
-                {division && (
-                    <p className="text-muted">
-                        <i className="bi bi-building me-2"></i>
-                        {division.name}
+        <div className="div-page">
+            {/* Page Header */}
+            <div className="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
+                <div>
+                    <h4 className="fw-bold mb-1">
+                        <i
+                            className="bi bi-people-fill text-primary me-2"
+                            aria-hidden="true"
+                        />
+                        Kelola Anggota Divisi
+                    </h4>
+                    <p className="text-muted small mb-0">
+                        {division
+                            ? `${division.name}${
+                                  division.periode
+                                      ? ` • Periode ${division.periode}`
+                                      : ""
+                              }`
+                            : "Tambahkan atau keluarkan anggota yang berada di bawah pengawasan Anda"}
                     </p>
-                )}
+                </div>
+                <Link
+                    to="/supervisor/division"
+                    className="btn btn-sm btn-outline-secondary"
+                >
+                    <i className="bi bi-arrow-left me-1" aria-hidden="true" />
+                    Kembali ke Direktori
+                </Link>
             </div>
 
-            {/* Stats Cards */}
-            <Row className="mb-4">
-                <Col md={4}>
-                    <Card
-                        className="border-0 shadow-sm"
-                        style={{
-                            background:
-                                "linear-gradient(135deg, #667eea 0%, #764ba2 100%)",
-                            color: "white",
-                        }}
-                    >
-                        <Card.Body>
-                            <div className="d-flex align-items-center justify-content-between">
+            {error && (
+                <Alert variant="danger" className="mb-3">
+                    <i
+                        className="bi bi-exclamation-triangle-fill me-2"
+                        aria-hidden="true"
+                    />
+                    {error}
+                </Alert>
+            )}
+
+            {!division ? (
+                <div className="div-surface text-center p-5">
+                    <i
+                        className="bi bi-diagram-3 fs-1 text-primary opacity-75 d-block mb-3"
+                        aria-hidden="true"
+                    />
+                    <h5 className="fw-bold mb-2">Belum Ditugaskan ke Divisi</h5>
+                    <p className="text-muted small mx-auto mb-0" style={{ maxWidth: "460px" }}>
+                        Anda belum memimpin divisi mana pun. Hubungi administrator untuk
+                        penempatan divisi sebelum mengelola anggota.
+                    </p>
+                </div>
+            ) : (
+                <>
+                    {/* Live KPI Cards */}
+                    <Row className="g-3 mb-4">
+                        <Col xs={6} lg={3}>
+                            <div className="div-kpi-card">
                                 <div>
-                                    <p className="mb-1 opacity-75">
+                                    <div className="text-muted small fw-medium">
                                         Total Anggota
-                                    </p>
-                                    <h2 className="mb-0">
+                                    </div>
+                                    <div className="fs-4 fw-bold text-primary div-tabular">
                                         {stats.totalMembers}
-                                    </h2>
+                                    </div>
+                                    <div className="text-muted small">Aktif di divisi</div>
                                 </div>
-                                <div style={{ fontSize: "2.5rem" }}>👥</div>
+                                <span
+                                    className="div-kpi-icon"
+                                    style={{
+                                        backgroundColor: "var(--primary-soft)",
+                                        color: "var(--primary-soft-text)",
+                                    }}
+                                    aria-hidden="true"
+                                >
+                                    <i className="bi bi-people-fill" />
+                                </span>
                             </div>
-                        </Card.Body>
-                    </Card>
-                </Col>
-                <Col md={4}>
-                    <Card
-                        className="border-0 shadow-sm"
-                        style={{
-                            background:
-                                "linear-gradient(135deg, #f093fb 0%, #f5576c 100%)",
-                            color: "white",
-                        }}
-                    >
-                        <Card.Body>
-                            <div className="d-flex align-items-center justify-content-between">
+                        </Col>
+
+                        <Col xs={6} lg={3}>
+                            <div className="div-kpi-card">
                                 <div>
-                                    <p className="mb-1 opacity-75">
+                                    <div className="text-muted small fw-medium">
                                         Hadir Hari Ini
-                                    </p>
-                                    <h2 className="mb-0">
-                                        {stats.totalPresent}
-                                    </h2>
+                                    </div>
+                                    <div className="fs-4 fw-bold text-success div-tabular">
+                                        {stats.presentToday}
+                                    </div>
+                                    <div className="text-muted small">
+                                        {stats.lateToday > 0
+                                            ? `${stats.lateToday} terlambat`
+                                            : "Sudah presensi"}
+                                    </div>
                                 </div>
-                                <div style={{ fontSize: "2.5rem" }}>✅</div>
+                                <span
+                                    className="div-kpi-icon"
+                                    style={{
+                                        backgroundColor: "var(--success-soft)",
+                                        color: "var(--success-soft-text)",
+                                    }}
+                                    aria-hidden="true"
+                                >
+                                    <i className="bi bi-calendar-check-fill" />
+                                </span>
                             </div>
-                        </Card.Body>
-                    </Card>
-                </Col>
-                <Col md={4}>
-                    <Card
-                        className="border-0 shadow-sm"
-                        style={{
-                            background:
-                                "linear-gradient(135deg, #4facfe 0%, #00f2fe 100%)",
-                            color: "white",
-                        }}
-                    >
-                        <Card.Body>
-                            <div className="d-flex align-items-center justify-content-between">
+                        </Col>
+
+                        <Col xs={6} lg={3}>
+                            <div className="div-kpi-card">
                                 <div>
-                                    <p className="mb-1 opacity-75">
+                                    <div className="text-muted small fw-medium">
                                         Izin Hari Ini
-                                    </p>
-                                    <h2 className="mb-0">{stats.totalLeave}</h2>
-                                </div>
-                                <div style={{ fontSize: "2.5rem" }}>📋</div>
-                            </div>
-                        </Card.Body>
-                    </Card>
-                </Col>
-            </Row>
-
-            {/* User Management */}
-            <Row>
-                {/* Supervised Users */}
-                <Col md={6}>
-                    <Card className="border-0 shadow-sm h-100">
-                        <Card.Body>
-                            <div className="d-flex align-items-center justify-content-between mb-3 pb-3 border-bottom">
-                                <div>
-                                    <h5 className="mb-0">
-                                        <i className="bi bi-people-fill me-2 text-success"></i>
-                                        Anggota Divisi
-                                    </h5>
-                                </div>
-                                <Badge bg="secondary" pill>
-                                    {supervisedUsers.length}
-                                </Badge>
-                            </div>
-
-                            <InputGroup className="mb-3">
-                                <InputGroup.Text>
-                                    <i className="bi bi-search"></i>
-                                </InputGroup.Text>
-                                <Form.Control
-                                    placeholder="Cari anggota..."
-                                    value={searchSupervised}
-                                    onChange={(e) =>
-                                        setSearchSupervised(e.target.value)
-                                    }
-                                />
-                            </InputGroup>
-
-                            <div
-                                style={{
-                                    maxHeight: "400px",
-                                    overflowY: "auto",
-                                }}
-                            >
-                                {filteredSupervisedUsers.length === 0 ? (
-                                    <div className="text-center py-5 text-muted">
-                                        <i
-                                            className="bi bi-inbox"
-                                            style={{ fontSize: "3rem" }}
-                                        ></i>
-                                        <p className="mt-2">
-                                            Belum ada anggota
-                                        </p>
                                     </div>
-                                ) : (
-                                    filteredSupervisedUsers.map((user) => (
-                                        <div
-                                            key={user.id}
-                                            className={`d-flex align-items-center p-3 mb-2 rounded ${
-                                                selectedSupervisedUser?.id ===
-                                                user.id
-                                                    ? "bg-primary bg-opacity-10 border border-primary"
-                                                    : "bg-light"
-                                            }`}
-                                            style={{ cursor: "pointer" }}
-                                            onClick={() =>
-                                                setSelectedSupervisedUser(user)
-                                            }
-                                        >
-                                            <img
-                                                src={getAvatarUrl(user)}
-                                                alt={user.name}
-                                                className="rounded-circle me-3"
-                                                style={{
-                                                    width: "48px",
-                                                    height: "48px",
-                                                    objectFit: "cover",
-                                                }}
-                                                onError={(e) => {
-                                                    e.target.src = `https://ui-avatars.com/api/?name=${encodeURIComponent(
-                                                        user.name || "User",
-                                                    )}&background=0D8ABC&color=fff&size=128`;
-                                                }}
-                                            />
-                                            <div className="flex-grow-1">
-                                                <div className="fw-semibold">
-                                                    {user.name}
-                                                </div>
-                                                <div className="d-flex flex-column">
-                                                    <small className="text-muted">
-                                                        <i className="bi bi-envelope me-1"></i>
-                                                        {user.email}
-                                                    </small>
-                                                    {user.position && (
-                                                        <small className="text-muted">
-                                                            <i className="bi bi-briefcase me-1"></i>
-                                                            {user.position}
-                                                        </small>
-                                                    )}
-                                                </div>
-                                            </div>
-                                            <div className="d-flex gap-2 align-items-center">
-                                                <Button
-                                                    variant="outline-primary"
-                                                    size="sm"
-                                                    onClick={(e) => {
-                                                        e.stopPropagation();
-                                                        openDetailModal(user);
-                                                    }}
-                                                >
-                                                    <i className="bi bi-eye"></i>
-                                                </Button>
-                                                <Badge bg="success" pill>
-                                                    Member
-                                                </Badge>
-                                            </div>
-                                        </div>
-                                    ))
-                                )}
-                            </div>
-
-                            <div className="mt-3 pt-3 border-top">
-                                <Button
-                                    variant="danger"
-                                    className="w-100"
-                                    onClick={openRemoveModal}
-                                    disabled={!selectedSupervisedUser}
+                                    <div className="fs-4 fw-bold text-warning div-tabular">
+                                        {stats.leaveToday}
+                                    </div>
+                                    <div className="text-muted small">Izin disetujui</div>
+                                </div>
+                                <span
+                                    className="div-kpi-icon"
+                                    style={{
+                                        backgroundColor: "var(--warning-soft)",
+                                        color: "var(--warning-soft-text)",
+                                    }}
+                                    aria-hidden="true"
                                 >
-                                    <i className="bi bi-dash-circle me-2"></i>
-                                    Hapus dari Divisi
-                                </Button>
+                                    <i className="bi bi-calendar-x-fill" />
+                                </span>
                             </div>
-                        </Card.Body>
-                    </Card>
-                </Col>
+                        </Col>
 
-                {/* Available Users */}
-                <Col md={6}>
-                    <Card className="border-0 shadow-sm h-100">
-                        <Card.Body>
-                            <div className="d-flex align-items-center justify-content-between mb-3 pb-3 border-bottom">
+                        <Col xs={6} lg={3}>
+                            <div className="div-kpi-card">
                                 <div>
-                                    <h5 className="mb-0">
-                                        <i className="bi bi-person-plus me-2 text-primary"></i>
+                                    <div className="text-muted small fw-medium">
                                         User Tersedia
-                                    </h5>
+                                    </div>
+                                    <div className="fs-4 fw-bold div-tabular">
+                                        {availableUsers.length}
+                                    </div>
+                                    <div className="text-muted small">Belum berdivisi</div>
                                 </div>
-                                <Badge bg="secondary" pill>
-                                    {availableUsers.length}
-                                </Badge>
+                                <span
+                                    className="div-kpi-icon"
+                                    style={{
+                                        backgroundColor: "var(--neutral-soft)",
+                                        color: "var(--neutral-soft-text)",
+                                    }}
+                                    aria-hidden="true"
+                                >
+                                    <i className="bi bi-person-plus-fill" />
+                                </span>
                             </div>
+                        </Col>
+                    </Row>
 
-                            <InputGroup className="mb-3">
-                                <InputGroup.Text>
-                                    <i className="bi bi-search"></i>
-                                </InputGroup.Text>
-                                <Form.Control
-                                    placeholder="Cari user..."
-                                    value={searchAvailable}
-                                    onChange={(e) =>
-                                        setSearchAvailable(e.target.value)
-                                    }
-                                />
-                            </InputGroup>
-
-                            <div
-                                style={{
-                                    maxHeight: "400px",
-                                    overflowY: "auto",
-                                }}
-                            >
-                                {filteredAvailableUsers.length === 0 ? (
-                                    <div className="text-center py-5 text-muted">
+                    {/* Dual-Pane Workbench */}
+                    <Row className="g-3">
+                        {/* Current Division Members */}
+                        <Col lg={6}>
+                            <div className="div-surface p-3 h-100 d-flex flex-column">
+                                <div className="d-flex justify-content-between align-items-center pb-2 mb-3 border-bottom">
+                                    <h6 className="fw-bold mb-0">
                                         <i
-                                            className="bi bi-inbox"
-                                            style={{ fontSize: "3rem" }}
-                                        ></i>
-                                        <p className="mt-2">
-                                            Tidak ada user tersedia
-                                        </p>
+                                            className="bi bi-people-fill text-success me-2"
+                                            aria-hidden="true"
+                                        />
+                                        Anggota Divisi ({members.length})
+                                    </h6>
+                                </div>
+
+                                <div className="input-group input-group-sm mb-3">
+                                    <span className="input-group-text">
+                                        <i className="bi bi-search" aria-hidden="true" />
+                                    </span>
+                                    <input
+                                        type="search"
+                                        className="form-control"
+                                        placeholder="Cari anggota divisi..."
+                                        value={searchMembers}
+                                        onChange={(e) =>
+                                            setSearchMembers(e.target.value)
+                                        }
+                                        aria-label="Cari anggota divisi"
+                                    />
+                                </div>
+
+                                {filteredMembers.length === 0 ? (
+                                    <div className="text-center py-5 text-muted small my-auto">
+                                        <i
+                                            className="bi bi-people fs-2 d-block mb-2 opacity-50"
+                                            aria-hidden="true"
+                                        />
+                                        {members.length === 0
+                                            ? "Belum ada anggota di divisi ini. Tambahkan dari daftar user tersedia di sebelah kanan."
+                                            : "Tidak ada anggota yang sesuai pencarian."}
                                     </div>
                                 ) : (
-                                    filteredAvailableUsers.map((user) => (
-                                        <div
-                                            key={user.id}
-                                            className={`d-flex align-items-center p-3 mb-2 rounded ${
-                                                selectedAvailableUser?.id ===
-                                                user.id
-                                                    ? "bg-primary bg-opacity-10 border border-primary"
-                                                    : "bg-light"
-                                            }`}
-                                            style={{ cursor: "pointer" }}
-                                            onClick={() =>
-                                                setSelectedAvailableUser(user)
-                                            }
-                                        >
-                                            <img
-                                                src={getAvatarUrl(user)}
-                                                alt={user.name}
-                                                className="rounded-circle me-3"
-                                                style={{
-                                                    width: "48px",
-                                                    height: "48px",
-                                                    objectFit: "cover",
-                                                }}
-                                                onError={(e) => {
-                                                    e.target.src = `https://ui-avatars.com/api/?name=${encodeURIComponent(
-                                                        user.name || "User",
-                                                    )}&background=0D8ABC&color=fff&size=128`;
-                                                }}
-                                            />
-                                            <div className="flex-grow-1">
-                                                <div className="fw-semibold">
-                                                    {user.name}
-                                                </div>
-                                                <div className="d-flex flex-column">
-                                                    <small className="text-muted">
-                                                        <i className="bi bi-envelope me-1"></i>
-                                                        {user.email}
-                                                    </small>
-                                                    {user.position && (
-                                                        <small className="text-muted">
-                                                            <i className="bi bi-briefcase me-1"></i>
-                                                            {user.position}
-                                                        </small>
-                                                    )}
-                                                </div>
-                                            </div>
-                                            <div className="d-flex gap-2 align-items-center">
-                                                <Button
-                                                    variant="outline-primary"
-                                                    size="sm"
-                                                    onClick={(e) => {
-                                                        e.stopPropagation();
-                                                        openDetailModal(user);
-                                                    }}
+                                    <div className="div-scroll-pane">
+                                        {filteredMembers.map((user) => {
+                                            const tMeta = getAttendanceTodayMeta(user);
+                                            return (
+                                                <div
+                                                    key={user.id}
+                                                    className="div-list-row"
                                                 >
-                                                    <i className="bi bi-eye"></i>
-                                                </Button>
-                                                <Badge bg="info" pill>
-                                                    Available
-                                                </Badge>
-                                            </div>
-                                        </div>
-                                    ))
+                                                    <div className="d-flex align-items-center gap-2 min-w-0 flex-grow-1">
+                                                        <img
+                                                            src={getAvatarUrl(user)}
+                                                            alt={user.name}
+                                                            width={40}
+                                                            height={40}
+                                                            className="div-avatar"
+                                                            onError={(e) => {
+                                                                e.target.src = `https://ui-avatars.com/api/?name=${encodeURIComponent(
+                                                                    user.name || "U",
+                                                                )}&background=2C8AD6&color=fff&size=80&bold=true`;
+                                                            }}
+                                                        />
+                                                        <div className="min-w-0 flex-grow-1">
+                                                            <div className="d-flex flex-wrap align-items-center gap-2">
+                                                                <span className="fw-semibold small text-break">
+                                                                    {user.name}
+                                                                </span>
+                                                                <span
+                                                                    className={`div-status-pill ${tMeta.cls}`}
+                                                                    title={tMeta.detail}
+                                                                >
+                                                                    <i
+                                                                        className={`bi ${tMeta.icon}`}
+                                                                        aria-hidden="true"
+                                                                    />
+                                                                    {tMeta.shortLabel}
+                                                                </span>
+                                                            </div>
+                                                            <div
+                                                                className="text-secondary text-break"
+                                                                style={{ fontSize: "0.76rem" }}
+                                                            >
+                                                                {user.position || user.email}
+                                                            </div>
+                                                        </div>
+                                                    </div>
+
+                                                    <div className="d-flex align-items-center gap-1 flex-shrink-0">
+                                                        <button
+                                                            type="button"
+                                                            className="btn btn-sm btn-outline-primary"
+                                                            onClick={() => {
+                                                                setDetailUser(user);
+                                                                setShowDetailModal(true);
+                                                            }}
+                                                            aria-label={`Lihat profil ${user.name}`}
+                                                            title="Lihat Detail"
+                                                        >
+                                                            <i
+                                                                className="bi bi-eye"
+                                                                aria-hidden="true"
+                                                            />
+                                                        </button>
+                                                        <button
+                                                            type="button"
+                                                            className="btn btn-sm btn-outline-danger"
+                                                            onClick={() =>
+                                                                setUserToRemove(user)
+                                                            }
+                                                            aria-label={`Keluarkan ${user.name} dari divisi`}
+                                                            title="Keluarkan dari divisi"
+                                                        >
+                                                            <i
+                                                                className="bi bi-person-dash me-1"
+                                                                aria-hidden="true"
+                                                            />
+                                                            <span className="d-none d-sm-inline">
+                                                                Keluarkan
+                                                            </span>
+                                                        </button>
+                                                    </div>
+                                                </div>
+                                            );
+                                        })}
+                                    </div>
                                 )}
                             </div>
+                        </Col>
 
-                            <div className="mt-3 pt-3 border-top">
-                                <Button
-                                    variant="primary"
-                                    className="w-100"
-                                    onClick={openAddModal}
-                                    disabled={!selectedAvailableUser}
-                                >
-                                    <i className="bi bi-plus-circle me-2"></i>
-                                    Tambahkan ke Divisi
-                                </Button>
-                            </div>
-                        </Card.Body>
-                    </Card>
-                </Col>
-            </Row>
-
-            {/* Remove User Modal */}
-            {showRemoveModal && userToRemove && (
-                <div
-                    className="modal show d-block"
-                    style={{ backgroundColor: "rgba(0,0,0,0.5)" }}
-                    onClick={(e) => {
-                        if (e.target.className.includes("modal show")) {
-                            setShowRemoveModal(false);
-                        }
-                    }}
-                >
-                    <div className="modal-dialog modal-dialog-centered">
-                        <div className="modal-content border-0 shadow-lg">
-                            <div
-                                className="modal-header border-0"
-                                style={{
-                                    background:
-                                        "linear-gradient(135deg, #fff5f5 0%, #ffe4e6 100%)",
-                                }}
-                            >
-                                <h5 className="modal-title d-flex align-items-center">
-                                    <div
-                                        className="rounded-circle p-2 me-3"
-                                        style={{
-                                            backgroundColor:
-                                                "rgba(220, 38, 38, 0.1)",
-                                        }}
-                                    >
+                        {/* Available Users Pool */}
+                        <Col lg={6}>
+                            <div className="div-surface p-3 h-100 d-flex flex-column">
+                                <div className="d-flex justify-content-between align-items-center pb-2 mb-3 border-bottom">
+                                    <h6 className="fw-bold mb-0">
                                         <i
-                                            className="bi bi-exclamation-triangle fs-4"
-                                            style={{ color: "#dc2626" }}
-                                        ></i>
-                                    </div>
-                                    <span style={{ color: "#1f2937" }}>
-                                        Konfirmasi Hapus Anggota
+                                            className="bi bi-person-plus-fill text-primary me-2"
+                                            aria-hidden="true"
+                                        />
+                                        User Tersedia ({availableUsers.length})
+                                    </h6>
+                                </div>
+
+                                <div className="input-group input-group-sm mb-3">
+                                    <span className="input-group-text">
+                                        <i className="bi bi-search" aria-hidden="true" />
                                     </span>
-                                </h5>
-                                <button
-                                    type="button"
-                                    className="btn-close"
-                                    onClick={() => setShowRemoveModal(false)}
-                                ></button>
-                            </div>
-                            <div className="modal-body p-4">
-                                <div
-                                    className="d-flex align-items-start p-3 rounded-3 mb-3"
-                                    style={{
-                                        backgroundColor: "#fef3c7",
-                                        border: "1px solid #fde68a",
-                                    }}
-                                >
-                                    <i
-                                        className="bi bi-exclamation-triangle-fill fs-4 me-3"
-                                        style={{ color: "#d97706" }}
-                                    ></i>
-                                    <div>
-                                        <strong
-                                            className="d-block mb-2"
-                                            style={{ color: "#92400e" }}
-                                        >
-                                            Peringatan!
-                                        </strong>
-                                        <p
-                                            className="mb-0"
-                                            style={{ color: "#78350f" }}
-                                        >
-                                            Anda akan menghapus anggota dari
-                                            divisi. Tindakan ini akan:
-                                        </p>
-                                        <ul
-                                            className="mb-0 mt-2"
-                                            style={{ color: "#78350f" }}
-                                        >
-                                            <li>
-                                                Menghapus user dari divisi Anda
-                                            </li>
-                                            <li>
-                                                User tidak akan lagi dalam
-                                                pengawasan Anda
-                                            </li>
-                                            <li>
-                                                Data historis user tetap
-                                                tersimpan
-                                            </li>
-                                        </ul>
-                                    </div>
+                                    <input
+                                        type="search"
+                                        className="form-control"
+                                        placeholder="Cari user yang belum memiliki divisi..."
+                                        value={searchAvailable}
+                                        onChange={(e) =>
+                                            setSearchAvailable(e.target.value)
+                                        }
+                                        aria-label="Cari user tersedia"
+                                    />
                                 </div>
 
-                                <div className="card bg-light border-0 mt-3">
-                                    <div className="card-body">
-                                        <div className="d-flex align-items-center">
-                                            <img
-                                                src={getAvatarUrl(userToRemove)}
-                                                alt={userToRemove.name}
-                                                className="rounded-circle me-3"
-                                                style={{
-                                                    width: "60px",
-                                                    height: "60px",
-                                                    objectFit: "cover",
-                                                }}
-                                                onError={(e) => {
-                                                    e.target.src = `https://ui-avatars.com/api/?name=${encodeURIComponent(
-                                                        userToRemove.name,
-                                                    )}&background=random&color=fff&size=128`;
-                                                }}
-                                            />
-                                            <div>
-                                                <h6 className="mb-1">
-                                                    {userToRemove.name}
-                                                </h6>
-                                                <p className="text-muted mb-0 small">
-                                                    {userToRemove.email}
-                                                </p>
-                                                {userToRemove.role && (
-                                                    <Badge
-                                                        bg="secondary"
-                                                        className="mt-1"
+                                {filteredAvailable.length === 0 ? (
+                                    <div className="text-center py-5 text-muted small my-auto">
+                                        <i
+                                            className="bi bi-check2-circle fs-2 d-block mb-2 opacity-50"
+                                            aria-hidden="true"
+                                        />
+                                        {availableUsers.length === 0
+                                            ? "Semua user aktif saat ini sudah tergabung dalam divisi."
+                                            : "Tidak ada user tersedia yang cocok dengan pencarian."}
+                                    </div>
+                                ) : (
+                                    <div className="div-scroll-pane">
+                                        {filteredAvailable.map((user) => (
+                                            <div key={user.id} className="div-list-row">
+                                                <div className="d-flex align-items-center gap-2 min-w-0 flex-grow-1">
+                                                    <img
+                                                        src={getAvatarUrl(user)}
+                                                        alt={user.name}
+                                                        width={40}
+                                                        height={40}
+                                                        className="div-avatar"
+                                                        onError={(e) => {
+                                                            e.target.src = `https://ui-avatars.com/api/?name=${encodeURIComponent(
+                                                                user.name || "U",
+                                                            )}&background=2C8AD6&color=fff&size=80&bold=true`;
+                                                        }}
+                                                    />
+                                                    <div className="min-w-0 flex-grow-1">
+                                                        <div className="fw-semibold small text-break">
+                                                            {user.name}
+                                                        </div>
+                                                        <div
+                                                            className="text-secondary text-break"
+                                                            style={{ fontSize: "0.76rem" }}
+                                                        >
+                                                            {user.email}
+                                                            {user.position
+                                                                ? ` • ${user.position}`
+                                                                : ""}
+                                                        </div>
+                                                    </div>
+                                                </div>
+
+                                                <div className="d-flex align-items-center gap-1 flex-shrink-0">
+                                                    <button
+                                                        type="button"
+                                                        className="btn btn-sm btn-outline-secondary"
+                                                        onClick={() => {
+                                                            setDetailUser(user);
+                                                            setShowDetailModal(true);
+                                                        }}
+                                                        aria-label={`Lihat profil ${user.name}`}
+                                                        title="Lihat Detail"
                                                     >
-                                                        {userToRemove.role}
-                                                    </Badge>
-                                                )}
+                                                        <i
+                                                            className="bi bi-eye"
+                                                            aria-hidden="true"
+                                                        />
+                                                    </button>
+                                                    <button
+                                                        type="button"
+                                                        className="btn btn-sm btn-primary"
+                                                        onClick={() => setUserToAdd(user)}
+                                                    >
+                                                        <i
+                                                            className="bi bi-plus-lg me-1"
+                                                            aria-hidden="true"
+                                                        />
+                                                        Tambah
+                                                    </button>
+                                                </div>
                                             </div>
-                                        </div>
+                                        ))}
                                     </div>
-                                </div>
-
-                                <p className="text-muted small mt-3 mb-0">
-                                    <i className="bi bi-info-circle me-1"></i>
-                                    Pastikan Anda yakin sebelum melanjutkan
-                                </p>
+                                )}
                             </div>
-                            <div className="modal-footer border-0">
-                                <Button
-                                    variant="secondary"
-                                    onClick={() => setShowRemoveModal(false)}
-                                    className="px-4"
-                                >
-                                    <i className="bi bi-x-circle me-2"></i>
-                                    Batal
-                                </Button>
-                                <Button
-                                    onClick={handleRemoveUser}
-                                    className="px-4"
-                                    style={{
-                                        backgroundColor: "#dc2626",
-                                        border: "none",
-                                        color: "white",
-                                    }}
-                                    onMouseEnter={(e) =>
-                                        (e.target.style.backgroundColor =
-                                            "#b91c1c")
-                                    }
-                                    onMouseLeave={(e) =>
-                                        (e.target.style.backgroundColor =
-                                            "#dc2626")
-                                    }
-                                >
-                                    <i className="bi bi-trash me-2"></i>
-                                    Ya, Hapus dari Divisi
-                                </Button>
-                            </div>
-                        </div>
-                    </div>
-                </div>
+                        </Col>
+                    </Row>
+                </>
             )}
 
-            {/* Add User Modal */}
-            {showAddModal && userToAdd && (
-                <div
-                    className="modal show d-block"
-                    style={{ backgroundColor: "rgba(0,0,0,0.5)" }}
-                    onClick={(e) => {
-                        if (e.target.className.includes("modal show")) {
-                            setShowAddModal(false);
-                        }
-                    }}
-                >
-                    <div className="modal-dialog modal-dialog-centered">
-                        <div className="modal-content border-0 shadow-lg">
-                            <div
-                                className="modal-header border-0"
-                                style={{
-                                    background:
-                                        "linear-gradient(135deg, #e0e7ff 0%, #f0f4ff 100%)",
-                                }}
-                            >
-                                <h5 className="modal-title d-flex align-items-center">
-                                    <div className="bg-primary bg-opacity-10 rounded-circle p-2 me-3">
-                                        <i className="bi bi-person-plus text-primary fs-4"></i>
-                                    </div>
-                                    <span>Konfirmasi Tambah Anggota</span>
-                                </h5>
-                                <button
-                                    type="button"
-                                    className="btn-close"
-                                    onClick={() => setShowAddModal(false)}
-                                ></button>
-                            </div>
-                            <div className="modal-body p-4">
-                                <div className="alert alert-info d-flex align-items-start">
-                                    <i className="bi bi-info-circle-fill fs-4 me-3"></i>
-                                    <div>
-                                        <strong className="d-block mb-2">
-                                            Informasi
-                                        </strong>
-                                        <p className="mb-0">
-                                            Anda akan menambahkan user baru ke
-                                            divisi. User akan:
-                                        </p>
-                                        <ul className="mb-0 mt-2">
-                                            <li>
-                                                Menjadi bagian dari divisi Anda
-                                            </li>
-                                            <li>
-                                                Berada dalam pengawasan Anda
-                                            </li>
-                                            <li>
-                                                Dapat mengakses fitur divisi
-                                            </li>
-                                        </ul>
-                                    </div>
-                                </div>
+            {/* Confirm Add Modal */}
+            <ConfirmModal
+                show={Boolean(userToAdd)}
+                onClose={() => !submitting && setUserToAdd(null)}
+                onConfirm={handleConfirmAdd}
+                loading={submitting}
+                title="Tambahkan Anggota ke Divisi"
+                subtitle={division?.name || ""}
+                message={
+                    userToAdd
+                        ? `Tambahkan ${userToAdd.name} (${userToAdd.email}) ke dalam pengawasan divisi Anda?`
+                        : ""
+                }
+                confirmText="Ya, Tambahkan"
+                confirmIcon="bi-person-plus-fill"
+                icon="bi-person-plus-fill"
+                variant="primary"
+                size="sm"
+            />
 
-                                <div className="card bg-light border-0 mt-3">
-                                    <div className="card-body">
-                                        <div className="d-flex align-items-center">
-                                            <img
-                                                src={getAvatarUrl(userToAdd)}
-                                                alt={userToAdd.name}
-                                                className="rounded-circle me-3"
-                                                style={{
-                                                    width: "60px",
-                                                    height: "60px",
-                                                    objectFit: "cover",
-                                                }}
-                                                onError={(e) => {
-                                                    e.target.src = `https://ui-avatars.com/api/?name=${encodeURIComponent(
-                                                        userToAdd.name,
-                                                    )}&background=random&color=fff&size=128`;
-                                                }}
-                                            />
-                                            <div>
-                                                <h6 className="mb-1">
-                                                    {userToAdd.name}
-                                                </h6>
-                                                <p className="text-muted mb-0 small">
-                                                    {userToAdd.email}
-                                                </p>
-                                                {userToAdd.role && (
-                                                    <Badge
-                                                        bg="info"
-                                                        className="mt-1"
-                                                    >
-                                                        {userToAdd.role}
-                                                    </Badge>
-                                                )}
-                                            </div>
-                                        </div>
-                                    </div>
-                                </div>
+            {/* Confirm Remove Modal */}
+            <ConfirmModal
+                show={Boolean(userToRemove)}
+                onClose={() => !submitting && setUserToRemove(null)}
+                onConfirm={handleConfirmRemove}
+                loading={submitting}
+                title="Keluarkan Anggota"
+                subtitle="Riwayat presensi & logbook tetap tersimpan"
+                message={
+                    userToRemove
+                        ? `Keluarkan ${userToRemove.name} dari divisi ${division?.name || ""}?`
+                        : ""
+                }
+                confirmText="Ya, Keluarkan"
+                confirmIcon="bi-person-dash"
+                variant="danger"
+                size="sm"
+            />
 
-                                <p className="text-muted small mt-3 mb-0">
-                                    <i className="bi bi-info-circle me-1"></i>
-                                    User akan langsung tergabung dalam divisi
-                                    setelah konfirmasi
-                                </p>
-                            </div>
-                            <div className="modal-footer border-0">
-                                <Button
-                                    variant="secondary"
-                                    onClick={() => setShowAddModal(false)}
-                                >
-                                    <i className="bi bi-x-circle me-2"></i>
-                                    Batal
-                                </Button>
-                                <Button
-                                    variant="primary"
-                                    onClick={handleAssignUser}
-                                >
-                                    <i className="bi bi-check-circle me-2"></i>
-                                    Ya, Tambahkan ke Divisi
-                                </Button>
-                            </div>
-                        </div>
-                    </div>
-                </div>
-            )}
-
-            {/* Reusable Member Detail Modal */}
+            {/* Member Profile Modal */}
             <MemberDetailModal
                 show={showDetailModal}
                 onClose={() => setShowDetailModal(false)}
                 member={detailUser}
-                divisionName={division?.name}
+                divisionName={detailUser?.division_id ? division?.name : "Belum Ada Divisi"}
+                canViewPerformance={true}
             />
         </div>
     );

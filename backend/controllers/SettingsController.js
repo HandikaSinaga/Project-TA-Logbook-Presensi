@@ -1,5 +1,6 @@
 import models from "../models/index.js";
 import { getTimeValidationSettings } from "../utils/timeValidationHelper.js";
+import NotificationService from "../services/NotificationService.js";
 
 const { User, Attendance, Logbook, Leave, Division, AppSetting } = models;
 
@@ -61,6 +62,9 @@ class SettingsController {
             res.json({
                 success: true,
                 data: finalSettings,
+                meta: {
+                    notification: NotificationService.getStatus(),
+                },
             });
         } catch (error) {
             console.error("Get settings error:", error);
@@ -233,10 +237,26 @@ class SettingsController {
                 });
             }
 
+            if (Object.prototype.hasOwnProperty.call(updates, "notification_enabled")) {
+                await NotificationService.reload();
+            }
+
+            const notifStatus = NotificationService.getStatus();
+            const warning =
+                updates.notification_enabled && !notifStatus.smtp_configured
+                    ? "Pengaturan disimpan, tetapi email belum dapat dikirim karena EMAIL_USER/EMAIL_PASS belum diisi di .env server. Notifikasi In-App tetap aktif."
+                    : updates.notification_enabled && !notifStatus.smtp_ready
+                      ? `Pengaturan disimpan, tetapi koneksi SMTP gagal (${notifStatus.smtp_error || "periksa konfigurasi .env"}).`
+                      : null;
+
             res.json({
                 success: true,
                 message: "Settings updated successfully",
+                warning,
                 data: updates,
+                meta: {
+                    notification: notifStatus,
+                },
             });
         } catch (error) {
             console.error("Update settings error:", error);

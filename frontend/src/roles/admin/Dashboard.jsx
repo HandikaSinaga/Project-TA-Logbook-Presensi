@@ -1,9 +1,11 @@
-import { useState, useEffect } from "react";
-import { Table, Row, Col, Spinner } from "react-bootstrap";
+import { useState, useEffect, useCallback } from "react";
+import { Table, Row, Col, Spinner, Form } from "react-bootstrap";
 import { NavLink } from "react-router-dom";
 import axiosInstance from "../../utils/axiosInstance";
 import toast from "react-hot-toast";
 import { getStorageUser } from "../../utils/storageHelper";
+import MonthlyAttendanceChart from "../../components/dashboard/MonthlyAttendanceChart";
+import RecentAttendanceTable from "../../components/dashboard/RecentAttendanceTable";
 
 function validName(text) {
     if (!text) return "Admin";
@@ -12,79 +14,95 @@ function validName(text) {
 }
 
 const AdminDashboard = () => {
+    const currentYear = new Date().getFullYear();
+    const [selectedYear, setSelectedYear] = useState(currentYear);
     const [loading, setLoading] = useState(true);
     const [error, setError] = useState(null);
-    const [stats, setStats] = useState({
-        total_users: 0,
-        active_users: 0,
-        active_user_accounts: 0,
-        active_admin_accounts: 0,
-        active_supervisor_accounts: 0,
-        total_divisions: 0,
-        total_locations: 0,
-        attendance_today: 0,
+    const [dashboard, setDashboard] = useState({
+        stats: {
+            total_users: 0,
+            active_users: 0,
+            active_user_accounts: 0,
+            active_admin_accounts: 0,
+            active_supervisor_accounts: 0,
+            total_divisions: 0,
+            total_locations: 0,
+            attendance_today: 0,
+            pending_leaves: 0,
+            pending_logbooks: 0,
+            avg_attendance_rate: 0,
+        },
+        year: currentYear,
+        available_years: [currentYear],
+        attendance_summary: {
+            total: 0,
+            present: 0,
+            late: 0,
+            absent: 0,
+            no_checkout: 0,
+            present_pct: 0,
+            late_pct: 0,
+            absent_pct: 0,
+            no_checkout_pct: 0,
+        },
+        monthly_attendance: [],
+        top_on_time: [],
+        recent_attendances: [],
     });
 
-    let userData = { name: "Admin" };
-    const storedUser = getStorageUser();
-    if (storedUser) {
-        userData = storedUser;
-    }
+    const userData = getStorageUser() || { name: "Admin" };
 
-    useEffect(() => {
-        fetchDashboardData();
-    }, []);
-
-    const fetchDashboardData = async () => {
+    const fetchDashboardData = useCallback(async (yearToLoad) => {
         try {
             setLoading(true);
             setError(null);
-            const response = await axiosInstance.get("/admin/dashboard");
-            const data = response.data.data || response.data;
-
-            if (data && data.stats) {
-                setStats(data.stats);
-            } else {
-                setStats({
-                    total_users: 0,
-                    active_users: 0,
-                    active_user_accounts: 0,
-                    active_admin_accounts: 0,
-                    active_supervisor_accounts: 0,
-                    total_divisions: 0,
-                    total_locations: 0,
-                    attendance_today: 0,
-                });
-            }
-        } catch (error) {
-            console.error("Error fetching dashboard:", error);
-            setError("Gagal memuat data dashboard");
+            const response = await axiosInstance.get("/admin/dashboard", {
+                params: { year: yearToLoad },
+            });
+            const data = response.data?.data || response.data || {};
+            setDashboard((prev) => ({
+                ...prev,
+                ...data,
+                stats: { ...prev.stats, ...(data.stats || {}) },
+                attendance_summary: {
+                    ...prev.attendance_summary,
+                    ...(data.attendance_summary || {}),
+                },
+                monthly_attendance: data.monthly_attendance || [],
+                top_on_time: data.top_on_time || [],
+                recent_attendances: data.recent_attendances || [],
+                available_years:
+                    data.available_years?.length > 0
+                        ? data.available_years
+                        : [yearToLoad],
+                year: data.year || yearToLoad,
+            }));
+        } catch (err) {
+            console.error("Error fetching dashboard:", err);
+            setError("Gagal memuat data dashboard.");
             toast.error(
-                error.response?.data?.message || "Gagal memuat dashboard",
+                err.response?.data?.message || "Gagal memuat dashboard",
             );
         } finally {
             setLoading(false);
         }
-    };
+    }, []);
+
+    useEffect(() => {
+        fetchDashboardData(selectedYear);
+    }, [selectedYear, fetchDashboardData]);
 
     if (loading) {
         return (
             <div className="admin-dashboard">
                 <div
-                    className="d-flex justify-content-center align-items-center"
-                    style={{ minHeight: "400px" }}
+                    className="d-flex flex-column justify-content-center align-items-center gap-2"
+                    style={{ minHeight: "360px" }}
                 >
-                    <Spinner
-                        animation="grow"
-                        variant="primary"
-                        className="me-2"
-                    />
-                    <Spinner
-                        animation="grow"
-                        variant="secondary"
-                        className="me-2"
-                    />
-                    <Spinner animation="grow" variant="success" />
+                    <Spinner animation="border" variant="primary" role="status" />
+                    <span className="text-secondary small">
+                        Memuat ringkasan dashboard...
+                    </span>
                 </div>
             </div>
         );
@@ -94,351 +112,286 @@ const AdminDashboard = () => {
         return (
             <div className="admin-dashboard">
                 <div
-                    className="alert alert-danger d-flex align-items-center"
+                    className="alert alert-danger d-flex flex-wrap align-items-center justify-content-between gap-2"
                     role="alert"
                 >
-                    <i className="bi bi-exclamation-triangle-fill me-2"></i>
-                    <div>
-                        {error}
-                        <button
-                            className="btn btn-sm btn-outline-danger ms-3"
-                            onClick={fetchDashboardData}
-                        >
-                            <i className="bi bi-arrow-clockwise me-1"></i>
-                            Coba Lagi
-                        </button>
+                    <div className="d-flex align-items-center gap-2">
+                        <i
+                            className="bi bi-exclamation-triangle-fill"
+                            aria-hidden="true"
+                        ></i>
+                        <span>{error}</span>
                     </div>
+                    <button
+                        type="button"
+                        className="btn btn-sm btn-outline-danger"
+                        onClick={() => fetchDashboardData(selectedYear)}
+                    >
+                        <i
+                            className="bi bi-arrow-clockwise"
+                            aria-hidden="true"
+                        ></i>
+                        Coba Lagi
+                    </button>
                 </div>
             </div>
         );
     }
 
+    const { stats, attendance_summary: summary } = dashboard;
+
     return (
         <div className="admin-dashboard">
-            {/* Header */}
-            <div className="mb-4">
-                <h2 className="page-title mb-1">
-                    Hi, {validName(userData.name)}!
-                </h2>
-                <p className="page-desc text-muted">
-                    Welcome to the management dashboard
-                </p>
+            {/* Breadcrumb & Header */}
+            <div className="d-flex flex-column flex-md-row justify-content-between align-items-md-center gap-2 gap-md-3 mb-3 mb-md-4">
+                <div>
+                    <nav aria-label="breadcrumb" className="mb-1">
+                        <span className="small text-primary fw-medium">
+                            Home <span className="mx-1">&raquo;</span> Dashboard
+                        </span>
+                    </nav>
+                    <h1 className="page-title mb-1">
+                        Halo, {validName(userData.name)}
+                    </h1>
+                    <p className="page-desc mb-0">
+                        Ringkasan operasional presensi, pengguna, divisi, dan
+                        logbook.
+                    </p>
+                </div>
+                <div className="dashboard-header-actions">
+                    <Form.Select
+                        size="sm"
+                        aria-label="Filter tahun dashboard admin"
+                        value={selectedYear}
+                        onChange={(e) =>
+                            setSelectedYear(Number(e.target.value))
+                        }
+                        style={{ width: "auto", minWidth: "100px" }}
+                    >
+                        {dashboard.available_years.map((y) => (
+                            <option key={y} value={y}>
+                                Tahun {y}
+                            </option>
+                        ))}
+                    </Form.Select>
+                    <NavLink
+                        to="/admin/reports"
+                        className="btn btn-sm btn-primary btn-compact-mobile text-nowrap"
+                    >
+                        <i
+                            className="bi bi-file-earmark-excel"
+                            aria-hidden="true"
+                        ></i>
+                        <span className="d-none d-sm-inline">
+                            Ekspor Laporan
+                        </span>
+                        <span className="d-sm-none">Laporan</span>
+                    </NavLink>
+                </div>
             </div>
 
-            {/* Stats Cards */}
-            <Row className="g-3 mb-4">
-                <Col md={6} lg={3}>
-                    <div className="mini-cards h-100">
-                        <div className="d-flex justify-content-between align-items-start mb-3">
+            {/* Row 1: 4 Vivid Solid Interactive KPI Cards */}
+            <Row className="g-2 g-md-3 mb-3 mb-md-4">
+                <Col xs={6} xl={3}>
+                    <NavLink
+                        to="/admin/users"
+                        className="kpi-card kpi-blue h-100"
+                    >
+                        <div className="kpi-card-body">
                             <div>
-                                <p className="text-white mb-1 small opacity-75">
-                                    Total Users
+                                <h2 className="kpi-card-value">
+                                    {summary.present}/{summary.total}
+                                </h2>
+                                <p className="kpi-card-label">
+                                    Presensi Tepat Waktu {summary.present_pct}%
                                 </p>
-                                <h3 className="mb-0 fw-bold text-white d-flex align-items-baseline gap-2">
-                                    {stats.total_users || 0}
-                                    <span className="fs-6 fw-normal" style={{opacity: 0.85}}>({stats.active_users || 0} Aktif)</span>
-                                </h3>
-                                <div className="mt-2 text-white small" style={{opacity: 0.85}}>
-                                    <span className="me-2">User: {stats.active_user_accounts || 0}</span>
-                                    <span className="me-2">Spv: {stats.active_supervisor_accounts || 0}</span>
-                                    <span>Admin: {stats.active_admin_accounts || 0}</span>
+                                <div className="kpi-card-meta">
+                                    Pengguna: {stats.total_users || 0} (
+                                    {stats.active_users || 0} aktif)
                                 </div>
                             </div>
-                            <div className="rounded-circle bg-white bg-opacity-25 p-3">
-                                <i className="bi bi-people fs-4 text-primary"></i>
-                            </div>
+                            <span className="kpi-card-icon" aria-hidden="true">
+                                <i className="bi bi-people-fill"></i>
+                            </span>
                         </div>
-                        <NavLink
-                            to="/admin/users"
-                            className="text-decoration-none text-white small d-block"
-                        >
-                            <i className="bi bi-arrow-right me-1"></i>Manage
-                            Users
-                        </NavLink>
-                    </div>
+                        <div className="kpi-card-footer">
+                            <span>Kelola Pengguna</span>
+                            <span>{dashboard.year}</span>
+                        </div>
+                    </NavLink>
                 </Col>
-                <Col md={6} lg={3}>
-                    <div className="mini-cards h-100">
-                        <div className="d-flex justify-content-between align-items-start mb-3">
+
+                <Col xs={6} xl={3}>
+                    <NavLink
+                        to="/admin/attendance"
+                        className="kpi-card kpi-green h-100"
+                    >
+                        <div className="kpi-card-body">
                             <div>
-                                <p className="text-white mb-1 small opacity-75">
-                                    Total Divisions
+                                <h2 className="kpi-card-value">
+                                    {summary.late}/{summary.total}
+                                </h2>
+                                <p className="kpi-card-label">
+                                    Terlambat Masuk {summary.late_pct}%
                                 </p>
-                                <h3 className="mb-0 fw-bold text-white">
+                                <div className="kpi-card-meta">
+                                    Presensi hari ini:{" "}
+                                    {stats.attendance_today || 0} · Divisi:{" "}
                                     {stats.total_divisions || 0}
-                                </h3>
+                                </div>
                             </div>
-                            <div className="rounded-circle bg-white bg-opacity-25 p-3">
-                                <i className="bi bi-building fs-4 text-success"></i>
-                            </div>
+                            <span className="kpi-card-icon" aria-hidden="true">
+                                <i className="bi bi-calendar-check-fill"></i>
+                            </span>
                         </div>
-                        <NavLink
-                            to="/admin/divisions"
-                            className="text-decoration-none text-white small d-block"
-                        >
-                            <i className="bi bi-arrow-right me-1"></i>Manage
-                            Divisions
-                        </NavLink>
-                    </div>
+                        <div className="kpi-card-footer">
+                            <span>Lihat Presensi</span>
+                            <span>{dashboard.year}</span>
+                        </div>
+                    </NavLink>
                 </Col>
-                <Col md={6} lg={3}>
-                    <div className="mini-cards h-100">
-                        <div className="d-flex justify-content-between align-items-start mb-3">
+
+                <Col xs={6} xl={3}>
+                    <NavLink
+                        to="/admin/leave"
+                        className="kpi-card kpi-orange h-100"
+                    >
+                        <div className="kpi-card-body">
                             <div>
-                                <p className="text-white mb-1 small opacity-75">
-                                    Office Locations
+                                <h2 className="kpi-card-value">
+                                    {summary.no_checkout}/{summary.total}
+                                </h2>
+                                <p className="kpi-card-label">
+                                    Tidak Checkout {summary.no_checkout_pct}%
                                 </p>
-                                <h3 className="mb-0 fw-bold text-white">
-                                    {stats.total_locations || 0}
-                                </h3>
+                                <div className="kpi-card-meta">
+                                    Izin pending: {stats.pending_leaves || 0} ·
+                                    Logbook: {stats.pending_logbooks || 0}
+                                </div>
                             </div>
-                            <div className="rounded-circle bg-white bg-opacity-25 p-3">
-                                <i className="bi bi-geo-alt fs-4 text-info"></i>
-                            </div>
+                            <span className="kpi-card-icon" aria-hidden="true">
+                                <i className="bi bi-box-arrow-right"></i>
+                            </span>
                         </div>
-                        <NavLink
-                            to="/admin/office-locations"
-                            className="text-decoration-none text-white small d-block"
-                        >
-                            <i className="bi bi-arrow-right me-1"></i>Manage
-                            Locations
-                        </NavLink>
-                    </div>
+                        <div className="kpi-card-footer">
+                            <span>Kelola Pengajuan Izin</span>
+                            <span>{dashboard.year}</span>
+                        </div>
+                    </NavLink>
                 </Col>
-                <Col md={6} lg={3}>
-                    <div className="mini-cards h-100">
-                        <div className="d-flex justify-content-between align-items-start mb-3">
+
+                <Col xs={6} xl={3}>
+                    <NavLink
+                        to="/admin/office-locations"
+                        className="kpi-card kpi-rose h-100"
+                    >
+                        <div className="kpi-card-body">
                             <div>
-                                <p className="text-white mb-1 small opacity-75">
-                                    Attendance Today
+                                <h2 className="kpi-card-value">
+                                    {summary.absent}/{summary.total}
+                                </h2>
+                                <p className="kpi-card-label">
+                                    Tidak Absen {summary.absent_pct}%
                                 </p>
-                                <h3 className="mb-0 fw-bold text-white">
-                                    {stats.attendance_today || 0}
-                                </h3>
+                                <div className="kpi-card-meta">
+                                    Lokasi kantor: {stats.total_locations || 0}
+                                </div>
                             </div>
-                            <div className="rounded-circle bg-white bg-opacity-25 p-3">
-                                <i className="bi bi-calendar-check fs-4 text-warning"></i>
-                            </div>
+                            <span className="kpi-card-icon" aria-hidden="true">
+                                <i className="bi bi-person-x-fill"></i>
+                            </span>
                         </div>
-                        <NavLink
-                            to="/admin/attendance"
-                            className="text-decoration-none text-white small d-block"
-                        >
-                            <i className="bi bi-arrow-right me-1"></i>View
-                            Attendance
-                        </NavLink>
-                    </div>
+                        <div className="kpi-card-footer">
+                            <span>Kelola Lokasi Kantor</span>
+                            <span>{dashboard.year}</span>
+                        </div>
+                    </NavLink>
                 </Col>
             </Row>
 
-            {/* Quick Actions */}
-            <Row className="g-3 mb-4">
-                <Col md={12}>
-                    <div className="cards">
-                        <div className="cards-body">
-                            <h5 className="mb-3">
-                                <i className="bi bi-lightning-charge me-2"></i>
-                                Quick Actions
-                            </h5>
-                            <Row className="g-2">
-                                <Col xs={6} md={3}>
-                                    <NavLink
-                                        to="/admin/users"
-                                        className="btn btn-outline-primary w-100"
-                                    >
-                                        <i className="bi bi-person-plus me-2"></i>
-                                        Add User
-                                    </NavLink>
-                                </Col>
-                                <Col xs={6} md={3}>
-                                    <NavLink
-                                        to="/admin/monitoring"
-                                        className="btn btn-outline-success w-100"
-                                    >
-                                        <i className="bi bi-eye me-2"></i>
-                                        Monitoring
-                                    </NavLink>
-                                </Col>
-                                <Col xs={6} md={3}>
-                                    <NavLink
-                                        to="/admin/reports"
-                                        className="btn btn-outline-info w-100"
-                                    >
-                                        <i className="bi bi-file-earmark-text me-2"></i>
-                                        Reports
-                                    </NavLink>
-                                </Col>
-                                <Col xs={6} md={3}>
-                                    <NavLink
-                                        to="/admin/system-settings"
-                                        className="btn btn-outline-secondary w-100"
-                                    >
-                                        <i className="bi bi-gear me-2"></i>
-                                        Settings
-                                    </NavLink>
-                                </Col>
-                            </Row>
-                        </div>
-                    </div>
-                </Col>
-            </Row>
+            {/* Row 2: Full-Width Presensi Perbulan Stacked Bar Chart (Tanpa Presensi Pertahun) */}
+            <div className="mb-3 mb-md-4">
+                <MonthlyAttendanceChart
+                    data={dashboard.monthly_attendance}
+                    year={dashboard.year}
+                    title="Presensi Perbulan"
+                    subtitle="Distribusi kehadiran seluruh pegawai per bulan"
+                />
+            </div>
 
-            {/* Management Overview */}
-            <Row className="g-3">
-                <Col md={12}>
-                    <div className="cards">
-                        <div className="cards-title d-flex justify-content-between align-items-center">
-                            <h4>
-                                <i className="bi bi-list-check me-2"></i>
-                                Management Overview
-                            </h4>
-                            <NavLink
-                                to="/admin/attendance"
-                                className="text-blue text-decoration-none"
-                            >
-                                View All <i className="bi bi-arrow-right"></i>
-                            </NavLink>
+            {/* Row 3: Left (Presensi Tepat Waktu) & Right (Presensi Terbaru) */}
+            <Row className="g-3 g-md-4">
+                <Col lg={5} xl={4}>
+                    <div className="cards h-100">
+                        <div className="cards-title">
+                            <h3 className="h6 fw-bold mb-0">
+                                Presensi Tepat Waktu
+                            </h3>
                         </div>
-                        <div className="cards-body">
+                        <div className="cards-body d-flex flex-column justify-content-between">
                             <div className="table-responsive">
-                                <Table hover className="mb-0">
-                                    <thead className="table-light">
+                                <Table hover className="mb-0 align-middle">
+                                    <thead>
                                         <tr>
-                                            <th width="5%">#</th>
-                                            <th>Module</th>
-                                            <th
-                                                width="15%"
-                                                className="text-center"
-                                            >
-                                                Count
-                                            </th>
-                                            <th
-                                                width="15%"
-                                                className="text-center"
-                                            >
-                                                Status
-                                            </th>
-                                            <th
-                                                width="15%"
-                                                className="text-center"
-                                            >
-                                                Action
+                                            <th style={{ width: "44px" }}>No</th>
+                                            <th>Nama</th>
+                                            <th className="text-end">
+                                                Tepat Waktu
                                             </th>
                                         </tr>
                                     </thead>
                                     <tbody>
-                                        <tr>
-                                            <td>1</td>
-                                            <td>
-                                                <i className="bi bi-people me-2 text-primary"></i>
-                                                <strong>
-                                                    Users Management
-                                                </strong>
-                                            </td>
-                                            <td className="text-center">
-                                                <span className="badge bg-primary">
-                                                    {stats.total_users || 0}
-                                                </span>
-                                            </td>
-                                            <td className="text-center">
-                                                <span className="badge bg-success">
-                                                    Active
-                                                </span>
-                                            </td>
-                                            <td className="text-center">
-                                                <NavLink
-                                                    to="/admin/users"
-                                                    className="btn btn-sm btn-outline-primary"
+                                        {dashboard.top_on_time.length === 0 ? (
+                                            <tr>
+                                                <td
+                                                    colSpan={3}
+                                                    className="text-center text-muted py-3"
                                                 >
-                                                    <i className="bi bi-box-arrow-up-right"></i>
-                                                </NavLink>
-                                            </td>
-                                        </tr>
-                                        <tr>
-                                            <td>2</td>
-                                            <td>
-                                                <i className="bi bi-building me-2 text-success"></i>
-                                                <strong>Divisions</strong>
-                                            </td>
-                                            <td className="text-center">
-                                                <span className="badge bg-success">
-                                                    {stats.total_divisions || 0}
-                                                </span>
-                                            </td>
-                                            <td className="text-center">
-                                                <span className="badge bg-success">
-                                                    Active
-                                                </span>
-                                            </td>
-                                            <td className="text-center">
-                                                <NavLink
-                                                    to="/admin/divisions"
-                                                    className="btn btn-sm btn-outline-success"
-                                                >
-                                                    <i className="bi bi-box-arrow-up-right"></i>
-                                                </NavLink>
-                                            </td>
-                                        </tr>
-                                        <tr>
-                                            <td>3</td>
-                                            <td>
-                                                <i className="bi bi-geo-alt me-2 text-info"></i>
-                                                <strong>
-                                                    Office Locations
-                                                </strong>
-                                            </td>
-                                            <td className="text-center">
-                                                <span className="badge bg-info">
-                                                    {stats.total_locations || 0}
-                                                </span>
-                                            </td>
-                                            <td className="text-center">
-                                                <span className="badge bg-success">
-                                                    Active
-                                                </span>
-                                            </td>
-                                            <td className="text-center">
-                                                <NavLink
-                                                    to="/admin/office-locations"
-                                                    className="btn btn-sm btn-outline-info"
-                                                >
-                                                    <i className="bi bi-box-arrow-up-right"></i>
-                                                </NavLink>
-                                            </td>
-                                        </tr>
-                                        <tr>
-                                            <td>4</td>
-                                            <td>
-                                                <i className="bi bi-calendar-check me-2 text-warning"></i>
-                                                <strong>
-                                                    Today's Attendance
-                                                </strong>
-                                            </td>
-                                            <td className="text-center">
-                                                <span className="badge bg-warning text-dark">
-                                                    {stats.attendance_today ||
-                                                        0}
-                                                </span>
-                                            </td>
-                                            <td className="text-center">
-                                                <span className="badge bg-info">
-                                                    Updated
-                                                </span>
-                                            </td>
-                                            <td className="text-center">
-                                                <NavLink
-                                                    to="/admin/attendance"
-                                                    className="btn btn-sm btn-outline-warning"
-                                                >
-                                                    <i className="bi bi-box-arrow-up-right"></i>
-                                                </NavLink>
-                                            </td>
-                                        </tr>
+                                                    Belum ada data tepat waktu.
+                                                </td>
+                                            </tr>
+                                        ) : (
+                                            dashboard.top_on_time.map(
+                                                (row, i) => (
+                                                    <tr
+                                                        key={
+                                                            row.user_id || i
+                                                        }
+                                                    >
+                                                        <td>{i + 1}</td>
+                                                        <td className="fw-medium">
+                                                            {row.name}
+                                                        </td>
+                                                        <td className="text-end fw-bold">
+                                                            {row.on_time_count}
+                                                        </td>
+                                                    </tr>
+                                                ),
+                                            )
+                                        )}
                                     </tbody>
                                 </Table>
                             </div>
+                            <p className="small text-muted fst-italic mb-0 mt-3">
+                                *) Top 5 pengguna di semua divisi dengan
+                                presensi tepat waktu terbanyak tahun{" "}
+                                {dashboard.year}
+                            </p>
                         </div>
                     </div>
+                </Col>
+
+                <Col lg={7} xl={8}>
+                    <RecentAttendanceTable
+                        records={dashboard.recent_attendances}
+                        year={dashboard.year}
+                        availableYears={dashboard.available_years}
+                        onYearChange={setSelectedYear}
+                        showEmployeeName={true}
+                        viewAllLink="/admin/attendance"
+                        viewAllLabel="Lihat Semua"
+                        pageSize={5}
+                    />
                 </Col>
             </Row>
         </div>

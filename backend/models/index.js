@@ -8,6 +8,7 @@ import LeaveModel from "./leaveModels/leaveModel.js";
 import OfficeNetworkModel from "./officeNetworkModels/officeNetworkModel.js";
 import AppSettingModel from "./settingsModels/appSettingModel.js";
 import Holiday from "./settingsModels/Holiday.js";
+import NotificationModel from "./notificationModels/notificationModel.js";
 
 const Op = Sequelize.Op;
 
@@ -18,6 +19,7 @@ const Logbook = LogbookModel(Sequelize.DataTypes);
 const Leave = LeaveModel(Sequelize.DataTypes);
 const OfficeNetwork = OfficeNetworkModel(Sequelize.DataTypes);
 const AppSetting = AppSettingModel(Sequelize.DataTypes);
+const Notification = NotificationModel(Sequelize.DataTypes);
 
 // User - Division relationship
 User.belongsTo(Division, { foreignKey: "division_id", as: "division" });
@@ -57,6 +59,11 @@ Leave.belongsTo(User, { foreignKey: "reviewed_by", as: "reviewer" });
 Holiday.belongsTo(User, { foreignKey: "created_by", as: "creator" });
 User.hasMany(Holiday, { foreignKey: "created_by", as: "holidays_created" });
 
+// Notification - User relationships
+Notification.belongsTo(User, { foreignKey: "user_id", as: "recipient" });
+Notification.belongsTo(User, { foreignKey: "actor_id", as: "actor" });
+User.hasMany(Notification, { foreignKey: "user_id", as: "notifications" });
+
 const models = {
     Op,
     User,
@@ -67,6 +74,7 @@ const models = {
     OfficeNetwork,
     AppSetting,
     Holiday,
+    Notification,
 };
 
 export default models;

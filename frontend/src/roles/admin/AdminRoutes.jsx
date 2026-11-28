@@ -15,6 +15,7 @@ import Leave from "./Leave";
 import Holidays from "./Holidays";
 import Reports from "./Reports";
 import Settings from "./Settings"; // Modern settings with Tabs and enhanced UI/UX
+import DatabaseBackup from "./DatabaseBackup";
 import Profile from "./Profile";
 import WorkCalendar from "./WorkCalendar";
 
@@ -37,11 +38,14 @@ const AdminRoutes = () => {
                     <Route path="monitoring" element={<Monitoring />} />
                     <Route path="attendance" element={<Attendance />} />
                     <Route path="logbook" element={<Logbook />} />
+                    <Route path="logbooks" element={<Logbook />} />
                     <Route path="leave" element={<Leave />} />
+                    <Route path="leaves" element={<Leave />} />
                     <Route path="holidays" element={<Holidays />} />
                     <Route path="work-calendar" element={<WorkCalendar />} />
                     <Route path="reports" element={<Reports />} />
                     <Route path="system-settings" element={<Settings />} />
+                    <Route path="database-backup" element={<DatabaseBackup />} />
                     <Route
                         path="settings"
                         element={<Navigate to="system-settings" replace />}

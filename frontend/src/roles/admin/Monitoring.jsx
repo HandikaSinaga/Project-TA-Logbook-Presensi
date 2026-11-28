@@ -1,6 +1,5 @@
 import { useState, useEffect, useRef } from "react";
 import {
-    Modal,
     Badge,
     Spinner,
     OverlayTrigger,
@@ -8,8 +7,10 @@ import {
 } from "react-bootstrap";
 import axiosInstance from "../../utils/axiosInstance";
 import { getAvatarUrl } from "../../utils/Constant";
+import { getJakartaDate } from "../../utils/dateUtils";
 import toast from "react-hot-toast";
 import AdvancedFilters from "../../components/common/AdvancedFilters";
+import AttendanceDetailModal from "../../components/AttendanceDetailModal";
 
 const Monitoring = () => {
     const [loading, setLoading] = useState(true);
@@ -29,7 +30,7 @@ const Monitoring = () => {
 
     // Filters
     const [filters, setFilters] = useState({
-        date: new Date().toISOString().split("T")[0],
+        date: getJakartaDate(),
         division_id: "",
         status: "",
         work_type: "",
@@ -104,6 +105,20 @@ const Monitoring = () => {
         }
     };
 
+    const handleKpiStatusFilter = (statusValue) => {
+        setFilters((prev) => ({
+            ...prev,
+            status:
+                statusValue === ""
+                    ? ""
+                    : prev.status === statusValue
+                      ? ""
+                      : statusValue,
+            ...(statusValue === "" ? { work_type: "" } : {}),
+        }));
+        setCurrentPage(1);
+    };
+
     const handleQuickDate = (type) => {
         const today = new Date();
         let date;
@@ -125,7 +140,7 @@ const Monitoring = () => {
             default:
                 return;
         }
-        setFilters((f) => ({ ...f, date: date.toISOString().split("T")[0] }));
+        setFilters((f) => ({ ...f, date: getJakartaDate(date) }));
         setCurrentPage(1);
     };
 
@@ -169,7 +184,6 @@ const Monitoring = () => {
             if (silent) {
                 toast.success("Data diperbarui", {
                     duration: 2000,
-                    icon: "🔄",
                 });
             }
         } catch (error) {
@@ -188,9 +202,9 @@ const Monitoring = () => {
             total: data.length,
             present: data.filter((a) => a.status === "present").length,
             late: data.filter((a) => a.status === "late").length,
-            absent: 0, // Calculated differently
+            absent: data.filter((a) => a.status === "absent").length,
             onLeave: data.filter(
-                (a) => a.status === "leave" || a.status === "sick",
+                (a) => a.status === "leave" || a.status === "sick" || a.status === "excused",
             ).length,
             onsite: data.filter((a) => a.work_type === "onsite").length,
             offsite: data.filter((a) => a.work_type === "offsite").length,
@@ -205,7 +219,7 @@ const Monitoring = () => {
 
     const handleResetFilters = () => {
         setFilters({
-            date: new Date().toISOString().split("T")[0],
+            date: getJakartaDate(),
             division_id: "",
             status: "",
             work_type: "",
@@ -233,7 +247,7 @@ const Monitoring = () => {
             if (filters.status) params.append("status", filters.status);
 
             const response = await axiosInstance.get(
-                `/admin/attendances/export?${params.toString()}`,
+                `/admin/attendance/export?${params.toString()}`,
                 { responseType: "blob" },
             );
 
@@ -318,7 +332,7 @@ const Monitoring = () => {
             <div className="d-flex justify-content-between align-items-center mb-4">
                 <div>
                     <h2 className="mb-1">
-                        <i className="bi bi-monitor me-2 text-primary"></i>
+                        <i className="bi bi-display me-2 text-primary" aria-hidden="true"></i>
                         Monitoring Presensi Real-Time
                     </h2>
                     <p className="text-muted mb-0">
@@ -354,112 +368,101 @@ const Monitoring = () => {
                 </div>
             </div>
 
-            {/* Stats Cards */}
+            {/* Stats Cards — Vivid Highlight Boxes (Interactive Filter) */}
             <div className="row g-3 mb-4">
-                <div className="col-md-3">
-                    <div className="card border-0 shadow-sm h-100 card-hover">
-                        <div className="card-body">
-                            <div className="d-flex justify-content-between align-items-center">
-                                <div>
-                                    <p className="text-muted small mb-1">
-                                        Total Presensi
-                                    </p>
-                                    <h3 className="mb-0 fw-bold">
-                                        {stats.total}
-                                    </h3>
-                                </div>
-                                <div className="bg-primary bg-opacity-10 rounded-circle p-3">
-                                    <i className="bi bi-people fs-4 text-primary"></i>
-                                </div>
+                <div className="col-6 col-lg-3">
+                    <button
+                        type="button"
+                        className={`kpi-card kpi-blue h-100 ${!filters.status && !filters.work_type ? "is-active" : ""}`}
+                        onClick={() => handleKpiStatusFilter("")}
+                        aria-pressed={!filters.status && !filters.work_type}
+                        title="Tampilkan semua presensi"
+                    >
+                        <div className="kpi-card-body">
+                            <div>
+                                <h3 className="kpi-card-value">{stats.total}</h3>
+                                <p className="kpi-card-label">Total Presensi</p>
                             </div>
+                            <span className="kpi-card-icon" aria-hidden="true">
+                                <i className="bi bi-people-fill"></i>
+                            </span>
                         </div>
-                    </div>
+                    </button>
                 </div>
-                <div className="col-md-3">
-                    <div className="card border-0 shadow-sm h-100 card-hover">
-                        <div className="card-body">
-                            <div className="d-flex justify-content-between align-items-center">
-                                <div>
-                                    <p className="text-muted small mb-1">
-                                        Hadir
-                                    </p>
-                                    <h3 className="mb-0 fw-bold text-success">
-                                        {stats.present}
-                                    </h3>
-                                    <small className="text-muted">
-                                        {stats.total > 0
-                                            ? (
-                                                (stats.present /
-                                                    stats.total) *
-                                                100
-                                            ).toFixed(1)
-                                            : 0}
-                                        %
-                                    </small>
-                                </div>
-                                <div className="bg-success bg-opacity-10 rounded-circle p-3">
-                                    <i className="bi bi-check-circle fs-4 text-success"></i>
-                                </div>
+                <div className="col-6 col-lg-3">
+                    <button
+                        type="button"
+                        className={`kpi-card kpi-green h-100 ${filters.status === "present" ? "is-active" : ""}`}
+                        onClick={() => handleKpiStatusFilter("present")}
+                        aria-pressed={filters.status === "present"}
+                        title="Filter status Hadir"
+                    >
+                        <div className="kpi-card-body">
+                            <div>
+                                <h3 className="kpi-card-value">{stats.present}</h3>
+                                <p className="kpi-card-label">
+                                    Hadir (
+                                    {stats.total > 0
+                                        ? ((stats.present / stats.total) * 100).toFixed(1)
+                                        : 0}
+                                    %)
+                                </p>
                             </div>
+                            <span className="kpi-card-icon" aria-hidden="true">
+                                <i className="bi bi-check-circle-fill"></i>
+                            </span>
                         </div>
-                    </div>
+                    </button>
                 </div>
-                <div className="col-md-3">
-                    <div className="card border-0 shadow-sm h-100 card-hover">
-                        <div className="card-body">
-                            <div className="d-flex justify-content-between align-items-center">
-                                <div>
-                                    <p className="text-muted small mb-1">
-                                        Terlambat
-                                    </p>
-                                    <h3 className="mb-0 fw-bold text-warning">
-                                        {stats.late}
-                                    </h3>
-                                    <small className="text-muted">
-                                        {stats.total > 0
-                                            ? (
-                                                (stats.late / stats.total) *
-                                                100
-                                            ).toFixed(1)
-                                            : 0}
-                                        %
-                                    </small>
-                                </div>
-                                <div className="bg-warning bg-opacity-10 rounded-circle p-3">
-                                    <i className="bi bi-exclamation-circle fs-4 text-warning"></i>
-                                </div>
+                <div className="col-6 col-lg-3">
+                    <button
+                        type="button"
+                        className={`kpi-card kpi-orange h-100 ${filters.status === "late" ? "is-active" : ""}`}
+                        onClick={() => handleKpiStatusFilter("late")}
+                        aria-pressed={filters.status === "late"}
+                        title="Filter status Terlambat"
+                    >
+                        <div className="kpi-card-body">
+                            <div>
+                                <h3 className="kpi-card-value">{stats.late}</h3>
+                                <p className="kpi-card-label">
+                                    Terlambat (
+                                    {stats.total > 0
+                                        ? ((stats.late / stats.total) * 100).toFixed(1)
+                                        : 0}
+                                    %)
+                                </p>
                             </div>
+                            <span className="kpi-card-icon" aria-hidden="true">
+                                <i className="bi bi-exclamation-circle-fill"></i>
+                            </span>
                         </div>
-                    </div>
+                    </button>
                 </div>
-                <div className="col-md-3">
-                    <div className="card border-0 shadow-sm h-100 card-hover">
-                        <div className="card-body">
-                            <div className="d-flex justify-content-between align-items-center">
-                                <div>
-                                    <p className="text-muted small mb-1">
-                                        Izin/Cuti
-                                    </p>
-                                    <h3 className="mb-0 fw-bold text-info">
-                                        {stats.onLeave}
-                                    </h3>
-                                    <small className="text-muted">
-                                        {stats.total > 0
-                                            ? (
-                                                (stats.onLeave /
-                                                    stats.total) *
-                                                100
-                                            ).toFixed(1)
-                                            : 0}
-                                        %
-                                    </small>
-                                </div>
-                                <div className="bg-info bg-opacity-10 rounded-circle p-3">
-                                    <i className="bi bi-file-earmark-text fs-4 text-info"></i>
-                                </div>
+                <div className="col-6 col-lg-3">
+                    <button
+                        type="button"
+                        className={`kpi-card kpi-rose h-100 ${filters.status === "absent" ? "is-active" : ""}`}
+                        onClick={() => handleKpiStatusFilter("absent")}
+                        aria-pressed={filters.status === "absent"}
+                        title="Filter status Tidak Hadir"
+                    >
+                        <div className="kpi-card-body">
+                            <div>
+                                <h3 className="kpi-card-value">{stats.absent}</h3>
+                                <p className="kpi-card-label">
+                                    Tidak Hadir (
+                                    {stats.total > 0
+                                        ? ((stats.absent / stats.total) * 100).toFixed(1)
+                                        : 0}
+                                    %)
+                                </p>
                             </div>
+                            <span className="kpi-card-icon" aria-hidden="true">
+                                <i className="bi bi-x-circle-fill"></i>
+                            </span>
                         </div>
-                    </div>
+                    </button>
                 </div>
             </div>
 
@@ -480,27 +483,44 @@ const Monitoring = () => {
                         </label>
                         <div className="d-flex gap-2 flex-wrap align-items-center">
                             <button
-                                className={`btn btn-sm ${filters.date === new Date().toISOString().split("T")[0] ? "btn-primary" : "btn-outline-primary"}`}
+                                type="button"
+                                className={`btn btn-sm ${filters.date === getJakartaDate() ? "btn-primary" : "btn-outline-primary"}`}
                                 onClick={() => handleQuickDate("today")}
                             >
                                 <i className="bi bi-calendar-day me-1"></i>
                                 Hari Ini
                             </button>
                             <button
-                                className="btn btn-sm btn-outline-primary"
+                                type="button"
+                                className={`btn btn-sm ${(() => {
+                                    const y = new Date();
+                                    y.setDate(y.getDate() - 1);
+                                    return filters.date === getJakartaDate(y)
+                                        ? "btn-primary"
+                                        : "btn-outline-primary";
+                                })()}`}
                                 onClick={() => handleQuickDate("yesterday")}
                             >
                                 <i className="bi bi-calendar-minus me-1"></i>
                                 Kemarin
                             </button>
                             <button
-                                className="btn btn-sm btn-outline-primary"
+                                type="button"
+                                className={`btn btn-sm ${(() => {
+                                    const m = new Date();
+                                    const day = m.getDay();
+                                    m.setDate(m.getDate() + (day === 0 ? -6 : 1 - day));
+                                    return filters.date === getJakartaDate(m)
+                                        ? "btn-primary"
+                                        : "btn-outline-primary";
+                                })()}`}
                                 onClick={() => handleQuickDate("thisMonday")}
                             >
                                 <i className="bi bi-calendar-week me-1"></i>
                                 Senin Ini
                             </button>
                             <button
+                                type="button"
                                 className="btn btn-sm btn-outline-danger ms-auto"
                                 onClick={handleResetFilters}
                             >
@@ -1066,227 +1086,13 @@ const Monitoring = () => {
                 </div>
             )}
 
-            {/* Detail Modal */}
-            <Modal
+            {/* Detail Modal — unified AttendanceDetailModal */}
+            <AttendanceDetailModal
                 show={showDetailModal}
-                onHide={() => setShowDetailModal(false)}
-                size="lg"
-                centered
-            >
-                <Modal.Header closeButton className="border-bottom-0 pb-0">
-                    <Modal.Title>
-                        <i className="bi bi-info-circle me-2 text-primary"></i>
-                        Detail Presensi
-                    </Modal.Title>
-                </Modal.Header>
-                <Modal.Body>
-                    {selectedAttendance && (
-                        <div>
-                            {/* User Info */}
-                            <div className="card bg-light border-0 mb-3">
-                                <div className="card-body">
-                                    <div className="d-flex align-items-center">
-                                        <img
-                                            src={getAvatarUrl(
-                                                selectedAttendance.user,
-                                            )}
-                                            alt={selectedAttendance.user?.name}
-                                            className="rounded-circle me-3"
-                                            width="64"
-                                            height="64"
-                                            style={{ objectFit: "cover" }}
-                                            onError={(e) => {
-                                                e.target.src = `https://ui-avatars.com/api/?name=${encodeURIComponent(
-                                                    selectedAttendance.user
-                                                        ?.name || "User",
-                                                )}&background=0D8ABC&color=fff&size=128`;
-                                            }}
-                                        />
-                                        <div>
-                                            <h5 className="mb-1">
-                                                {selectedAttendance.user?.name}
-                                            </h5>
-                                            <p className="text-muted mb-1">
-                                                <i className="bi bi-credit-card me-1"></i>
-                                                {selectedAttendance.user?.nip}
-                                            </p>
-                                            <Badge bg="primary">
-                                                {selectedAttendance.user
-                                                    ?.division?.name ||
-                                                    "No Division"}
-                                            </Badge>
-                                        </div>
-                                    </div>
-                                </div>
-                            </div>
-
-                            {/* Attendance Details */}
-                            <div className="row g-3">
-                                <div className="col-md-6">
-                                    <div className="card border h-100">
-                                        <div className="card-body">
-                                            <h6 className="text-muted mb-3">
-                                                <i className="bi bi-clock-history me-2"></i>
-                                                Waktu Presensi
-                                            </h6>
-                                            <div className="mb-2">
-                                                <small className="text-muted d-block">
-                                                    Check In
-                                                </small>
-                                                <strong className="fs-5">
-                                                    {selectedAttendance.check_in_time
-                                                        ? new Date(
-                                                            selectedAttendance.check_in_time,
-                                                        ).toLocaleString(
-                                                            "id-ID",
-                                                        )
-                                                        : "-"}
-                                                </strong>
-                                            </div>
-                                            <div>
-                                                <small className="text-muted d-block">
-                                                    Check Out
-                                                </small>
-                                                <strong className="fs-5">
-                                                    {selectedAttendance.check_out_time ? (
-                                                        new Date(
-                                                            selectedAttendance.check_out_time,
-                                                        ).toLocaleString(
-                                                            "id-ID",
-                                                        )
-                                                    ) : (
-                                                        <Badge bg="warning">
-                                                            Belum Check Out
-                                                        </Badge>
-                                                    )}
-                                                </strong>
-                                            </div>
-                                        </div>
-                                    </div>
-                                </div>
-
-                                <div className="col-md-6">
-                                    <div className="card border h-100">
-                                        <div className="card-body">
-                                            <h6 className="text-muted mb-3">
-                                                <i className="bi bi-info-circle me-2"></i>
-                                                Status & Tipe
-                                            </h6>
-                                            <div className="mb-2">
-                                                <small className="text-muted d-block">
-                                                    Status Kehadiran
-                                                </small>
-                                                {(() => {
-                                                    const badge =
-                                                        getStatusBadge(
-                                                            selectedAttendance.status,
-                                                        );
-                                                    return (
-                                                        <Badge
-                                                            bg={badge.bg}
-                                                            className="fs-6 px-3 py-2"
-                                                        >
-                                                            <i
-                                                                className={`bi bi-${badge.icon} me-1`}
-                                                            ></i>
-                                                            {badge.text}
-                                                        </Badge>
-                                                    );
-                                                })()}
-                                            </div>
-                                            <div>
-                                                <small className="text-muted d-block">
-                                                    Tipe Kerja
-                                                </small>
-                                                {(() => {
-                                                    const badge =
-                                                        getWorkTypeBadge(
-                                                            selectedAttendance.work_type,
-                                                        );
-                                                    return (
-                                                        <Badge
-                                                            bg={badge.bg}
-                                                            className="fs-6 px-3 py-2"
-                                                        >
-                                                            <i
-                                                                className={`bi bi-${badge.icon} me-1`}
-                                                            ></i>
-                                                            {badge.text}
-                                                        </Badge>
-                                                    );
-                                                })()}
-                                            </div>
-                                        </div>
-                                    </div>
-                                </div>
-
-                                {selectedAttendance.work_type === "offsite" && (
-                                    <div className="col-12">
-                                        <div className="card border">
-                                            <div className="card-body">
-                                                <h6 className="text-muted mb-3">
-                                                    <i className="bi bi-file-text me-2"></i>
-                                                    Keterangan Offsite
-                                                </h6>
-                                                <p className="mb-0">
-                                                    {selectedAttendance.offsite_reason ||
-                                                        "-"}
-                                                </p>
-                                                {selectedAttendance.offsite_photo_url && (
-                                                    <div className="mt-3">
-                                                        <small className="text-muted d-block mb-2">
-                                                            Foto Bukti
-                                                        </small>
-                                                        <img
-                                                            src={
-                                                                selectedAttendance.offsite_photo_url
-                                                            }
-                                                            alt="Offsite proof"
-                                                            className="img-fluid rounded"
-                                                            style={{
-                                                                maxHeight:
-                                                                    "300px",
-                                                            }}
-                                                        />
-                                                    </div>
-                                                )}
-                                            </div>
-                                        </div>
-                                    </div>
-                                )}
-
-                                {selectedAttendance.location && (
-                                    <div className="col-12">
-                                        <div className="card border">
-                                            <div className="card-body">
-                                                <h6 className="text-muted mb-2">
-                                                    <i className="bi bi-geo-alt me-2"></i>
-                                                    Lokasi
-                                                </h6>
-                                                <p className="mb-0">
-                                                    {
-                                                        selectedAttendance
-                                                            .location.name
-                                                    }
-                                                </p>
-                                            </div>
-                                        </div>
-                                    </div>
-                                )}
-                            </div>
-                        </div>
-                    )}
-                </Modal.Body>
-                <Modal.Footer className="border-top-0">
-                    <button
-                        className="btn btn-secondary"
-                        onClick={() => setShowDetailModal(false)}
-                    >
-                        <i className="bi bi-x-lg me-2"></i>
-                        Tutup
-                    </button>
-                </Modal.Footer>
-            </Modal>
+                onClose={() => setShowDetailModal(false)}
+                attendance={selectedAttendance}
+                showUserInfo={true}
+            />
 
             {/* Custom CSS */}
             <style jsx>{`

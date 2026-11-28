@@ -1,9 +1,22 @@
-import { useState, useEffect } from "react";
+import { useState, useEffect, useRef } from "react";
+import { useSearchParams } from "react-router-dom";
 import axiosInstance from "../../utils/axiosInstance";
 import toast from "react-hot-toast";
+import { parseModuleDeepLink } from "../../utils/calendarDeepLink";
 import LeaveDetailModal from "../../components/LeaveDetailModal";
+import AppModal from "../../components/common/AppModal";
+import ConfirmModal from "../../components/common/ConfirmModal";
 
 const Leave = () => {
+    const [searchParams] = useSearchParams();
+    const initialDeepLink = parseModuleDeepLink(searchParams, [
+        "pending",
+        "approved",
+        "rejected",
+    ]);
+    const openedLeaveRef = useRef(null);
+    const handledApplyDateRef = useRef(null);
+
     const [loading, setLoading] = useState(true);
     const [leaves, setLeaves] = useState([]);
     const [filteredLeaves, setFilteredLeaves] = useState([]);
@@ -34,10 +47,14 @@ const Leave = () => {
     });
     const [previewFile, setPreviewFile] = useState(null);
 
-    // Filter states
-    const [filterStatus, setFilterStatus] = useState("all");
-    const [filterDateFrom, setFilterDateFrom] = useState("");
-    const [filterDateTo, setFilterDateTo] = useState("");
+    // Filter states (supports ?date=, ?date_from=, ?date_to=, ?status=, ?open=, ?apply_date=)
+    const [filterStatus, setFilterStatus] = useState(
+        initialDeepLink.status || "all",
+    );
+    const [filterDateFrom, setFilterDateFrom] = useState(
+        initialDeepLink.dateFrom,
+    );
+    const [filterDateTo, setFilterDateTo] = useState(initialDeepLink.dateTo);
     const [searchQuery, setSearchQuery] = useState("");
 
     // Pagination state
@@ -51,7 +68,6 @@ const Leave = () => {
         fetchUserProfile();
         fetchLeaveQuota();
         fetchSystemSettings();
-        fetchLeaveHistory().finally(() => setLoading(false));
     }, []);
 
     const fetchUserProfile = async () => {
@@ -63,43 +79,71 @@ const Leave = () => {
         }
     };
 
-    // Fetch history when page or filters change
+    // Sync deep-link filters & apply_date modal trigger
     useEffect(() => {
-        if (
-            page > 1 ||
-            filterStatus ||
-            filterDateFrom ||
-            filterDateTo ||
-            searchQuery
-        ) {
-            fetchLeaveHistory();
+        const dl = parseModuleDeepLink(searchParams, [
+            "pending",
+            "approved",
+            "rejected",
+            "all",
+        ]);
+        if (dl.hasDateFilter) {
+            setFilterDateFrom(dl.dateFrom);
+            setFilterDateTo(dl.dateTo);
+            setPage(1);
         }
+        if (dl.status) {
+            setFilterStatus(dl.status);
+            setPage(1);
+        }
+        if (dl.applyDate && handledApplyDateRef.current !== dl.applyDate) {
+            handledApplyDateRef.current = dl.applyDate;
+            setFormData((prev) => ({
+                ...prev,
+                start_date: dl.applyDate,
+                end_date: dl.applyDate,
+            }));
+            setShowModal(true);
+        }
+    }, [searchParams]);
+
+    // Auto-open specific leave detail modal when deep-linked (?open=<id>)
+    useEffect(() => {
+        const dl = parseModuleDeepLink(searchParams);
+        if (
+            dl.openId &&
+            openedLeaveRef.current !== dl.openId &&
+            leaves.length > 0
+        ) {
+            const match = leaves.find((l) => Number(l.id) === dl.openId);
+            if (match) {
+                openedLeaveRef.current = dl.openId;
+                setSelectedLeave(match);
+                setShowDetailModal(true);
+            }
+        }
+    }, [leaves, searchParams]);
+
+    // Fetch history on mount and whenever page or filters change
+    useEffect(() => {
+        fetchLeaveHistory().finally(() => setLoading(false));
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [page, filterStatus, filterDateFrom, filterDateTo, searchQuery]);
 
-    // Recalculate remaining when leaveQuota changes
+    // Recalculate remaining whenever leaveQuota or used days change (including 0 leaves!)
     useEffect(() => {
-        if (leaveQuota && leaves.length > 0) {
-            const usedDays = leaves
-                .filter((l) => l.status === "approved")
-                .reduce(
-                    (sum, leave) =>
-                        sum + calculateDays(leave.start_date, leave.end_date),
-                    0
-                );
-
-            setStats((prevStats) => {
-                if (prevStats.remaining !== leaveQuota.quota - usedDays) {
-                    return {
-                        ...prevStats,
-                        remaining: leaveQuota.quota - usedDays,
-                    };
-                }
-                return prevStats;
-            });
-        }
-        // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [leaveQuota, leaves.length]);
+        if (!leaveQuota) return;
+        setStats((prevStats) => {
+            const nextRemaining = Math.max(0, leaveQuota.quota - (prevStats.used || 0));
+            if (prevStats.remaining !== nextRemaining) {
+                return {
+                    ...prevStats,
+                    remaining: nextRemaining,
+                };
+            }
+            return prevStats;
+        });
+    }, [leaveQuota, stats.used]);
 
     // Auto-scroll modal to top when opened
     useEffect(() => {
@@ -166,29 +210,45 @@ const Leave = () => {
             }
 
             const response = await axiosInstance.get("/user/izin", { params });
-            const data = response.data.data || response.data || [];
-            setLeaves(Array.isArray(data) ? data : []);
-            setFilteredLeaves(Array.isArray(data) ? data : []);
+            const rawData = response.data.data || [];
+            const data = Array.isArray(rawData) ? rawData : [];
+            setLeaves(data);
+            setFilteredLeaves(data);
             setPagination(response.data.pagination || null);
 
-            // Calculate stats
-            const totalRecords =
-                response.data.pagination?.total_records || data.length;
-
-            // Calculate used days (approved only) from current page data
-            const usedDays = data
-                .filter((l) => l.status === "approved")
-                .reduce(
-                    (sum, leave) =>
-                        sum + calculateDays(leave.start_date, leave.end_date),
-                    0
-                );
+            const apiStats = response.data.stats;
+            const approvedCount = apiStats
+                ? apiStats.approved
+                : data.filter((l) => l.status === "approved").length;
+            const pendingCount = apiStats
+                ? apiStats.pending
+                : data.filter((l) => l.status === "pending").length;
+            const rejectedCount = apiStats
+                ? apiStats.rejected
+                : data.filter((l) => l.status === "rejected").length;
+            const usedDays = apiStats
+                ? apiStats.used
+                : data
+                      .filter((l) => l.status === "approved")
+                      .reduce(
+                          (sum, leave) =>
+                              sum + calculateDays(leave.start_date, leave.end_date),
+                          0,
+                      );
+            const totalRecords = apiStats
+                ? apiStats.total
+                : response.data.pagination?.total_records || data.length;
 
             setStats((prevStats) => ({
                 ...prevStats,
                 total: totalRecords,
+                approved: approvedCount,
+                pending: pendingCount,
+                rejected: rejectedCount,
                 used: usedDays,
-                remaining: leaveQuota ? leaveQuota.quota - usedDays : 0,
+                remaining: leaveQuota
+                    ? Math.max(0, leaveQuota.quota - usedDays)
+                    : prevStats.remaining,
             }));
         } catch (error) {
             console.error("Error fetching leaves:", error);
@@ -260,18 +320,17 @@ const Leave = () => {
             return;
         }
 
-        // Validate deadline for izin type - H-1 means different day, not 24 hours
+        // Validate deadline for izin type - H-1 means different local day
         if (formData.type === "izin") {
             const today = new Date();
-            today.setHours(0, 0, 0, 0); // Start of today
+            today.setHours(0, 0, 0, 0);
 
-            const startDate = new Date(formData.start_date);
-            startDate.setHours(0, 0, 0, 0); // Start of leave date
+            const [sy, sm, sd] = String(formData.start_date).split("-").map(Number);
+            const startDate = new Date(sy, sm - 1, sd);
+            startDate.setHours(0, 0, 0, 0);
 
-            // Check if leave date is today or in the past
             if (startDate <= today) {
                 toast.error("Izin harus diajukan minimal H-1 (minimal besok)", {
-                    icon: "⚠️",
                     duration: 4000,
                 });
                 return;
@@ -481,123 +540,92 @@ const Leave = () => {
                 </div>
             </div>
 
-            {/* Stats Cards - Subtle Gradient */}
+            {/* Stats Cards - Interactive Status Filters */}
             <div className="row g-3 mb-4">
                 <div className="col-6 col-md-3">
-                    <div className="card border-0 shadow-sm h-100">
-                        <div
-                            className="card-body"
-                            style={{
-                                background:
-                                    "linear-gradient(135deg, #e0e7ff 0%, #f0f4ff 100%)",
-                            }}
-                        >
-                            <div className="d-flex justify-content-between align-items-start mb-2">
-                                <div>
-                                    <p className="mb-1 text-muted small">
-                                        Total Pengajuan
-                                    </p>
-                                    <h2 className="mb-0 fw-bold text-primary">
-                                        {stats.total}
-                                    </h2>
-                                </div>
-                                <div className="bg-primary bg-opacity-10 rounded-circle p-2">
-                                    <i className="bi bi-file-text text-primary fs-4"></i>
-                                </div>
+                    <button
+                        type="button"
+                        className={`kpi-card kpi-blue h-100 ${filterStatus === "all" ? "is-active" : ""}`}
+                        onClick={() => {
+                            setFilterStatus("all");
+                            setPage(1);
+                        }}
+                        aria-pressed={filterStatus === "all"}
+                        title="Tampilkan semua pengajuan izin"
+                    >
+                        <div className="kpi-card-body">
+                            <div>
+                                <h2 className="kpi-card-value">{stats.total}</h2>
+                                <p className="kpi-card-label">Total Pengajuan</p>
+                                <div className="kpi-card-meta">Semua pengajuan</div>
                             </div>
-                            <div className="mt-2 small text-muted">
-                                <i className="bi bi-calendar-check me-1"></i>
-                                Semua pengajuan
-                            </div>
+                            <span className="kpi-card-icon" aria-hidden="true">
+                                <i className="bi bi-file-text-fill"></i>
+                            </span>
                         </div>
-                    </div>
+                    </button>
                 </div>
                 <div className="col-6 col-md-3">
-                    <div className="card border-0 shadow-sm h-100">
-                        <div
-                            className="card-body"
-                            style={{
-                                background:
-                                    "linear-gradient(135deg, #d1fae5 0%, #ecfdf5 100%)",
-                            }}
-                        >
-                            <div className="d-flex justify-content-between align-items-start mb-2">
-                                <div>
-                                    <p className="mb-1 text-muted small">
-                                        Disetujui
-                                    </p>
-                                    <h2 className="mb-0 fw-bold text-success">
-                                        {stats.approved}
-                                    </h2>
-                                </div>
-                                <div className="bg-success bg-opacity-10 rounded-circle p-2">
-                                    <i className="bi bi-check-circle-fill text-success fs-4"></i>
-                                </div>
+                    <button
+                        type="button"
+                        className={`kpi-card kpi-green h-100 ${filterStatus === "approved" ? "is-active" : ""}`}
+                        onClick={() => {
+                            setFilterStatus((prev) => (prev === "approved" ? "all" : "approved"));
+                            setPage(1);
+                        }}
+                        aria-pressed={filterStatus === "approved"}
+                        title="Filter pengajuan Disetujui"
+                    >
+                        <div className="kpi-card-body">
+                            <div>
+                                <h2 className="kpi-card-value">{stats.approved}</h2>
+                                <p className="kpi-card-label">Disetujui</p>
+                                <div className="kpi-card-meta">{stats.used} hari terpakai</div>
                             </div>
-                            <div className="mt-2 small text-muted">
-                                <i className="bi bi-hand-thumbs-up me-1"></i>
-                                {stats.used} hari terpakai
-                            </div>
+                            <span className="kpi-card-icon" aria-hidden="true">
+                                <i className="bi bi-check-circle-fill"></i>
+                            </span>
                         </div>
-                    </div>
+                    </button>
                 </div>
                 <div className="col-6 col-md-3">
-                    <div className="card border-0 shadow-sm h-100">
-                        <div
-                            className="card-body"
-                            style={{
-                                background:
-                                    "linear-gradient(135deg, #fef3c7 0%, #fefce8 100%)",
-                            }}
-                        >
-                            <div className="d-flex justify-content-between align-items-start mb-2">
-                                <div>
-                                    <p className="mb-1 text-muted small">
-                                        Pending
-                                    </p>
-                                    <h2 className="mb-0 fw-bold text-warning">
-                                        {stats.pending}
-                                    </h2>
-                                </div>
-                                <div className="bg-warning bg-opacity-10 rounded-circle p-2">
-                                    <i className="bi bi-clock-fill text-warning fs-4"></i>
-                                </div>
+                    <button
+                        type="button"
+                        className={`kpi-card kpi-orange h-100 ${filterStatus === "pending" ? "is-active" : ""}`}
+                        onClick={() => {
+                            setFilterStatus((prev) => (prev === "pending" ? "all" : "pending"));
+                            setPage(1);
+                        }}
+                        aria-pressed={filterStatus === "pending"}
+                        title="Filter pengajuan Menunggu"
+                    >
+                        <div className="kpi-card-body">
+                            <div>
+                                <h2 className="kpi-card-value">{stats.pending}</h2>
+                                <p className="kpi-card-label">Menunggu</p>
+                                <div className="kpi-card-meta">Menunggu persetujuan</div>
                             </div>
-                            <div className="mt-2 small text-muted">
-                                <i className="bi bi-hourglass-split me-1"></i>
-                                Menunggu persetujuan
-                            </div>
+                            <span className="kpi-card-icon" aria-hidden="true">
+                                <i className="bi bi-clock-fill"></i>
+                            </span>
                         </div>
-                    </div>
+                    </button>
                 </div>
                 <div className="col-6 col-md-3">
-                    <div className="card border-0 shadow-sm h-100">
-                        <div
-                            className="card-body"
-                            style={{
-                                background:
-                                    "linear-gradient(135deg, #dbeafe 0%, #eff6ff 100%)",
-                            }}
-                        >
-                            <div className="d-flex justify-content-between align-items-start mb-2">
-                                <div>
-                                    <p className="mb-1 text-muted small">
-                                        Kuota Tersisa
-                                    </p>
-                                    <h2 className="mb-0 fw-bold text-info">
-                                        {leaveQuota ? stats.remaining : "-"}
-                                    </h2>
-                                </div>
-                                <div className="bg-info bg-opacity-10 rounded-circle p-2">
-                                    <i className="bi bi-calendar3 text-info fs-4"></i>
+                    <div className="kpi-card kpi-rose h-100">
+                        <div className="kpi-card-body">
+                            <div>
+                                <h2 className="kpi-card-value">{leaveQuota ? stats.remaining : "-"}</h2>
+                                <p className="kpi-card-label">Kuota Tersisa</p>
+                                <div className="kpi-card-meta">
+                                    {leaveQuota
+                                        ? `dari ${leaveQuota.quota} hari`
+                                        : "Tidak dibatasi"}
                                 </div>
                             </div>
-                            <div className="mt-2 small text-muted">
-                                <i className="bi bi-info-circle me-1"></i>
-                                {leaveQuota
-                                    ? `dari ${leaveQuota.quota} hari`
-                                    : "Tidak dibatasi"}
-                            </div>
+                            <span className="kpi-card-icon" aria-hidden="true">
+                                <i className="bi bi-calendar3"></i>
+                            </span>
                         </div>
                     </div>
                 </div>
@@ -665,10 +693,10 @@ const Leave = () => {
                                     setPage(1);
                                 }}
                             >
-                                <option value="">📋 Semua Status</option>
-                                <option value="pending">⏳ Pending</option>
-                                <option value="approved">✅ Disetujui</option>
-                                <option value="rejected">❌ Ditolak</option>
+                                <option value="all">Semua Status</option>
+                                <option value="pending">Pending</option>
+                                <option value="approved">Disetujui</option>
+                                <option value="rejected">Ditolak</option>
                             </select>
                         </div>
                         <div className="col-md-3">
@@ -819,14 +847,14 @@ const Leave = () => {
                                                         <i className="bi bi-inbox fs-1 d-block mb-3 opacity-50"></i>
                                                         <p className="mb-0">
                                                             {searchQuery ||
-                                                            filterStatus ||
+                                                            (filterStatus && filterStatus !== "all") ||
                                                             filterDateFrom ||
                                                             filterDateTo
                                                                 ? "Tidak ada data yang sesuai dengan filter"
                                                                 : "Belum ada pengajuan izin"}
                                                         </p>
                                                         {!searchQuery &&
-                                                            !filterStatus &&
+                                                            (!filterStatus || filterStatus === "all") &&
                                                             !filterDateFrom &&
                                                             !filterDateTo && (
                                                                 <button
@@ -888,13 +916,9 @@ const Leave = () => {
                                                                 )}
                                                             </span>
                                                         </td>
-                                                        <td>
+                                                        <td style={{ maxWidth: "280px" }}>
                                                             <div
-                                                                className="text-truncate small"
-                                                                style={{
-                                                                    maxWidth:
-                                                                        "200px",
-                                                                }}
+                                                                className="text-clamp-2 small"
                                                                 title={
                                                                     leave.reason
                                                                 }
@@ -1086,674 +1110,361 @@ const Leave = () => {
                 </div>
             </div>
 
-            {/* Form Modal - Scrollable */}
-            {showModal && (
-                <div
-                    className="modal show d-block"
-                    style={{
-                        backgroundColor: "rgba(0,0,0,0.5)",
-                        overflow: "auto",
-                    }}
-                    onClick={(e) => {
-                        if (e.target.className.includes("modal show")) {
-                            setShowModal(false);
-                            setFormData({
-                                start_date: "",
-                                end_date: "",
-                                type: "izin",
-                                reason: "",
-                                attachment: null,
-                            });
-                            setPreviewFile(null);
-                        }
-                    }}
-                >
-                    <div
-                        className="modal-dialog modal-lg"
-                        style={{ margin: "1.75rem auto" }}
-                    >
-                        <div
-                            className="modal-content"
-                            style={{
-                                display: "flex",
-                                flexDirection: "column",
-                                maxHeight: "calc(100vh - 3.5rem)",
+            {/* Form Modal — Ajukan Izin */}
+            <AppModal
+                show={showModal}
+                onClose={() => {
+                    setShowModal(false);
+                    setFormData({
+                        start_date: "",
+                        end_date: "",
+                        type: "izin",
+                        reason: "",
+                        attachment: null,
+                    });
+                    setPreviewFile(null);
+                }}
+                title="Ajukan Izin Magang"
+                subtitle="Isi formulir pengajuan izin dengan lengkap dan jelas"
+                icon="bi-calendar-plus"
+                tone="primary"
+                size="lg"
+                staticBackdrop
+                footer={
+                    <>
+                        <button
+                            type="button"
+                            className="btn btn-outline-secondary btn-compact-mobile"
+                            onClick={() => {
+                                setShowModal(false);
+                                setFormData({
+                                    start_date: "",
+                                    end_date: "",
+                                    type: "izin",
+                                    reason: "",
+                                    attachment: null,
+                                });
+                                setPreviewFile(null);
                             }}
                         >
-                            <div
-                                className="modal-header border-0"
-                                style={{
-                                    background:
-                                        "linear-gradient(135deg, #e0e7ff 0%, #f0f4ff 100%)",
-                                    flexShrink: 0,
-                                }}
-                            >
-                                <h5 className="modal-title d-flex align-items-center">
-                                    <div className="bg-primary bg-opacity-10 rounded-circle p-2 me-3">
-                                        <i className="bi bi-calendar-plus text-primary fs-4"></i>
-                                    </div>
+                            Batal
+                        </button>
+                        <button
+                            type="submit"
+                            form="user-leave-form"
+                            className="btn btn-primary btn-compact-mobile"
+                            disabled={
+                                Boolean(
+                                    leaveQuota &&
+                                        formData.start_date &&
+                                        formData.end_date &&
+                                        calculateDays(
+                                            formData.start_date,
+                                            formData.end_date,
+                                        ) > stats.remaining,
+                                )
+                            }
+                        >
+                            <i className="bi bi-send" aria-hidden="true" />
+                            Ajukan Izin
+                        </button>
+                    </>
+                }
+            >
+                <form id="user-leave-form" onSubmit={handleSubmit}>
+                    {/* Info Alert */}
+                    <div className="alert alert-info py-2 px-3 mb-3 small">
+                        <div className="d-flex align-items-start gap-2">
+                            <i
+                                className="bi bi-info-circle-fill mt-1 flex-shrink-0"
+                                aria-hidden="true"
+                            />
+                            <div className="flex-grow-1">
+                                <div className="mb-1">
+                                    <strong>Izin:</strong> Lampiran{" "}
+                                    <span className="badge bg-secondary">Opsional</span>, minimal{" "}
+                                    <strong>
+                                        {systemSettings.leave_submission_deadline_hours === 24
+                                            ? "H-1"
+                                            : `${systemSettings.leave_submission_deadline_hours} jam`}
+                                    </strong>
+                                    , alasan ≥{" "}
+                                    <strong>{systemSettings.leave_min_reason_chars} karakter</strong>.
+                                </div>
+                                <div className={leaveQuota ? "mb-1" : "mb-0"}>
+                                    <strong>Sakit:</strong> Surat dokter{" "}
+                                    <span className="badge bg-danger">WAJIB</span>, alasan ≥{" "}
+                                    <strong>{systemSettings.leave_min_reason_chars} karakter</strong>.
+                                </div>
+                                {leaveQuota && (
                                     <div>
-                                        <div className="fw-bold text-primary">
-                                            Ajukan Izin Magang
-                                        </div>
-                                        <small
-                                            className="text-muted"
-                                            style={{ fontSize: "0.85rem" }}
-                                        >
-                                            Isi formulir dengan lengkap dan
-                                            jelas
-                                        </small>
+                                        <strong>Sisa Kuota:</strong>{" "}
+                                        <span className="badge bg-warning">
+                                            {stats.remaining} / {leaveQuota.quota} hari
+                                        </span>
                                     </div>
-                                </h5>
-                                <button
-                                    type="button"
-                                    className="btn-close"
-                                    onClick={() => {
-                                        setShowModal(false);
-                                        setFormData({
-                                            start_date: "",
-                                            end_date: "",
-                                            type: "izin",
-                                            reason: "",
-                                            attachment: null,
-                                        });
-                                        setPreviewFile(null);
-                                    }}
-                                ></button>
+                                )}
                             </div>
-                            <form onSubmit={handleSubmit}>
-                                <div
-                                    className="modal-body"
-                                    style={{
-                                        overflowY: "auto",
-                                        flex: "1 1 auto",
-                                        maxHeight: "calc(100vh - 250px)",
-                                    }}
-                                >
-                                    {/* Info Alert */}
-                                    <div
-                                        className="alert alert-info border-0 mb-3"
-                                        style={{ padding: "0.75rem 1rem" }}
-                                    >
-                                        <div className="d-flex align-items-start">
-                                            <i
-                                                className="bi bi-info-circle-fill me-2"
-                                                style={{ fontSize: "1.25rem" }}
-                                            ></i>
-                                            <div className="flex-grow-1">
-                                                <h6
-                                                    className="mb-2 fw-bold"
-                                                    style={{
-                                                        fontSize: "0.95rem",
-                                                    }}
-                                                >
-                                                    📋 Informasi Pengajuan Izin
-                                                </h6>
-                                                <div
-                                                    style={{
-                                                        fontSize: "0.85rem",
-                                                        lineHeight: "1.6",
-                                                    }}
-                                                >
-                                                    <div className="mb-2">
-                                                        <strong>
-                                                            <i className="bi bi-person-x me-1"></i>
-                                                            Izin:
-                                                        </strong>
-                                                        Foto{" "}
-                                                        <span className="badge bg-secondary">
-                                                            Opsional
-                                                        </span>
-                                                        , minimal{" "}
-                                                        <strong className="text-primary">
-                                                            {systemSettings.leave_submission_deadline_hours ===
-                                                            24
-                                                                ? "H-1"
-                                                                : `${systemSettings.leave_submission_deadline_hours} jam`}
-                                                        </strong>
-                                                        , alasan ≥{" "}
-                                                        <strong className="text-primary">
-                                                            {
-                                                                systemSettings.leave_min_reason_chars
-                                                            }{" "}
-                                                            karakter
-                                                        </strong>
-                                                    </div>
-                                                    <div className="mb-2">
-                                                        <strong>
-                                                            <i className="bi bi-hospital me-1"></i>
-                                                            Sakit:
-                                                        </strong>
-                                                        Surat{" "}
-                                                        <span className="badge bg-danger">
-                                                            WAJIB
-                                                        </span>
-                                                        , alasan ≥{" "}
-                                                        <strong className="text-primary">
-                                                            {
-                                                                systemSettings.leave_min_reason_chars
-                                                            }{" "}
-                                                            karakter
-                                                        </strong>
-                                                    </div>
-                                                    {leaveQuota && (
-                                                        <div
-                                                            className="alert alert-warning py-1 px-2 mb-0"
-                                                            style={{
-                                                                fontSize:
-                                                                    "0.85rem",
-                                                            }}
-                                                        >
-                                                            <i className="bi bi-calendar3 me-1"></i>
-                                                            <strong>
-                                                                Kuota:
-                                                            </strong>{" "}
-                                                            <span className="badge bg-warning text-dark">
-                                                                {
-                                                                    stats.remaining
-                                                                }{" "}
-                                                                /{" "}
-                                                                {
-                                                                    leaveQuota.quota
-                                                                }{" "}
-                                                                hari
-                                                            </span>
-                                                        </div>
-                                                    )}
-                                                </div>
-                                            </div>
-                                        </div>
-                                    </div>
-
-                                    {/* Date Fields */}
-                                    <div className="row mb-3">
-                                        <div className="col-md-6">
-                                            <label className="form-label fw-semibold">
-                                                <i className="bi bi-calendar-event text-primary me-1"></i>
-                                                Tanggal Mulai
-                                                <span className="text-danger">
-                                                    *
-                                                </span>
-                                            </label>
-                                            <input
-                                                type="date"
-                                                className="form-control"
-                                                value={formData.start_date}
-                                                onChange={(e) =>
-                                                    setFormData({
-                                                        ...formData,
-                                                        start_date:
-                                                            e.target.value,
-                                                    })
-                                                }
-                                                required
-                                            />
-                                        </div>
-                                        <div className="col-md-6">
-                                            <label className="form-label fw-semibold">
-                                                <i className="bi bi-calendar-check text-success me-1"></i>
-                                                Tanggal Selesai
-                                                <span className="text-danger">
-                                                    *
-                                                </span>
-                                            </label>
-                                            <input
-                                                type="date"
-                                                className="form-control"
-                                                value={formData.end_date}
-                                                onChange={(e) =>
-                                                    setFormData({
-                                                        ...formData,
-                                                        end_date:
-                                                            e.target.value,
-                                                    })
-                                                }
-                                                min={formData.start_date}
-                                                required
-                                            />
-                                        </div>
-                                    </div>
-
-                                    {/* Duration Display */}
-                                    {formData.start_date &&
-                                        formData.end_date && (
-                                            <div className="alert alert-secondary bg-opacity-10 border-0 mb-3">
-                                                <i className="bi bi-hourglass-split me-2"></i>
-                                                <strong>Durasi:</strong>{" "}
-                                                {calculateDays(
-                                                    formData.start_date,
-                                                    formData.end_date
-                                                )}{" "}
-                                                hari
-                                                {leaveQuota &&
-                                                    calculateDays(
-                                                        formData.start_date,
-                                                        formData.end_date
-                                                    ) > stats.remaining && (
-                                                        <span className="text-danger ms-2">
-                                                            <i className="bi bi-exclamation-triangle-fill me-1"></i>
-                                                            Melebihi kuota
-                                                            tersisa!
-                                                        </span>
-                                                    )}
-                                            </div>
-                                        )}
-
-                                    {/* Type Select */}
-                                    <div className="mb-3">
-                                        <label className="form-label fw-semibold">
-                                            <i className="bi bi-tag text-info me-1"></i>
-                                            Jenis Izin
-                                            <span className="text-danger">
-                                                *
-                                            </span>
-                                        </label>
-                                        <select
-                                            className="form-select"
-                                            value={formData.type}
-                                            onChange={(e) =>
-                                                setFormData({
-                                                    ...formData,
-                                                    type: e.target.value,
-                                                })
-                                            }
-                                            required
-                                        >
-                                            <option value="izin">
-                                                🚶 Izin
-                                            </option>
-                                            <option value="sakit">
-                                                🏥 Sakit
-                                            </option>
-                                        </select>
-                                        <div className="form-text">
-                                            {formData.type === "sakit" && (
-                                                <>
-                                                    <i className="bi bi-info-circle me-1"></i>
-                                                    Wajib melampirkan surat
-                                                    keterangan sakit
-                                                </>
-                                            )}
-                                        </div>
-                                    </div>
-
-                                    {/* Reason Textarea */}
-                                    <div className="mb-3">
-                                        <label className="form-label fw-semibold">
-                                            <i className="bi bi-chat-left-text text-warning me-1"></i>
-                                            Alasan Izin
-                                            <span className="text-danger">
-                                                *
-                                            </span>
-                                        </label>
-                                        <textarea
-                                            className={`form-control ${
-                                                formData.reason.length > 0 &&
-                                                formData.reason.length <
-                                                    systemSettings.leave_min_reason_chars
-                                                    ? "is-invalid"
-                                                    : formData.reason.length >=
-                                                      systemSettings.leave_min_reason_chars
-                                                    ? "is-valid"
-                                                    : ""
-                                            }`}
-                                            rows="4"
-                                            value={formData.reason}
-                                            onChange={(e) =>
-                                                setFormData({
-                                                    ...formData,
-                                                    reason: e.target.value,
-                                                })
-                                            }
-                                            placeholder={`Jelaskan alasan pengajuan izin dengan lengkap dan jelas (minimal ${systemSettings.leave_min_reason_chars} karakter)...`}
-                                            maxLength="500"
-                                            style={{ resize: "none" }}
-                                            required
-                                        ></textarea>
-                                        <div className="form-text d-flex justify-content-between align-items-center">
-                                            <span>
-                                                {formData.reason.length <
-                                                systemSettings.leave_min_reason_chars ? (
-                                                    <>
-                                                        <i className="bi bi-exclamation-circle text-danger me-1"></i>
-                                                        <span className="text-danger">
-                                                            Minimal{" "}
-                                                            {
-                                                                systemSettings.leave_min_reason_chars
-                                                            }{" "}
-                                                            karakter
-                                                        </span>
-                                                    </>
-                                                ) : (
-                                                    <>
-                                                        <i className="bi bi-check-circle text-success me-1"></i>
-                                                        <span className="text-success">
-                                                            Alasan sudah
-                                                            memenuhi syarat
-                                                        </span>
-                                                    </>
-                                                )}
-                                            </span>
-                                            <span
-                                                className={
-                                                    formData.reason.length > 450
-                                                        ? "text-danger fw-bold"
-                                                        : formData.reason
-                                                              .length >=
-                                                          systemSettings.leave_min_reason_chars
-                                                        ? "text-success"
-                                                        : "text-muted"
-                                                }
-                                            >
-                                                {formData.reason.length} / 500
-                                                karakter
-                                            </span>
-                                        </div>
-                                    </div>
-
-                                    {/* File Upload */}
-                                    <div className="mb-3">
-                                        <label className="form-label fw-semibold">
-                                            <i className="bi bi-paperclip text-secondary me-1"></i>
-                                            Lampiran{" "}
-                                            {formData.type === "izin" && (
-                                                <span className="badge bg-secondary">
-                                                    Opsional
-                                                </span>
-                                            )}
-                                            {formData.type === "sakit" && (
-                                                <span className="badge bg-danger">
-                                                    WAJIB
-                                                </span>
-                                            )}
-                                        </label>
-                                        <input
-                                            type="file"
-                                            className="form-control"
-                                            accept=".jpg,.jpeg,.png,.gif,.pdf"
-                                            onChange={handleFileChange}
-                                            required={formData.type === "sakit"}
-                                        />
-                                        <div className="form-text">
-                                            {formData.type === "sakit" ? (
-                                                <div
-                                                    className="alert alert-warning py-1 px-2 mb-0 mt-2"
-                                                    style={{
-                                                        fontSize: "0.85rem",
-                                                    }}
-                                                >
-                                                    <i className="bi bi-exclamation-triangle-fill me-1"></i>
-                                                    <strong>
-                                                        Surat keterangan sakit
-                                                        WAJIB!
-                                                    </strong>{" "}
-                                                    JPG, PNG, GIF, PDF | Max 5MB
-                                                </div>
-                                            ) : (
-                                                <>
-                                                    <i className="bi bi-info-circle me-1"></i>
-                                                    Format: JPG, PNG, GIF, PDF |
-                                                    Maksimal 5MB
-                                                </>
-                                            )}
-                                        </div>
-
-                                        {/* File Preview */}
-                                        {previewFile && (
-                                            <div className="card border-success bg-success bg-opacity-10 mt-2">
-                                                <div className="card-body p-2">
-                                                    <div className="d-flex align-items-center">
-                                                        <i className="bi bi-check-circle-fill text-success fs-5 me-2"></i>
-                                                        <div className="flex-grow-1">
-                                                            <h6
-                                                                className="mb-0"
-                                                                style={{
-                                                                    fontSize:
-                                                                        "0.9rem",
-                                                                }}
-                                                            >
-                                                                File berhasil
-                                                                dipilih
-                                                            </h6>
-                                                            <p className="mb-0 small text-muted">
-                                                                {previewFile ===
-                                                                "pdf"
-                                                                    ? "File PDF siap diupload"
-                                                                    : "Gambar siap diupload"}
-                                                            </p>
-                                                        </div>
-                                                    </div>
-                                                    {previewFile !== "pdf" && (
-                                                        <div className="mt-2">
-                                                            <img
-                                                                src={
-                                                                    previewFile
-                                                                }
-                                                                alt="Preview"
-                                                                className="img-fluid rounded"
-                                                                style={{
-                                                                    maxHeight:
-                                                                        "150px",
-                                                                    objectFit:
-                                                                        "contain",
-                                                                    display:
-                                                                        "block",
-                                                                    margin: "0 auto",
-                                                                }}
-                                                            />
-                                                        </div>
-                                                    )}
-                                                </div>
-                                            </div>
-                                        )}
-                                    </div>
-                                </div>
-                                <div
-                                    className="modal-footer"
-                                    style={{ flexShrink: 0 }}
-                                >
-                                    <button
-                                        type="button"
-                                        className="btn btn-secondary"
-                                        onClick={() => {
-                                            setShowModal(false);
-                                            setFormData({
-                                                start_date: "",
-                                                end_date: "",
-                                                type: "izin",
-                                                reason: "",
-                                                attachment: null,
-                                            });
-                                            setPreviewFile(null);
-                                        }}
-                                    >
-                                        <i className="bi bi-x-circle me-2"></i>
-                                        Batal
-                                    </button>
-                                    <button
-                                        type="submit"
-                                        className="btn btn-primary"
-                                        disabled={
-                                            leaveQuota &&
-                                            formData.start_date &&
-                                            formData.end_date &&
-                                            calculateDays(
-                                                formData.start_date,
-                                                formData.end_date
-                                            ) > stats.remaining
-                                        }
-                                    >
-                                        <i className="bi bi-send me-2"></i>
-                                        Ajukan Izin
-                                    </button>
-                                </div>
-                            </form>
                         </div>
                     </div>
-                </div>
-            )}
 
-            {/* Detail Modal – shared component */}
+                    {/* Date Fields */}
+                    <div className="row g-3 mb-3">
+                        <div className="col-sm-6">
+                            <label htmlFor="leave-start-date" className="form-label fw-semibold">
+                                Tanggal Mulai <span className="text-danger">*</span>
+                            </label>
+                            <input
+                                id="leave-start-date"
+                                type="date"
+                                className="form-control"
+                                value={formData.start_date}
+                                onChange={(e) =>
+                                    setFormData({
+                                        ...formData,
+                                        start_date: e.target.value,
+                                    })
+                                }
+                                required
+                            />
+                        </div>
+                        <div className="col-sm-6">
+                            <label htmlFor="leave-end-date" className="form-label fw-semibold">
+                                Tanggal Selesai <span className="text-danger">*</span>
+                            </label>
+                            <input
+                                id="leave-end-date"
+                                type="date"
+                                className="form-control"
+                                value={formData.end_date}
+                                onChange={(e) =>
+                                    setFormData({
+                                        ...formData,
+                                        end_date: e.target.value,
+                                    })
+                                }
+                                min={formData.start_date}
+                                required
+                            />
+                        </div>
+                    </div>
+
+                    {/* Duration Display */}
+                    {formData.start_date && formData.end_date && (
+                        <div className="modal-target-box py-2 px-3 mb-3 small d-flex flex-wrap align-items-center justify-content-between gap-2">
+                            <span>
+                                <i className="bi bi-hourglass-split text-primary me-1" aria-hidden="true" />
+                                Durasi:{" "}
+                                <strong>
+                                    {calculateDays(formData.start_date, formData.end_date)} hari
+                                </strong>
+                            </span>
+                            {leaveQuota &&
+                                calculateDays(formData.start_date, formData.end_date) >
+                                    stats.remaining && (
+                                    <span className="text-danger fw-semibold">
+                                        <i
+                                            className="bi bi-exclamation-triangle-fill me-1"
+                                            aria-hidden="true"
+                                        />
+                                        Melebihi kuota tersisa
+                                    </span>
+                                )}
+                        </div>
+                    )}
+
+                    {/* Type Select */}
+                    <div className="mb-3">
+                        <label htmlFor="leave-type" className="form-label fw-semibold">
+                            Jenis Izin <span className="text-danger">*</span>
+                        </label>
+                        <select
+                            id="leave-type"
+                            className="form-select"
+                            value={formData.type}
+                            onChange={(e) =>
+                                setFormData({
+                                    ...formData,
+                                    type: e.target.value,
+                                })
+                            }
+                            required
+                        >
+                            <option value="izin">Izin</option>
+                            <option value="sakit">Sakit</option>
+                        </select>
+                        {formData.type === "sakit" && (
+                            <div className="form-text text-warning">
+                                <i className="bi bi-info-circle me-1" aria-hidden="true" />
+                                Wajib melampirkan surat keterangan sakit.
+                            </div>
+                        )}
+                    </div>
+
+                    {/* Reason Textarea */}
+                    <div className="mb-3">
+                        <div className="d-flex justify-content-between align-items-center mb-1">
+                            <label htmlFor="leave-reason" className="form-label fw-semibold mb-0">
+                                Alasan Izin <span className="text-danger">*</span>
+                            </label>
+                            <small
+                                className={
+                                    formData.reason.length > 450
+                                        ? "text-danger fw-bold"
+                                        : formData.reason.length >=
+                                            systemSettings.leave_min_reason_chars
+                                          ? "text-success fw-semibold"
+                                          : "text-muted"
+                                }
+                            >
+                                {formData.reason.length}/500
+                            </small>
+                        </div>
+                        <textarea
+                            id="leave-reason"
+                            className={`form-control ${
+                                formData.reason.length > 0 &&
+                                formData.reason.length <
+                                    systemSettings.leave_min_reason_chars
+                                    ? "is-invalid"
+                                    : formData.reason.length >=
+                                        systemSettings.leave_min_reason_chars
+                                      ? "is-valid"
+                                      : ""
+                            }`}
+                            rows="4"
+                            value={formData.reason}
+                            onChange={(e) =>
+                                setFormData({
+                                    ...formData,
+                                    reason: e.target.value,
+                                })
+                            }
+                            placeholder={`Jelaskan alasan pengajuan izin dengan lengkap (minimal ${systemSettings.leave_min_reason_chars} karakter)...`}
+                            maxLength="500"
+                            style={{ resize: "none" }}
+                            required
+                        ></textarea>
+                        <div className="form-text">
+                            {formData.reason.length <
+                            systemSettings.leave_min_reason_chars ? (
+                                <span className="text-danger">
+                                    Minimal {systemSettings.leave_min_reason_chars} karakter.
+                                </span>
+                            ) : (
+                                <span className="text-success">
+                                    Alasan sudah memenuhi syarat.
+                                </span>
+                            )}
+                        </div>
+                    </div>
+
+                    {/* File Upload */}
+                    <div>
+                        <label htmlFor="leave-attachment" className="form-label fw-semibold">
+                            Lampiran{" "}
+                            {formData.type === "izin" ? (
+                                <span className="badge bg-secondary ms-1">Opsional</span>
+                            ) : (
+                                <span className="badge bg-danger ms-1">WAJIB</span>
+                            )}
+                        </label>
+                        <input
+                            id="leave-attachment"
+                            type="file"
+                            className="form-control"
+                            accept=".jpg,.jpeg,.png,.gif,.pdf"
+                            onChange={handleFileChange}
+                            required={formData.type === "sakit"}
+                        />
+                        <div className="form-text">
+                            Format: JPG, PNG, GIF, PDF · Maksimal 5MB.
+                        </div>
+
+                        {previewFile && (
+                            <div className="modal-target-box mt-2">
+                                <div className="d-flex align-items-center gap-2 small">
+                                    <i
+                                        className="bi bi-check-circle-fill text-success"
+                                        aria-hidden="true"
+                                    />
+                                    <span className="fw-semibold">
+                                        {previewFile === "pdf"
+                                            ? "File PDF siap diunggah"
+                                            : "Gambar siap diunggah"}
+                                    </span>
+                                </div>
+                                {previewFile !== "pdf" && (
+                                    <div className="mt-2">
+                                        <img
+                                            src={previewFile}
+                                            alt="Pratinjau lampiran"
+                                            className="img-fluid rounded border d-block mx-auto"
+                                            style={{
+                                                maxHeight: "150px",
+                                                objectFit: "contain",
+                                            }}
+                                        />
+                                    </div>
+                                )}
+                            </div>
+                        )}
+                    </div>
+                </form>
+            </AppModal>
+
+            {/* Detail Modal — shared component */}
             <LeaveDetailModal
                 show={showDetailModal}
-                onClose={() => { setShowDetailModal(false); setSelectedLeave(null); }}
+                onClose={() => {
+                    setShowDetailModal(false);
+                    setSelectedLeave(null);
+                }}
                 leave={selectedLeave}
             />
 
             {/* Delete Confirmation Modal */}
-            {showDeleteModal && leaveToDelete && (
-                <div
-                    className="modal show d-block"
-                    style={{ backgroundColor: "rgba(0,0,0,0.5)" }}
-                    onClick={(e) => {
-                        if (e.target.className.includes("modal show")) {
-                            setShowDeleteModal(false);
-                            setLeaveToDelete(null);
-                        }
-                    }}
-                >
-                    <div className="modal-dialog modal-dialog-centered">
-                        <div className="modal-content border-0 shadow-lg">
-                            <div
-                                className="modal-header border-0"
-                                style={{
-                                    background:
-                                        "linear-gradient(135deg, #fff5f5 0%, #ffe4e6 100%)",
-                                }}
-                            >
-                                <h5 className="modal-title d-flex align-items-center">
-                                    <div
-                                        className="rounded-circle p-2 me-3"
-                                        style={{
-                                            backgroundColor:
-                                                "rgba(220, 38, 38, 0.1)",
-                                        }}
-                                    >
-                                        <i
-                                            className="bi bi-exclamation-triangle-fill fs-4"
-                                            style={{ color: "#dc2626" }}
-                                        ></i>
-                                    </div>
-                                    <span
-                                        className="fw-bold"
-                                        style={{ color: "#dc2626" }}
-                                    >
-                                        Konfirmasi Hapus
-                                    </span>
-                                </h5>
-                                <button
-                                    type="button"
-                                    className="btn-close"
-                                    onClick={() => {
-                                        setShowDeleteModal(false);
-                                        setLeaveToDelete(null);
-                                    }}
-                                ></button>
-                            </div>
-                            <div className="modal-body p-4">
-                                <div
-                                    className="alert d-flex align-items-start mb-3"
-                                    style={{
-                                        backgroundColor: "#fef3c7",
-                                        border: "1px solid #fde68a",
-                                    }}
-                                >
-                                    <i
-                                        className="bi bi-exclamation-triangle-fill me-3"
-                                        style={{ color: "#d97706" }}
-                                    ></i>
-                                    <div style={{ color: "#78350f" }}>
-                                        <strong>Perhatian!</strong> Data yang
-                                        sudah dihapus tidak dapat dikembalikan.
-                                    </div>
-                                </div>
-
-                                <p className="mb-3">
-                                    Anda yakin ingin menghapus pengajuan izin
-                                    berikut?
-                                </p>
-
-                                <div className="card border-0 bg-light">
-                                    <div className="card-body">
-                                        <div className="row g-2 small">
-                                            <div className="col-12">
-                                                <i className="bi bi-calendar-range text-danger me-2"></i>
-                                                <strong>Periode:</strong>
-                                                <div className="ms-4">
-                                                    {formatDateShort(
-                                                        leaveToDelete.start_date
-                                                    )}{" "}
-                                                    -{" "}
-                                                    {formatDateShort(
-                                                        leaveToDelete.end_date
-                                                    )}
-                                                </div>
-                                            </div>
-                                            <div className="col-12">
-                                                <i className="bi bi-hourglass-split text-warning me-2"></i>
-                                                <strong>Durasi:</strong>{" "}
-                                                {calculateDays(
-                                                    leaveToDelete.start_date,
-                                                    leaveToDelete.end_date
-                                                )}{" "}
-                                                hari
-                                            </div>
-                                            <div className="col-12">
-                                                <i className="bi bi-tag text-info me-2"></i>
-                                                <strong>Jenis:</strong>
-                                                <span
-                                                    className={`badge bg-${getTypeBadge(
-                                                        leaveToDelete.type
-                                                    )} ms-2`}
-                                                >
-                                                    {getTypeLabel(
-                                                        leaveToDelete.type
-                                                    )}
-                                                </span>
-                                            </div>
-                                            <div className="col-12">
-                                                <i className="bi bi-chat-left-text text-muted me-2"></i>
-                                                <strong>Alasan:</strong>
-                                                <div
-                                                    className="ms-4 text-truncate"
-                                                    style={{
-                                                        maxWidth: "350px",
-                                                    }}
-                                                >
-                                                    {leaveToDelete.reason}
-                                                </div>
-                                            </div>
-                                        </div>
-                                    </div>
-                                </div>
-                            </div>
-                            <div className="modal-footer">
-                                <button
-                                    type="button"
-                                    className="btn btn-secondary"
-                                    onClick={() => {
-                                        setShowDeleteModal(false);
-                                        setLeaveToDelete(null);
-                                    }}
-                                >
-                                    <i className="bi bi-x-circle me-2"></i>
-                                    Batal
-                                </button>
-                                <button
-                                    type="button"
-                                    className="btn btn-danger"
-                                    onClick={() =>
-                                        handleDelete(leaveToDelete.id)
-                                    }
-                                >
-                                    <i className="bi bi-trash me-2"></i>
-                                    Ya, Hapus
-                                </button>
-                            </div>
+            <ConfirmModal
+                show={Boolean(showDeleteModal && leaveToDelete)}
+                onClose={() => {
+                    setShowDeleteModal(false);
+                    setLeaveToDelete(null);
+                }}
+                onConfirm={() => handleDelete(leaveToDelete.id)}
+                title="Hapus Pengajuan Izin"
+                subtitle="Data yang dihapus tidak dapat dikembalikan"
+                message="Anda yakin ingin menghapus pengajuan izin berikut?"
+                confirmText="Ya, Hapus"
+                confirmIcon="bi-trash"
+                variant="danger"
+                size="sm"
+            >
+                {leaveToDelete && (
+                    <div className="modal-target-box small d-flex flex-column gap-1">
+                        <div>
+                            <span className="text-secondary">Periode: </span>
+                            <strong>
+                                {formatDateShort(leaveToDelete.start_date)} –{" "}
+                                {formatDateShort(leaveToDelete.end_date)}
+                            </strong>{" "}
+                            ({calculateDays(leaveToDelete.start_date, leaveToDelete.end_date)} hari)
                         </div>
+                        <div>
+                            <span className="text-secondary">Jenis: </span>
+                            <span
+                                className={`badge bg-${getTypeBadge(leaveToDelete.type)}`}
+                            >
+                                {getTypeLabel(leaveToDelete.type)}
+                            </span>
+                        </div>
+                        {leaveToDelete.reason && (
+                            <div className="text-muted text-truncate">
+                                {leaveToDelete.reason}
+                            </div>
+                        )}
                     </div>
-                </div>
-            )}
+                )}
+            </ConfirmModal>
         </div>
     );
 };

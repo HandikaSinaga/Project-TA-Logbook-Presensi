@@ -1,64 +1,194 @@
 import nodemailer from "nodemailer";
+import { Op } from "sequelize";
 import models from "../models/index.js";
-import { getJakartaDate } from "../utils/dateHelper.js";
 
-const { AppSetting, User } = models;
+const { AppSetting, User, Logbook, Leave, Notification } = models;
+
+const getRoleLabel = (role) => (role === "admin" ? "Admin" : "Supervisor");
+
+const truncate = (str, max = 110) => {
+    if (!str) return "";
+    const clean = String(str).trim();
+    return clean.length > max ? `${clean.slice(0, max - 1)}…` : clean;
+};
 
 class NotificationService {
     constructor() {
         this.transporter = null;
         this.isReady = false;
+        this.tableReady = false;
+        this.lastError = null;
         this.init();
+    }
+
+    async ensureTable() {
+        if (this.tableReady) return true;
+        try {
+            await Notification.sync();
+            this.tableReady = true;
+            return true;
+        } catch (error) {
+            console.error("[NotificationService] Table sync error:", error.message);
+            return false;
+        }
     }
 
     async init() {
         try {
-            // Check if notification is enabled in database
+            this.transporter = null;
+            this.isReady = false;
+            this.lastError = null;
+
             const setting = await AppSetting.findOne({
                 where: { key: "notification_enabled" },
                 raw: true,
             });
 
-            const isEnabled = setting && (setting.value === "true" || setting.value === true);
+            const isEnabled =
+                setting && (setting.value === "true" || setting.value === true || setting.value === "1");
 
             if (!isEnabled) {
-                console.log("[NotificationService] Notifications are disabled in AppSetting.");
+                console.log("[NotificationService] Email notifications are disabled in AppSetting.");
                 return;
             }
 
-            // Check env vars
             if (!process.env.EMAIL_USER || !process.env.EMAIL_PASS) {
-                console.warn("[NotificationService] EMAIL_USER or EMAIL_PASS not set in .env");
+                this.lastError = "EMAIL_USER atau EMAIL_PASS belum diatur di file .env server";
+                console.warn("[NotificationService] EMAIL_USER or EMAIL_PASS not set in .env (in-app notifications still active).");
                 return;
             }
 
-            // Configure Nodemailer for Gmail/SMTP
-            // Gmail is the most common use-case for this
             this.transporter = nodemailer.createTransport({
                 host: process.env.EMAIL_HOST || "smtp.gmail.com",
-                port: process.env.EMAIL_PORT ? parseInt(process.env.EMAIL_PORT) : 465,
-                secure: process.env.EMAIL_PORT === "465" || !process.env.EMAIL_PORT, // true for 465, false for other ports
+                port: process.env.EMAIL_PORT ? parseInt(process.env.EMAIL_PORT, 10) : 465,
+                secure: process.env.EMAIL_PORT === "465" || !process.env.EMAIL_PORT,
                 auth: {
                     user: process.env.EMAIL_USER,
                     pass: process.env.EMAIL_PASS,
                 },
             });
 
-            // Verify connection
             await this.transporter.verify();
             this.isReady = true;
+            this.lastError = null;
             console.log("[NotificationService] Email transporter ready.");
         } catch (error) {
+            this.transporter = null;
+            this.isReady = false;
+            this.lastError = `Gagal terhubung ke server SMTP: ${error.message}`;
             console.error("[NotificationService] Initialization error:", error.message);
         }
+    }
+
+    async reload() {
+        await this.init();
+    }
+
+    getStatus() {
+        const rawUser = process.env.EMAIL_USER || "";
+        const hasPass = Boolean(process.env.EMAIL_PASS);
+        const configured = Boolean(rawUser && hasPass);
+        const maskedUser = rawUser
+            ? rawUser.replace(/^(..).*(@.*)$/, "$1***$2")
+            : null;
+
+        return {
+            in_app_enabled: true,
+            smtp_configured: configured,
+            smtp_ready: this.isReady,
+            smtp_host: process.env.EMAIL_HOST || "smtp.gmail.com",
+            smtp_port: String(process.env.EMAIL_PORT || "465"),
+            smtp_user_masked: maskedUser,
+            smtp_error: this.lastError,
+        };
+    }
+
+    /**
+     * Create a single in-app notification (non-blocking safe)
+     */
+    async createInApp({
+        userId,
+        actorId = null,
+        type,
+        severity = "info",
+        title,
+        message,
+        link = null,
+        metadata = null,
+    }) {
+        if (!userId) return null;
+        try {
+            await this.ensureTable();
+            return await Notification.create({
+                user_id: userId,
+                actor_id: actorId,
+                type,
+                severity,
+                title: truncate(title, 160),
+                message: String(message || ""),
+                link,
+                metadata,
+                is_read: false,
+            });
+        } catch (error) {
+            console.error("[NotificationService.createInApp] Error:", error.message);
+            return null;
+        }
+    }
+
+    /**
+     * Bulk create in-app notifications for multiple recipients
+     */
+    async createInAppMany(userIds, payload) {
+        const uniqueIds = [...new Set((userIds || []).map(Number).filter(Boolean))];
+        if (uniqueIds.length === 0) return [];
+        try {
+            await this.ensureTable();
+            const rows = uniqueIds.map((uid) => ({
+                user_id: uid,
+                actor_id: payload.actorId || null,
+                type: payload.type,
+                severity: payload.severity || "info",
+                title: truncate(payload.title, 160),
+                message: String(payload.message || ""),
+                link: payload.link || null,
+                metadata: payload.metadata || null,
+                is_read: false,
+            }));
+            return await Notification.bulkCreate(rows);
+        } catch (error) {
+            console.error("[NotificationService.createInAppMany] Error:", error.message);
+            return [];
+        }
+    }
+
+    async getActiveDivisionSupervisors(divisionId) {
+        if (!divisionId) return [];
+        return User.findAll({
+            where: {
+                division_id: divisionId,
+                role: "supervisor",
+                is_active: true,
+            },
+            attributes: ["id", "name", "email", "role"],
+        });
+    }
+
+    async getActiveAdmins() {
+        return User.findAll({
+            where: {
+                role: "admin",
+                is_active: true,
+            },
+            attributes: ["id", "name", "email", "role"],
+        });
     }
 
     /**
      * Send email notification (non-blocking)
      */
     async sendEmail(to, subject, htmlContent) {
-        if (!this.isReady || !this.transporter) {
-            console.log(`[NotificationService] Skipped email to ${to} (Service not ready or disabled)`);
+        if (!this.isReady || !this.transporter || !to) {
             return false;
         }
 
@@ -80,269 +210,383 @@ class NotificationService {
     }
 
     /**
-     * Notify Supervisor about a new leave request
-     * 
-     * @param {Object} leave - Leave request object
-     * @param {Object} user - The user who submitted the request
-     * @param {Object} supervisor - The supervisor to notify
+     * Notify all division Supervisors about a new leave request.
+     * Escalates to Admin if division has NO active supervisor.
      */
-    async notifyLeaveSubmitted(leave, user, supervisor) {
-        if (!supervisor || !supervisor.email) return;
-
+    async notifyLeaveSubmitted(leave, user, supervisorsInput) {
         const typeLabels = {
             izin_sakit: "Sakit",
-            izin_keperluan: "Izin Keperluan Lainnya"
+            izin_keperluan: "Izin Keperluan Lainnya",
+            sakit: "Sakit",
+            izin: "Izin",
+            cuti: "Cuti",
         };
         const leaveType = typeLabels[leave.type] || leave.type;
 
-        const subject = `[Presensi] Pengajuan Izin Baru - ${user.name}`;
-        
-        const html = `
-        <div style="font-family: Arial, sans-serif; max-width: 600px; margin: 0 auto; padding: 20px; border: 1px solid #e0e0e0; border-radius: 8px;">
-            <h2 style="color: #4a90e2; border-bottom: 2px solid #f0f0f0; padding-bottom: 10px;">Pengajuan Izin Baru</h2>
-            <p>Halo <strong>${supervisor.name}</strong>,</p>
-            <p>Terdapat pengajuan izin/cuti baru dari anggota tim Anda yang membutuhkan persetujuan.</p>
-            
-            <table style="width: 100%; border-collapse: collapse; margin: 20px 0;">
-                <tr>
-                    <td style="padding: 10px; border-bottom: 1px solid #f0f0f0; width: 120px; font-weight: bold;">Nama</td>
-                    <td style="padding: 10px; border-bottom: 1px solid #f0f0f0;">${user.name}</td>
-                </tr>
-                <tr>
-                    <td style="padding: 10px; border-bottom: 1px solid #f0f0f0; font-weight: bold;">Tipe</td>
-                    <td style="padding: 10px; border-bottom: 1px solid #f0f0f0;">${leaveType}</td>
-                </tr>
-                <tr>
-                    <td style="padding: 10px; border-bottom: 1px solid #f0f0f0; font-weight: bold;">Tanggal</td>
-                    <td style="padding: 10px; border-bottom: 1px solid #f0f0f0;">${leave.start_date} s/d ${leave.end_date} (${leave.duration} hari)</td>
-                </tr>
-                <tr>
-                    <td style="padding: 10px; border-bottom: 1px solid #f0f0f0; font-weight: bold;">Alasan</td>
-                    <td style="padding: 10px; border-bottom: 1px solid #f0f0f0;">${leave.reason}</td>
-                </tr>
-            </table>
-            
-            <p style="margin-top: 20px;">Silakan login ke sistem untuk meninjau pengajuan ini.</p>
-            <br>
-            <p style="color: #888; font-size: 12px; margin-top: 30px; border-top: 1px solid #f0f0f0; padding-top: 10px;">
-                Email ini dikirim otomatis oleh Sistem Presensi. Mohon tidak membalas email ini.
-            </p>
-        </div>
-        `;
+        let supervisors = Array.isArray(supervisorsInput)
+            ? supervisorsInput.filter(Boolean)
+            : supervisorsInput
+              ? [supervisorsInput]
+              : [];
 
-        // Send non-blocking
-        this.sendEmail(supervisor.email, subject, html).catch(err => console.error("notifyLeaveSubmitted error", err));
+        if (supervisors.length === 0 && user?.division_id) {
+            supervisors = await this.getActiveDivisionSupervisors(user.division_id);
+        }
+
+        // Escalate to Admin if division has no active supervisor
+        if (supervisors.length === 0) {
+            const admins = await this.getActiveAdmins();
+            if (admins.length === 0) return;
+
+            await this.createInAppMany(
+                admins.map((a) => a.id),
+                {
+                    actorId: user?.id,
+                    type: "escalation_no_supervisor",
+                    severity: "warning",
+                    title: `Eskalasi Izin Baru — ${user?.name || "Karyawan"}`,
+                    message: `Divisi belum memiliki supervisor aktif. ${user?.name || "Karyawan"} mengajukan ${leaveType} (${leave.start_date} s/d ${leave.end_date}).`,
+                    link: "/admin/leave?status=pending",
+                    metadata: { entity: "leave", entity_id: leave.id, escalation: true },
+                },
+            );
+
+            for (const admin of admins) {
+                if (!admin.email) continue;
+                const html = `
+                <div style="font-family: Arial, sans-serif; max-width: 600px; margin: 0 auto; padding: 20px; border: 1px solid #e0e0e0; border-radius: 8px;">
+                    <h2 style="color: #d97706; border-bottom: 2px solid #f0f0f0; padding-bottom: 10px;">Eskalasi Pengajuan Izin (Tanpa Supervisor Aktif)</h2>
+                    <p>Halo <strong>${admin.name}</strong>,</p>
+                    <p>Pengajuan izin baru dari <strong>${user?.name}</strong> masuk ke eskalasi Admin karena divisinya belum memiliki supervisor aktif.</p>
+                    <p><strong>Tipe:</strong> ${leaveType} | <strong>Tanggal:</strong> ${leave.start_date} s/d ${leave.end_date}</p>
+                    <p><strong>Alasan:</strong> ${leave.reason || "-"}</p>
+                </div>`;
+                this.sendEmail(admin.email, `[Eskalasi] Pengajuan Izin Baru - ${user?.name}`, html).catch(() => {});
+            }
+            return;
+        }
+
+        // Normal flow: notify all active division supervisors (In-App + Email)
+        await this.createInAppMany(
+            supervisors.map((s) => s.id),
+            {
+                actorId: user?.id,
+                type: "leave_submitted",
+                severity: "warning",
+                title: `Pengajuan Izin Baru — ${user?.name || "Karyawan"}`,
+                message: `${leaveType} (${leave.start_date} s/d ${leave.end_date}, ${leave.duration || 1} hari): ${truncate(leave.reason, 90)}`,
+                link: "/supervisor/leaves?status=pending",
+                metadata: { entity: "leave", entity_id: leave.id },
+            },
+        );
+
+        const subject = `[Presensi] Pengajuan Izin Baru - ${user.name}`;
+        for (const supervisor of supervisors) {
+            if (!supervisor.email) continue;
+            const html = `
+            <div style="font-family: Arial, sans-serif; max-width: 600px; margin: 0 auto; padding: 20px; border: 1px solid #e0e0e0; border-radius: 8px;">
+                <h2 style="color: #4a90e2; border-bottom: 2px solid #f0f0f0; padding-bottom: 10px;">Pengajuan Izin Baru</h2>
+                <p>Halo <strong>${supervisor.name}</strong>,</p>
+                <p>Terdapat pengajuan izin baru dari anggota tim Anda yang membutuhkan persetujuan.</p>
+                <table style="width: 100%; border-collapse: collapse; margin: 20px 0;">
+                    <tr><td style="padding: 10px; border-bottom: 1px solid #f0f0f0; width: 120px; font-weight: bold;">Nama</td><td style="padding: 10px; border-bottom: 1px solid #f0f0f0;">${user.name}</td></tr>
+                    <tr><td style="padding: 10px; border-bottom: 1px solid #f0f0f0; font-weight: bold;">Tipe</td><td style="padding: 10px; border-bottom: 1px solid #f0f0f0;">${leaveType}</td></tr>
+                    <tr><td style="padding: 10px; border-bottom: 1px solid #f0f0f0; font-weight: bold;">Tanggal</td><td style="padding: 10px; border-bottom: 1px solid #f0f0f0;">${leave.start_date} s/d ${leave.end_date} (${leave.duration} hari)</td></tr>
+                    <tr><td style="padding: 10px; border-bottom: 1px solid #f0f0f0; font-weight: bold;">Alasan</td><td style="padding: 10px; border-bottom: 1px solid #f0f0f0;">${leave.reason}</td></tr>
+                </table>
+                <p style="margin-top: 20px;">Silakan login ke sistem untuk meninjau pengajuan ini.</p>
+            </div>`;
+            this.sendEmail(supervisor.email, subject, html).catch((err) =>
+                console.error("notifyLeaveSubmitted error", err),
+            );
+        }
     }
 
     /**
-     * Notify User about leave request result (approved/rejected)
-     * 
-     * @param {Object} leave - Leave request object
-     * @param {Object} user - The user to notify
-     * @param {Object} supervisor - The supervisor who processed the request
-     * @param {string} status - 'approved' or 'rejected'
+     * Notify User about leave request result (approved/rejected) — In-App + Email
      */
-    async notifyLeaveProcessed(leave, user, supervisor, status) {
-        if (!user || !user.email) return;
+    async notifyLeaveProcessed(leave, user, reviewer, status) {
+        if (!user) return;
 
         const typeLabels = {
             izin_sakit: "Sakit",
-            izin_keperluan: "Izin Keperluan Lainnya"
+            izin_keperluan: "Izin Keperluan Lainnya",
+            sakit: "Sakit",
+            izin: "Izin",
+            cuti: "Cuti",
         };
         const leaveType = typeLabels[leave.type] || leave.type;
-        
+
         const isApproved = status === "approved";
         const statusLabel = isApproved ? "Disetujui" : "Ditolak";
         const statusColor = isApproved ? "#28a745" : "#dc3545";
+        const reviewerRole = getRoleLabel(reviewer?.role);
+        const reviewerName = reviewer?.name || reviewerRole;
+
+        // 1. In-App notification (always created)
+        await this.createInApp({
+            userId: user.id,
+            actorId: reviewer?.id,
+            type: isApproved ? "leave_approved" : "leave_rejected",
+            severity: isApproved ? "success" : "danger",
+            title: `Pengajuan Izin ${statusLabel}`,
+            message: `${leaveType} (${leave.start_date} s/d ${leave.end_date}) ${statusLabel.toLowerCase()} oleh ${reviewerName} (${reviewerRole})${leave.review_notes ? `: "${truncate(leave.review_notes, 90)}"` : "."}`,
+            link: "/user/leave",
+            metadata: {
+                entity: "leave",
+                entity_id: leave.id,
+                reviewer_role: reviewer?.role,
+            },
+        });
+
+        // 2. Email notification
+        if (!user.email) return;
 
         const subject = `[Presensi] Pengajuan Izin Anda ${statusLabel}`;
-        
         const html = `
         <div style="font-family: Arial, sans-serif; max-width: 600px; margin: 0 auto; padding: 20px; border: 1px solid #e0e0e0; border-radius: 8px;">
             <h2 style="color: ${statusColor}; border-bottom: 2px solid #f0f0f0; padding-bottom: 10px;">Status Pengajuan Izin: ${statusLabel}</h2>
             <p>Halo <strong>${user.name}</strong>,</p>
-            <p>Pengajuan izin Anda telah diperiksa oleh supervisor <strong>${supervisor.name}</strong> dengan detail sebagai berikut:</p>
-            
+            <p>Pengajuan izin Anda telah diperiksa oleh ${reviewerRole} <strong>${reviewerName}</strong> dengan detail sebagai berikut:</p>
             <table style="width: 100%; border-collapse: collapse; margin: 20px 0;">
-                <tr>
-                    <td style="padding: 10px; border-bottom: 1px solid #f0f0f0; width: 120px; font-weight: bold;">Tipe</td>
-                    <td style="padding: 10px; border-bottom: 1px solid #f0f0f0;">${leaveType}</td>
-                </tr>
-                <tr>
-                    <td style="padding: 10px; border-bottom: 1px solid #f0f0f0; font-weight: bold;">Tanggal</td>
-                    <td style="padding: 10px; border-bottom: 1px solid #f0f0f0;">${leave.start_date} s/d ${leave.end_date}</td>
-                </tr>
-                <tr>
-                    <td style="padding: 10px; border-bottom: 1px solid #f0f0f0; font-weight: bold;">Catatan Review</td>
-                    <td style="padding: 10px; border-bottom: 1px solid #f0f0f0; font-style: italic;">
-                        ${leave.review_notes || (isApproved ? "Telah disetujui tanpa catatan khusus." : "Tidak ada catatan.")}
-                    </td>
-                </tr>
+                <tr><td style="padding: 10px; border-bottom: 1px solid #f0f0f0; width: 120px; font-weight: bold;">Tipe</td><td style="padding: 10px; border-bottom: 1px solid #f0f0f0;">${leaveType}</td></tr>
+                <tr><td style="padding: 10px; border-bottom: 1px solid #f0f0f0; font-weight: bold;">Tanggal</td><td style="padding: 10px; border-bottom: 1px solid #f0f0f0;">${leave.start_date} s/d ${leave.end_date}</td></tr>
+                <tr><td style="padding: 10px; border-bottom: 1px solid #f0f0f0; font-weight: bold;">Catatan ${reviewerRole}</td><td style="padding: 10px; border-bottom: 1px solid #f0f0f0; font-style: italic;">${leave.review_notes || (isApproved ? "Telah disetujui tanpa catatan khusus." : "Tidak ada catatan.")}</td></tr>
             </table>
-            
-            <p style="margin-top: 20px;">Silakan cek dashboard aplikasi untuk melihat saldo cuti Anda atau informasi lebih lanjut.</p>
-            <br>
-            <p style="color: #888; font-size: 12px; margin-top: 30px; border-top: 1px solid #f0f0f0; padding-top: 10px;">
-                Email ini dikirim otomatis oleh Sistem Presensi. Mohon tidak membalas email ini.
-            </p>
-        </div>
-        `;
+            <p style="margin-top: 20px;">Silakan cek aplikasi untuk informasi lebih lanjut.</p>
+        </div>`;
 
-        // Send non-blocking
-        this.sendEmail(user.email, subject, html).catch(err => console.error("notifyLeaveProcessed error", err));
+        this.sendEmail(user.email, subject, html).catch((err) =>
+            console.error("notifyLeaveProcessed error", err),
+        );
     }
 
     /**
-     * Notify Supervisor about a new logbook submission
-     * 
-     * @param {Object} logbook - Logbook object
-     * @param {Object} user - The user who submitted the logbook
-     * @param {Object} supervisor - The supervisor to notify
+     * Notify User about their logbook review result.
+     * - Rejected: In-App (danger) + Email
+     * - Approved: In-App (success) only (avoid inbox spam)
      */
-    async notifyLogbookSubmitted(logbook, user, supervisor) {
-        if (!supervisor || !supervisor.email) return;
-
-        const subject = `[Presensi] Logbook Baru - ${user.name}`;
-
-        const html = `
-        <div style="font-family: Arial, sans-serif; max-width: 600px; margin: 0 auto; padding: 20px; border: 1px solid #e0e0e0; border-radius: 8px;">
-            <h2 style="color: #4a90e2; border-bottom: 2px solid #f0f0f0; padding-bottom: 10px;">Logbook Baru Menunggu Review</h2>
-            <p>Halo <strong>${supervisor.name}</strong>,</p>
-            <p>Terdapat logbook baru dari anggota tim Anda yang menunggu ditinjau.</p>
-            
-            <table style="width: 100%; border-collapse: collapse; margin: 20px 0;">
-                <tr>
-                    <td style="padding: 10px; border-bottom: 1px solid #f0f0f0; width: 120px; font-weight: bold;">Nama</td>
-                    <td style="padding: 10px; border-bottom: 1px solid #f0f0f0;">${user.name}</td>
-                </tr>
-                <tr>
-                    <td style="padding: 10px; border-bottom: 1px solid #f0f0f0; font-weight: bold;">Tanggal</td>
-                    <td style="padding: 10px; border-bottom: 1px solid #f0f0f0;">${logbook.date}</td>
-                </tr>
-                <tr>
-                    <td style="padding: 10px; border-bottom: 1px solid #f0f0f0; font-weight: bold;">Aktivitas</td>
-                    <td style="padding: 10px; border-bottom: 1px solid #f0f0f0;">${logbook.activity}</td>
-                </tr>
-                ${logbook.description ? `<tr>
-                    <td style="padding: 10px; border-bottom: 1px solid #f0f0f0; font-weight: bold;">Deskripsi</td>
-                    <td style="padding: 10px; border-bottom: 1px solid #f0f0f0;">${logbook.description}</td>
-                </tr>` : ''}
-            </table>
-            
-            <p style="margin-top: 20px;">Silakan login ke sistem untuk meninjau logbook ini.</p>
-            <br>
-            <p style="color: #888; font-size: 12px; margin-top: 30px; border-top: 1px solid #f0f0f0; padding-top: 10px;">
-                Email ini dikirim otomatis oleh Sistem Presensi. Mohon tidak membalas email ini.
-            </p>
-        </div>
-        `;
-
-        this.sendEmail(supervisor.email, subject, html).catch(err => console.error("notifyLogbookSubmitted error", err));
-    }
-
-    /**
-     * Notify User about their logbook review result
-     * 
-     * @param {Object} logbook - Logbook object
-     * @param {Object} user - The user to notify
-     * @param {Object} supervisor - The supervisor who reviewed
-     * @param {string} status - 'approved' or 'rejected'
-     */
-    async notifyLogbookProcessed(logbook, user, supervisor, status) {
-        if (!user || !user.email) return;
+    async notifyLogbookProcessed(logbook, user, reviewer, status) {
+        if (!user) return;
 
         const isApproved = status === "approved";
         const statusLabel = isApproved ? "Disetujui" : "Ditolak";
         const statusColor = isApproved ? "#28a745" : "#dc3545";
+        const reviewerRole = getRoleLabel(reviewer?.role);
+        const reviewerName = reviewer?.name || reviewerRole;
 
-        const subject = `[Presensi] Logbook Anda ${statusLabel}`;
+        // 1. In-App notification
+        await this.createInApp({
+            userId: user.id,
+            actorId: reviewer?.id,
+            type: isApproved ? "logbook_approved" : "logbook_rejected",
+            severity: isApproved ? "success" : "danger",
+            title: isApproved
+                ? `Logbook ${logbook.date} Disetujui`
+                : `Logbook ${logbook.date} Ditolak — Perlu Perbaikan`,
+            message: isApproved
+                ? `Disetujui oleh ${reviewerName} (${reviewerRole})${logbook.review_notes ? `: "${truncate(logbook.review_notes, 90)}"` : "."}`
+                : `Ditolak oleh ${reviewerName} (${reviewerRole}): "${truncate(logbook.review_notes || "Perlu perbaikan.", 100)}"`,
+            link: isApproved
+                ? "/user/logbook?status=approved"
+                : "/user/logbook?status=rejected",
+            metadata: {
+                entity: "logbook",
+                entity_id: logbook.id,
+                date: logbook.date,
+                reviewer_role: reviewer?.role,
+            },
+        });
 
+        // 2. Email only on rejection (action required) to keep inbox clean
+        if (isApproved || !user.email) return;
+
+        const subject = `[Presensi] Logbook ${logbook.date} Ditolak — Perlu Perbaikan`;
         const html = `
         <div style="font-family: Arial, sans-serif; max-width: 600px; margin: 0 auto; padding: 20px; border: 1px solid #e0e0e0; border-radius: 8px;">
             <h2 style="color: ${statusColor}; border-bottom: 2px solid #f0f0f0; padding-bottom: 10px;">Status Logbook: ${statusLabel}</h2>
             <p>Halo <strong>${user.name}</strong>,</p>
-            <p>Logbook Anda pada tanggal <strong>${logbook.date}</strong> telah ditinjau oleh supervisor <strong>${supervisor.name}</strong>.</p>
-            
+            <p>Logbook Anda pada tanggal <strong>${logbook.date}</strong> telah ditinjau oleh ${reviewerRole} <strong>${reviewerName}</strong> dan memerlukan perbaikan.</p>
             <table style="width: 100%; border-collapse: collapse; margin: 20px 0;">
-                <tr>
-                    <td style="padding: 10px; border-bottom: 1px solid #f0f0f0; width: 120px; font-weight: bold;">Tanggal</td>
-                    <td style="padding: 10px; border-bottom: 1px solid #f0f0f0;">${logbook.date}</td>
-                </tr>
-                <tr>
-                    <td style="padding: 10px; border-bottom: 1px solid #f0f0f0; font-weight: bold;">Aktivitas</td>
-                    <td style="padding: 10px; border-bottom: 1px solid #f0f0f0;">${logbook.activity}</td>
-                </tr>
-                <tr>
-                    <td style="padding: 10px; border-bottom: 1px solid #f0f0f0; font-weight: bold;">Status</td>
-                    <td style="padding: 10px; border-bottom: 1px solid #f0f0f0; color: ${statusColor}; font-weight: bold;">${statusLabel}</td>
-                </tr>
-                ${logbook.review_notes ? `<tr>
-                    <td style="padding: 10px; border-bottom: 1px solid #f0f0f0; font-weight: bold;">Catatan Supervisor</td>
-                    <td style="padding: 10px; border-bottom: 1px solid #f0f0f0; font-style: italic;">${logbook.review_notes}</td>
-                </tr>` : ''}
+                <tr><td style="padding: 10px; border-bottom: 1px solid #f0f0f0; width: 140px; font-weight: bold;">Tanggal</td><td style="padding: 10px; border-bottom: 1px solid #f0f0f0;">${logbook.date}</td></tr>
+                <tr><td style="padding: 10px; border-bottom: 1px solid #f0f0f0; font-weight: bold;">Aktivitas</td><td style="padding: 10px; border-bottom: 1px solid #f0f0f0;">${logbook.activity}</td></tr>
+                <tr><td style="padding: 10px; border-bottom: 1px solid #f0f0f0; font-weight: bold;">Catatan ${reviewerRole}</td><td style="padding: 10px; border-bottom: 1px solid #f0f0f0; font-style: italic; color: #b91c1c;">${logbook.review_notes || "-"}</td></tr>
             </table>
-            
-            <p style="margin-top: 20px;">Silakan cek aplikasi untuk informasi lebih lanjut${!isApproved ? ' dan perbaiki logbook Anda jika diperlukan' : ''}.</p>
-            <br>
-            <p style="color: #888; font-size: 12px; margin-top: 30px; border-top: 1px solid #f0f0f0; padding-top: 10px;">
-                Email ini dikirim otomatis oleh Sistem Presensi. Mohon tidak membalas email ini.
-            </p>
-        </div>
-        `;
+            <p style="margin-top: 20px;">Silakan buka menu Logbook di aplikasi untuk memperbaiki dan mengajukan ulang logbook Anda.</p>
+        </div>`;
 
-        this.sendEmail(user.email, subject, html).catch(err => console.error("notifyLogbookProcessed error", err));
+        this.sendEmail(user.email, subject, html).catch((err) =>
+            console.error("notifyLogbookProcessed error", err),
+        );
     }
 
     /**
-     * Send a daily digest email to ALL supervisors summarizing pending logbooks in their division.
-     * Should be called by a cron job (e.g. every morning at 08:00 WIB).
-     * Each supervisor gets ONE email with a summary table — not one email per logbook.
+     * Notify Supervisor (or escalate to Admin if no supervisor) when user resubmits a rejected logbook.
+     * In-App only (high signal, zero email spam).
+     */
+    async notifyLogbookResubmitted(logbook, user) {
+        if (!user) return;
+
+        const supervisors = await this.getActiveDivisionSupervisors(user.division_id);
+        if (supervisors.length > 0) {
+            await this.createInAppMany(
+                supervisors.map((s) => s.id),
+                {
+                    actorId: user.id,
+                    type: "logbook_resubmitted",
+                    severity: "info",
+                    title: `Revisi Logbook Diajukan Ulang — ${user.name}`,
+                    message: `${user.name} memperbaiki logbook tanggal ${logbook.date} ("${truncate(logbook.activity, 70)}") dan siap ditinjau ulang.`,
+                    link: "/supervisor/logbooks?status=pending",
+                    metadata: { entity: "logbook", entity_id: logbook.id, date: logbook.date },
+                },
+            );
+            return;
+        }
+
+        // Escalate to Admin if division has no active supervisor
+        const admins = await this.getActiveAdmins();
+        if (admins.length > 0) {
+            await this.createInAppMany(
+                admins.map((a) => a.id),
+                {
+                    actorId: user.id,
+                    type: "escalation_no_supervisor",
+                    severity: "warning",
+                    title: `Eskalasi Revisi Logbook — ${user.name}`,
+                    message: `Divisi tanpa supervisor aktif. ${user.name} mengajukan ulang logbook ${logbook.date} ("${truncate(logbook.activity, 65)}").`,
+                    link: "/admin/logbook?status=pending",
+                    metadata: { entity: "logbook", entity_id: logbook.id, escalation: true },
+                },
+            );
+        }
+    }
+
+    /**
+     * Daily Admin SLA escalation check (run at 08:00 WIB alongside digest):
+     * Alerts Admins ONLY about stale pending logbooks/leaves (> 3 days old).
+     */
+    async notifyAdminEscalations() {
+        try {
+            const cutoff = new Date();
+            cutoff.setDate(cutoff.getDate() - 3);
+
+            const [staleLogbooks, staleLeaves, admins] = await Promise.all([
+                Logbook.count({
+                    where: {
+                        status: "pending",
+                        created_at: { [Op.lte]: cutoff },
+                    },
+                }),
+                Leave.count({
+                    where: {
+                        status: "pending",
+                        created_at: { [Op.lte]: cutoff },
+                    },
+                }),
+                this.getActiveAdmins(),
+            ]);
+
+            if (admins.length === 0 || (staleLogbooks === 0 && staleLeaves === 0)) {
+                return;
+            }
+
+            const parts = [];
+            if (staleLogbooks > 0) parts.push(`${staleLogbooks} logbook`);
+            if (staleLeaves > 0) parts.push(`${staleLeaves} pengajuan izin`);
+
+            const summary = `${parts.join(" dan ")} masih berstatus menunggu review lebih dari 3 hari.`;
+            const primaryLink =
+                staleLogbooks >= staleLeaves
+                    ? "/admin/logbook?status=pending"
+                    : "/admin/leave?status=pending";
+
+            await this.createInAppMany(
+                admins.map((a) => a.id),
+                {
+                    type: "escalation_stale_pending",
+                    severity: "warning",
+                    title: "Eskalasi SLA: Antrean Review Tertunda > 3 Hari",
+                    message: summary,
+                    link: primaryLink,
+                    metadata: { stale_logbooks: staleLogbooks, stale_leaves: staleLeaves },
+                },
+            );
+
+            for (const admin of admins) {
+                if (!admin.email) continue;
+                const html = `
+                <div style="font-family: Arial, sans-serif; max-width: 600px; margin: 0 auto; padding: 20px; border: 1px solid #e0e0e0; border-radius: 8px;">
+                    <h2 style="color: #d97706; border-bottom: 2px solid #f0f0f0; padding-bottom: 10px;">Eskalasi SLA Review</h2>
+                    <p>Halo <strong>${admin.name}</strong>,</p>
+                    <p>${summary}</p>
+                    <p>Silakan buka Portal Admin untuk meninjau atau menindaklanjuti ke supervisor divisi terkait.</p>
+                </div>`;
+                this.sendEmail(admin.email, "[Presensi] Eskalasi SLA: Review Tertunda > 3 Hari", html).catch(() => {});
+            }
+        } catch (error) {
+            console.error("[NotificationService.notifyAdminEscalations] Error:", error.message);
+        }
+    }
+
+    /**
+     * Auto-retention cleanup: remove read notifications older than N days
+     */
+    async cleanupOldNotifications(retentionDays = 30) {
+        try {
+            await this.ensureTable();
+            const cutoff = new Date();
+            cutoff.setDate(cutoff.getDate() - retentionDays);
+            const removed = await Notification.destroy({
+                where: {
+                    is_read: true,
+                    created_at: { [Op.lt]: cutoff },
+                },
+            });
+            if (removed > 0) {
+                console.log(`[NotificationService] Cleaned up ${removed} old read notifications.`);
+            }
+        } catch (error) {
+            console.error("[NotificationService.cleanupOldNotifications] Error:", error.message);
+        }
+    }
+
+    /**
+     * Send daily digest email to ALL supervisors summarizing pending logbooks in their division.
      */
     async sendLogbookDigest() {
         if (!this.isReady || !this.transporter) {
-            console.log("[NotificationService] Digest skipped (service not ready or disabled)");
             return;
         }
 
         try {
-            const { Logbook, User, Division } = models;
-            const { Op } = await import("sequelize");
-
-            // 1. Find all active divisions that have at least one supervisor
             const supervisors = await User.findAll({
                 where: { role: "supervisor", is_active: true, division_id: { [Op.ne]: null } },
                 attributes: ["id", "name", "email", "division_id"],
                 raw: true,
             });
 
-            if (supervisors.length === 0) {
-                console.log("[DigestEmail] No supervisors found, skipping.");
-                return;
-            }
+            if (supervisors.length === 0) return;
 
             let totalSent = 0;
 
             for (const supervisor of supervisors) {
-                // 2. Get all pending logbooks for users in this division
                 const pendingLogbooks = await Logbook.findAll({
                     where: { status: "pending" },
-                    include: [{
-                        model: User,
-                        as: "user",
-                        where: { division_id: supervisor.division_id, is_active: true },
-                        attributes: ["id", "name"],
-                    }],
+                    include: [
+                        {
+                            model: User,
+                            as: "user",
+                            where: { division_id: supervisor.division_id, is_active: true },
+                            attributes: ["id", "name"],
+                        },
+                    ],
                     order: [["date", "ASC"]],
-                    limit: 50, // Cap at 50 items to keep email readable
-                    raw: false,
+                    limit: 50,
                 });
 
-                if (pendingLogbooks.length === 0) {
-                    console.log(`[DigestEmail] No pending logbooks for supervisor ${supervisor.name}`);
-                    continue;
-                }
+                if (pendingLogbooks.length === 0) continue;
 
-                // 3. Group by user for a cleaner display
                 const byUser = {};
                 for (const lb of pendingLogbooks) {
                     const userName = lb.user?.name || "Unknown";
@@ -352,46 +596,37 @@ class NotificationService {
 
                 const totalCount = pendingLogbooks.length;
                 const todayStr = new Date().toLocaleDateString("id-ID", {
-                    weekday: "long", year: "numeric", month: "long", day: "numeric",
-                    timeZone: "Asia/Jakarta"
+                    weekday: "long",
+                    year: "numeric",
+                    month: "long",
+                    day: "numeric",
+                    timeZone: "Asia/Jakarta",
                 });
 
-                // 4. Build HTML rows
-                const rows = Object.entries(byUser).map(([name, entries]) => {
-                    const entryRows = entries.map(e =>
-                        `<tr>
-                            <td style="padding:8px 12px; border-bottom:1px solid #f0f0f0; color:#555;">${e.date}</td>
-                            <td style="padding:8px 12px; border-bottom:1px solid #f0f0f0;">${e.activity}</td>
-                        </tr>`
-                    ).join("");
-                    return `
-                        <tr>
+                const rows = Object.entries(byUser)
+                    .map(([name, entries]) => {
+                        const entryRows = entries
+                            .map(
+                                (e) => `<tr>
+                                    <td style="padding:8px 12px; border-bottom:1px solid #f0f0f0; color:#555;">${e.date}</td>
+                                    <td style="padding:8px 12px; border-bottom:1px solid #f0f0f0;">${e.activity}</td>
+                                </tr>`,
+                            )
+                            .join("");
+                        return `<tr>
                             <td colspan="2" style="padding:10px 12px; background:#f8f9fa; font-weight:bold; color:#333; border-top: 2px solid #dee2e6;">
-                                👤 ${name} <span style="font-weight:normal; color:#888; font-size:12px;">(${entries.length} logbook)</span>
+                                ${name} <span style="font-weight:normal; color:#888; font-size:12px;">(${entries.length} logbook)</span>
                             </td>
-                        </tr>
-                        ${entryRows}
-                    `;
-                }).join("");
-
-                const moreNote = totalCount >= 50
-                    ? `<p style="color:#e67e22; font-size:13px;"><strong>⚠️ Hanya menampilkan 50 item pertama.</strong> Silakan buka aplikasi untuk melihat semua data.</p>`
-                    : "";
+                        </tr>${entryRows}`;
+                    })
+                    .join("");
 
                 const subject = `[Presensi] Ringkasan Logbook Pending — ${todayStr}`;
                 const html = `
                 <div style="font-family: Arial, sans-serif; max-width: 650px; margin: 0 auto; padding: 24px; border: 1px solid #e0e0e0; border-radius: 8px;">
-                    <h2 style="color: #4a90e2; border-bottom: 2px solid #f0f0f0; padding-bottom: 12px; margin-top: 0;">
-                        📋 Ringkasan Logbook Menunggu Review
-                    </h2>
+                    <h2 style="color: #4a90e2; border-bottom: 2px solid #f0f0f0; padding-bottom: 12px; margin-top: 0;">Ringkasan Logbook Menunggu Review</h2>
                     <p>Halo <strong>${supervisor.name}</strong>,</p>
-                    <p>Berikut adalah ringkasan logbook dari divisi Anda yang <strong>belum ditinjau</strong> hingga pagi ini:</p>
-
-                    <div style="background: #e8f4fd; border-left: 4px solid #4a90e2; padding: 12px 16px; border-radius: 4px; margin-bottom: 20px;">
-                        <strong style="font-size: 18px; color: #4a90e2;">${totalCount}</strong>
-                        <span style="color: #555;"> logbook menunggu review dari <strong>${Object.keys(byUser).length}</strong> anggota tim.</span>
-                    </div>
-
+                    <p>Terdapat <strong>${totalCount}</strong> logbook menunggu review dari <strong>${Object.keys(byUser).length}</strong> anggota tim Anda:</p>
                     <table style="width: 100%; border-collapse: collapse; font-size: 14px;">
                         <thead>
                             <tr style="background: #4a90e2; color: white;">
@@ -399,33 +634,21 @@ class NotificationService {
                                 <th style="padding: 10px 12px; text-align: left;">Aktivitas</th>
                             </tr>
                         </thead>
-                        <tbody>
-                            ${rows}
-                        </tbody>
+                        <tbody>${rows}</tbody>
                     </table>
-
-                    ${moreNote}
-
-                    <div style="margin-top: 24px; text-align: center;">
-                        <p style="color: #555;">Silakan login ke sistem untuk meninjau dan memberikan persetujuan.</p>
-                    </div>
-                    <p style="color: #aaa; font-size: 11px; margin-top: 30px; border-top: 1px solid #f0f0f0; padding-top: 10px;">
-                        Email ini dikirim otomatis setiap pagi oleh Sistem Presensi. Mohon tidak membalas email ini.
-                    </p>
-                </div>
-                `;
+                    <p style="margin-top: 20px; color: #555;">Silakan login ke sistem untuk meninjau dan memberikan persetujuan.</p>
+                </div>`;
 
                 const sent = await this.sendEmail(supervisor.email, subject, html);
                 if (sent) totalSent++;
             }
 
-            console.log(`[DigestEmail] Logbook digest completed. Emails sent: ${totalSent}/${supervisors.length} supervisors.`);
+            console.log(`[DigestEmail] Completed: ${totalSent}/${supervisors.length} supervisors.`);
         } catch (error) {
             console.error("[DigestEmail] Error sending logbook digest:", error.message);
         }
     }
 }
 
-// Export as a singleton
 const notificationService = new NotificationService();
 export default notificationService;

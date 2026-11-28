@@ -3,6 +3,7 @@ import authRoutes from "./authRoutes.js";
 import userRoutes from "./userRoutes.js";
 import supervisorRoutes from "./supervisorRoutes.js";
 import adminRoutes from "./adminRoutes.js";
+import notificationRoutes from "./notificationRoutes.js";
 import ConfigController from "../controllers/ConfigController.js";
 import {
     validateParamId,
@@ -30,5 +31,8 @@ router.use("/supervisor", supervisorRoutes);
 
 // Admin routes
 router.use("/admin", adminRoutes);
+
+// Shared authenticated notifications routes (user, supervisor, admin)
+router.use("/notifications", notificationRoutes);
 
 export default router;

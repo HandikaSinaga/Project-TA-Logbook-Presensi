@@ -1,12 +1,25 @@
-import React, { useState, useEffect } from "react";
-import { Card, Button, Table, Badge, Form, InputGroup, Modal, Spinner } from "react-bootstrap";
+import React, { useState, useEffect, useRef } from "react";
+import { useSearchParams } from "react-router-dom";
+import { Card, Button, Table, Badge, Form, InputGroup, Spinner } from "react-bootstrap";
 import toast from "react-hot-toast";
 import axiosInstance from "../../utils/axiosInstance";
+import { parseModuleDeepLink } from "../../utils/calendarDeepLink";
+import AppModal from "../../components/common/AppModal";
+import ConfirmModal from "../../components/common/ConfirmModal";
 
 const Holidays = () => {
+    const [searchParams] = useSearchParams();
+    const initialDeepLink = parseModuleDeepLink(searchParams);
+    const handledAddDateRef = useRef(null);
+    const initialYear =
+        searchParams.get("year") ||
+        (initialDeepLink.addDate ? initialDeepLink.addDate.slice(0, 4) : "") ||
+        (initialDeepLink.exactDate ? initialDeepLink.exactDate.slice(0, 4) : "") ||
+        new Date().getFullYear().toString();
+
     const [holidays, setHolidays] = useState([]);
     const [loading, setLoading] = useState(true);
-    const [yearFilter, setYearFilter] = useState(new Date().getFullYear().toString());
+    const [yearFilter, setYearFilter] = useState(initialYear);
     
     // Modal states
     const [showModal, setShowModal] = useState(false);
@@ -54,6 +67,25 @@ const Holidays = () => {
     useEffect(() => {
         fetchHolidays();
     }, [yearFilter]);
+
+    useEffect(() => {
+        const dl = parseModuleDeepLink(searchParams);
+        if (dl.addDate && handledAddDateRef.current !== dl.addDate) {
+            handledAddDateRef.current = dl.addDate;
+            setYearFilter(dl.addDate.slice(0, 4));
+            setModalMode("add");
+            setEditingId(null);
+            setFormData({
+                name: "",
+                date: dl.addDate,
+                type: "company",
+                description: "",
+                is_national: false,
+                is_active: true,
+            });
+            setShowModal(true);
+        }
+    }, [searchParams]);
 
     const handleCloseModal = () => {
         setShowModal(false);
@@ -262,7 +294,7 @@ const Holidays = () => {
                                 <tbody>
                                     {holidays.map((h) => (
                                         <tr key={h.id}>
-                                            <td className="px-4 fw-medium text-dark">
+                                            <td className="px-4 fw-medium">
                                                 {new Date(h.date).toLocaleDateString("id-ID", {
                                                     weekday: "long",
                                                     day: "numeric",
@@ -270,10 +302,10 @@ const Holidays = () => {
                                                     year: "numeric"
                                                 })}
                                             </td>
-                                            <td>
-                                                <div className="fw-semibold text-dark">{h.name}</div>
+                                            <td style={{ maxWidth: "280px" }}>
+                                                <div className="fw-semibold text-break">{h.name}</div>
                                                 {h.description && (
-                                                    <small className="text-muted text-truncate d-inline-block" style={{maxWidth: "200px"}}>
+                                                    <small className="text-muted text-clamp-2 d-block" title={h.description}>
                                                         {h.description}
                                                     </small>
                                                 )}
@@ -326,261 +358,153 @@ const Holidays = () => {
             </Card>
 
             {/* Modal Add/Edit */}
-            <Modal show={showModal} onHide={handleCloseModal} centered backdrop="static">
-                <Modal.Header closeButton className="border-0 pb-0">
-                    <Modal.Title className="fw-bold">
-                        {modalMode === "add" ? "Tambah Hari Libur" : "Edit Hari Libur"}
-                    </Modal.Title>
-                </Modal.Header>
-                <Modal.Body>
-                    <Form onSubmit={handleSubmit}>
-                        <Form.Group className="mb-3">
-                            <Form.Label className="fw-semibold">Nama Hari Libur <span className="text-danger">*</span></Form.Label>
-                            <Form.Control 
-                                type="text"
-                                name="name"
-                                value={formData.name}
-                                onChange={handleChange}
-                                placeholder="Contoh: Hari Raya Idul Fitri"
-                                required
-                            />
-                        </Form.Group>
-                        
-                        <Form.Group className="mb-3">
-                            <Form.Label className="fw-semibold">Tanggal <span className="text-danger">*</span></Form.Label>
-                            <Form.Control 
-                                type="date"
-                                name="date"
-                                value={formData.date}
-                                onChange={handleChange}
-                                required
-                            />
-                        </Form.Group>
+            <AppModal
+                show={showModal}
+                onClose={handleCloseModal}
+                title={modalMode === "add" ? "Tambah Hari Libur" : "Edit Hari Libur"}
+                subtitle="Atur tanggal libur nasional atau cuti bersama perusahaan"
+                icon={modalMode === "add" ? "bi-calendar-plus" : "bi-pencil-square"}
+                tone={modalMode === "add" ? "primary" : "warning"}
+                size="md"
+                staticBackdrop
+                preventClose={isSubmitting}
+                footer={
+                    <>
+                        <button
+                            type="button"
+                            className="btn btn-outline-secondary btn-compact-mobile"
+                            onClick={handleCloseModal}
+                            disabled={isSubmitting}
+                        >
+                            Batal
+                        </button>
+                        <button
+                            type="submit"
+                            form="admin-holiday-form"
+                            className="btn btn-primary btn-compact-mobile"
+                            disabled={isSubmitting}
+                        >
+                            {isSubmitting ? (
+                                <>
+                                    <Spinner size="sm" />
+                                    Menyimpan...
+                                </>
+                            ) : (
+                                <>
+                                    <i className="bi bi-check-lg" aria-hidden="true" />
+                                    Simpan
+                                </>
+                            )}
+                        </button>
+                    </>
+                }
+            >
+                <Form id="admin-holiday-form" onSubmit={handleSubmit}>
+                    <Form.Group className="mb-3">
+                        <Form.Label className="fw-semibold">
+                            Nama Hari Libur <span className="text-danger">*</span>
+                        </Form.Label>
+                        <Form.Control
+                            type="text"
+                            name="name"
+                            value={formData.name}
+                            onChange={handleChange}
+                            placeholder="Contoh: Hari Raya Idul Fitri"
+                            required
+                        />
+                    </Form.Group>
 
-                        <Form.Group className="mb-3">
-                            <Form.Label className="fw-semibold">Tipe Libur <span className="text-danger">*</span></Form.Label>
-                            <Form.Select
-                                name="type"
-                                value={formData.type}
-                                onChange={handleChange}
-                                required
-                            >
-                                {typeOptions.map(opt => (
-                                    <option key={opt.value} value={opt.value}>{opt.label}</option>
-                                ))}
-                            </Form.Select>
-                        </Form.Group>
-
-                        <Form.Group className="mb-3">
-                            <Form.Label className="fw-semibold">Deskripsi Tambahan</Form.Label>
-                            <Form.Control 
-                                as="textarea"
-                                rows={2}
-                                name="description"
-                                value={formData.description}
-                                onChange={handleChange}
-                                placeholder="Opsional: Keterangan tambahan mengenai hari libur"
-                            />
-                        </Form.Group>
-
-                        <div className="d-flex justify-content-between p-3 bg-light rounded-3 mt-4">
-                            <Form.Check 
-                                type="switch"
-                                id="is_national_switch"
-                                label="Libur Nasional Resmi"
-                                name="is_national"
-                                checked={formData.is_national}
-                                onChange={handleChange}
-                            />
+                    <div className="row g-3 mb-3">
+                        <div className="col-sm-6">
+                            <Form.Group>
+                                <Form.Label className="fw-semibold">
+                                    Tanggal <span className="text-danger">*</span>
+                                </Form.Label>
+                                <Form.Control
+                                    type="date"
+                                    name="date"
+                                    value={formData.date}
+                                    onChange={handleChange}
+                                    required
+                                />
+                            </Form.Group>
                         </div>
-
-                        <div className="d-flex justify-content-end gap-2 mt-4">
-                            <Button variant="light" onClick={handleCloseModal} disabled={isSubmitting}>
-                                Batal
-                            </Button>
-                            <Button variant="primary" type="submit" disabled={isSubmitting} className="px-4">
-                                {isSubmitting ? (
-                                    <><Spinner size="sm" className="me-2"/> Menyimpan...</>
-                                ) : "Simpan"}
-                            </Button>
+                        <div className="col-sm-6">
+                            <Form.Group>
+                                <Form.Label className="fw-semibold">
+                                    Tipe Libur <span className="text-danger">*</span>
+                                </Form.Label>
+                                <Form.Select
+                                    name="type"
+                                    value={formData.type}
+                                    onChange={handleChange}
+                                    required
+                                >
+                                    {typeOptions.map((opt) => (
+                                        <option key={opt.value} value={opt.value}>
+                                            {opt.label}
+                                        </option>
+                                    ))}
+                                </Form.Select>
+                            </Form.Group>
                         </div>
-                    </Form>
-                </Modal.Body>
-            </Modal>
+                    </div>
+
+                    <Form.Group className="mb-3">
+                        <Form.Label className="fw-semibold">
+                            Deskripsi Tambahan
+                        </Form.Label>
+                        <Form.Control
+                            as="textarea"
+                            rows={2}
+                            name="description"
+                            value={formData.description}
+                            onChange={handleChange}
+                            placeholder="Opsional: Keterangan tambahan mengenai hari libur"
+                            style={{ resize: "none" }}
+                        />
+                    </Form.Group>
+
+                    <div className="modal-target-box">
+                        <Form.Check
+                            type="switch"
+                            id="is_national_switch"
+                            label="Libur Nasional Resmi"
+                            name="is_national"
+                            checked={formData.is_national}
+                            onChange={handleChange}
+                        />
+                    </div>
+                </Form>
+            </AppModal>
 
             {/* Sync Confirm Modal */}
-            {showSyncConfirm && (
-                <div
-                    onClick={() => setShowSyncConfirm(false)}
-                    style={{
-                        position: "fixed",
-                        inset: 0,
-                        backgroundColor: "rgba(0,0,0,0.55)",
-                        backdropFilter: "blur(4px)",
-                        zIndex: 1050,
-                        display: "flex",
-                        alignItems: "center",
-                        justifyContent: "center",
-                        padding: "1rem",
-                        animation: "fadeIn 0.2s ease"
-                    }}
-                >
-                    <div
-                        onClick={(e) => e.stopPropagation()}
-                        style={{
-                            width: "100%",
-                            maxWidth: "450px",
-                            borderRadius: "1.25rem",
-                            overflow: "hidden",
-                            backgroundColor: "var(--bg-card, #fff)",
-                            boxShadow: "0 25px 60px rgba(0,0,0,0.3)",
-                            border: "1px solid var(--border-color, rgba(0,0,0,0.1))",
-                            animation: "slideUpModal 0.25s ease",
-                        }}
-                    >
-                        <div
-                            style={{
-                                background: "linear-gradient(135deg, #4f46e5 0%, #3b82f6 100%)",
-                                padding: "1.25rem 1.5rem",
-                                display: "flex",
-                                alignItems: "center",
-                                gap: "0.875rem",
-                            }}
-                        >
-                            <div
-                                style={{
-                                    width: "40px",
-                                    height: "40px",
-                                    borderRadius: "50%",
-                                    backgroundColor: "rgba(255,255,255,0.2)",
-                                    display: "flex",
-                                    alignItems: "center",
-                                    justifyContent: "center",
-                                    color: "#fff",
-                                    fontSize: "1.2rem",
-                                }}
-                            >
-                                <i className="bi bi-arrow-repeat"></i>
-                            </div>
-                            <div>
-                                <h5 style={{ margin: 0, color: "#fff", fontWeight: 600, fontSize: "1.1rem" }}>
-                                    Konfirmasi Sinkronisasi
-                                </h5>
-                            </div>
-                        </div>
-
-                        <div style={{ padding: "1.5rem", backgroundColor: "var(--dm-bg-card, #fff)" }}>
-                            <p style={{ color: "var(--dm-text, #6c757d)", marginBottom: "1.5rem", fontSize: "0.95rem", lineHeight: "1.5" }}>
-                                Sistem akan menarik data libur nasional dan cuti bersama tahun <strong style={{color: "var(--dm-text-label, #000)"}}>{yearFilter}</strong> secara otomatis dari server publik. Lanjutkan?
-                            </p>
-
-                            <div style={{ display: "flex", gap: "0.75rem", justifyContent: "flex-end" }}>
-                                <button
-                                    onClick={() => setShowSyncConfirm(false)}
-                                    className="btn btn-light"
-                                    style={{ borderRadius: "0.5rem", fontWeight: 600, padding: "0.5rem 1rem" }}
-                                >
-                                    Batal
-                                </button>
-                                <button
-                                    onClick={confirmSyncNationalHolidays}
-                                    className="btn btn-primary"
-                                    style={{ borderRadius: "0.5rem", fontWeight: 600, padding: "0.5rem 1.25rem", border: "none", background: "linear-gradient(135deg, #4f46e5 0%, #3b82f6 100%)" }}
-                                >
-                                    Ya, Lanjutkan
-                                </button>
-                            </div>
-                        </div>
-                    </div>
-                </div>
-            )}
+            <ConfirmModal
+                show={showSyncConfirm}
+                onClose={() => setShowSyncConfirm(false)}
+                onConfirm={confirmSyncNationalHolidays}
+                title="Sinkronisasi Libur Nasional"
+                message={`Sistem akan menarik data libur nasional dan cuti bersama tahun ${yearFilter} secara otomatis dari server publik. Lanjutkan?`}
+                confirmText="Ya, Sinkronkan"
+                confirmIcon="bi-arrow-repeat"
+                icon="bi-arrow-repeat"
+                variant="primary"
+                loading={isSyncing}
+                loadingText="Menyinkronkan..."
+            />
 
             {/* Delete Confirm Modal */}
-            {deleteItem && (
-                <div
-                    onClick={() => setDeleteItem(null)}
-                    style={{
-                        position: "fixed",
-                        inset: 0,
-                        backgroundColor: "rgba(0,0,0,0.55)",
-                        backdropFilter: "blur(4px)",
-                        zIndex: 1050,
-                        display: "flex",
-                        alignItems: "center",
-                        justifyContent: "center",
-                        padding: "1rem",
-                        animation: "fadeIn 0.2s ease"
-                    }}
-                >
-                    <div
-                        onClick={(e) => e.stopPropagation()}
-                        style={{
-                            width: "100%",
-                            maxWidth: "450px",
-                            borderRadius: "1.25rem",
-                            overflow: "hidden",
-                            backgroundColor: "var(--bg-card, #fff)",
-                            boxShadow: "0 25px 60px rgba(0,0,0,0.3)",
-                            border: "1px solid var(--border-color, rgba(0,0,0,0.1))",
-                            animation: "slideUpModal 0.25s ease",
-                        }}
-                    >
-                        <div
-                            style={{
-                                background: "linear-gradient(135deg, #ef4444 0%, #dc2626 100%)",
-                                padding: "1.25rem 1.5rem",
-                                display: "flex",
-                                alignItems: "center",
-                                gap: "0.875rem",
-                            }}
-                        >
-                            <div
-                                style={{
-                                    width: "40px",
-                                    height: "40px",
-                                    borderRadius: "50%",
-                                    backgroundColor: "rgba(255,255,255,0.2)",
-                                    display: "flex",
-                                    alignItems: "center",
-                                    justifyContent: "center",
-                                    color: "#fff",
-                                    fontSize: "1.2rem",
-                                }}
-                            >
-                                <i className="bi bi-exclamation-triangle"></i>
-                            </div>
-                            <div>
-                                <h5 style={{ margin: 0, color: "#fff", fontWeight: 600, fontSize: "1.1rem" }}>
-                                    Konfirmasi Hapus
-                                </h5>
-                            </div>
-                        </div>
-
-                        <div style={{ padding: "1.5rem", backgroundColor: "var(--dm-bg-card, #fff)" }}>
-                            <p style={{ color: "var(--dm-text, #6c757d)", marginBottom: "1.5rem", fontSize: "0.95rem", lineHeight: "1.5" }}>
-                                Apakah Anda yakin ingin menghapus hari libur ini? Tindakan ini tidak dapat dibatalkan.
-                            </p>
-
-                            <div style={{ display: "flex", gap: "0.75rem", justifyContent: "flex-end" }}>
-                                <button
-                                    onClick={() => setDeleteItem(null)}
-                                    className="btn btn-light"
-                                    style={{ borderRadius: "0.5rem", fontWeight: 600, padding: "0.5rem 1rem" }}
-                                >
-                                    Batal
-                                </button>
-                                <button
-                                    onClick={confirmDelete}
-                                    className="btn btn-danger"
-                                    style={{ borderRadius: "0.5rem", fontWeight: 600, padding: "0.5rem 1.25rem", border: "none", background: "linear-gradient(135deg, #ef4444 0%, #dc2626 100%)" }}
-                                >
-                                    Hapus
-                                </button>
-                            </div>
-                        </div>
-                    </div>
-                </div>
-            )}
+            <ConfirmModal
+                show={Boolean(deleteItem)}
+                onClose={() => setDeleteItem(null)}
+                onConfirm={confirmDelete}
+                title="Hapus Hari Libur"
+                subtitle="Tindakan ini tidak dapat dibatalkan"
+                message="Apakah Anda yakin ingin menghapus hari libur ini?"
+                confirmText="Ya, Hapus"
+                confirmIcon="bi-trash"
+                variant="danger"
+            />
         </div>
     );
 };

@@ -872,7 +872,7 @@ class ReportController {
                         ],
                     });
 
-                    const workDays = this.getWorkDaysInMonth(today);
+                    const workDays = ReportController.getWorkDaysInMonth(today);
                     const attendanceRate =
                         membersCount > 0 && workDays > 0
                             ? (
@@ -1301,7 +1301,7 @@ class ReportController {
                         ],
                     });
 
-                    const workDays = this.getWorkDaysInMonth(today);
+                    const workDays = ReportController.getWorkDaysInMonth(today);
                     const attendanceRate =
                         membersCount > 0 && workDays > 0
                             ? (
@@ -1349,7 +1349,7 @@ class ReportController {
     }
 
     // Helper: Get work days in month
-    getWorkDaysInMonth(date) {
+    static getWorkDaysInMonth(date) {
         const year = date.getFullYear();
         const month = date.getMonth();
         let workDays = 0;

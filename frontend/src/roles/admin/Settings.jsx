@@ -37,6 +37,7 @@ const AdminSettings = () => {
     const [loading, setLoading] = useState(true);
     const [saving, setSaving] = useState(false);
     const [settings, setSettings] = useState(DEFAULT_SETTINGS);
+    const [notifStatus, setNotifStatus] = useState(null);
 
     useEffect(() => {
         fetchSettings();
@@ -63,6 +64,9 @@ const AdminSettings = () => {
                 ...prevSettings,
                 ...data,
             }));
+            if (response.data?.meta?.notification) {
+                setNotifStatus(response.data.meta.notification);
+            }
         } catch (error) {
             console.error("Error fetching settings:", error);
             toast.error(
@@ -227,9 +231,16 @@ const AdminSettings = () => {
                 "/admin/settings",
                 settings,
             );
-            toast.success(
-                response.data.message || "Pengaturan berhasil disimpan",
-            );
+            if (response.data?.warning) {
+                toast(response.data.warning, { duration: 6000 });
+            } else {
+                toast.success(
+                    response.data.message || "Pengaturan berhasil disimpan",
+                );
+            }
+            if (response.data?.meta?.notification) {
+                setNotifStatus(response.data.meta.notification);
+            }
             fetchSettings(); // Refresh data
         } catch (error) {
             console.error("Error saving settings:", error);
@@ -262,7 +273,7 @@ const AdminSettings = () => {
                     <div>
                         <h2 className="mb-1">
                             <i className="bi bi-gear-fill me-2 text-primary"></i>
-                            System Settings
+                            Pengaturan Sistem
                         </h2>
                         <p className="text-muted mb-0">
                             <i className="bi bi-info-circle me-1"></i>
@@ -293,73 +304,65 @@ const AdminSettings = () => {
 
             {/* Quick Stats Overview */}
             <div className="row g-3 mb-4">
-                <div className="col-md-3">
-                    <div className="card border-0 shadow-sm border-start border-primary border-3">
-                        <div className="card-body">
-                            <div className="d-flex align-items-center">
-                                <i className="bi bi-clock-history fs-3 text-primary me-3"></i>
-                                <div>
-                                    <small className="text-muted d-block">
-                                        Jam Kerja
-                                    </small>
-                                    <strong className="fs-6">
-                                        {settings.working_hours_start} -{" "}
-                                        {settings.working_hours_end}
-                                    </strong>
-                                </div>
+                <div className="col-6 col-md-3">
+                    <div className="stat-card stat-highlight-blue h-100">
+                        <div className="d-flex align-items-center gap-3">
+                            <span className="stat-icon-chip" aria-hidden="true">
+                                <i className="bi bi-clock-history"></i>
+                            </span>
+                            <div>
+                                <small className="d-block">Jam Kerja</small>
+                                <strong className="fs-6">
+                                    {settings.working_hours_start} -{" "}
+                                    {settings.working_hours_end}
+                                </strong>
                             </div>
                         </div>
                     </div>
                 </div>
-                <div className="col-md-3">
-                    <div className="card border-0 shadow-sm border-start border-success border-3">
-                        <div className="card-body">
-                            <div className="d-flex align-items-center">
-                                <i className="bi bi-door-open fs-3 text-success me-3"></i>
-                                <div>
-                                    <small className="text-muted d-block">
-                                        Check-in Window
-                                    </small>
-                                    <strong className="fs-6">
-                                        {settings.check_in_start_time} -{" "}
-                                        {settings.check_in_end_time}
-                                    </strong>
-                                </div>
+                <div className="col-6 col-md-3">
+                    <div className="stat-card stat-highlight-green h-100">
+                        <div className="d-flex align-items-center gap-3">
+                            <span className="stat-icon-chip" aria-hidden="true">
+                                <i className="bi bi-door-open"></i>
+                            </span>
+                            <div>
+                                <small className="d-block">Check-in Window</small>
+                                <strong className="fs-6">
+                                    {settings.check_in_start_time} -{" "}
+                                    {settings.check_in_end_time}
+                                </strong>
                             </div>
                         </div>
                     </div>
                 </div>
-                <div className="col-md-3">
-                    <div className="card border-0 shadow-sm border-start border-warning border-3">
-                        <div className="card-body">
-                            <div className="d-flex align-items-center">
-                                <i className="bi bi-door-closed fs-3 text-warning me-3"></i>
-                                <div>
-                                    <small className="text-muted d-block">
-                                        Check-out Window
-                                    </small>
-                                    <strong className="fs-6">
-                                        {settings.check_out_start_time} -{" "}
-                                        {settings.check_out_end_time}
-                                    </strong>
-                                </div>
+                <div className="col-6 col-md-3">
+                    <div className="stat-card stat-highlight-orange h-100">
+                        <div className="d-flex align-items-center gap-3">
+                            <span className="stat-icon-chip" aria-hidden="true">
+                                <i className="bi bi-door-closed"></i>
+                            </span>
+                            <div>
+                                <small className="d-block">Check-out Window</small>
+                                <strong className="fs-6">
+                                    {settings.check_out_start_time} -{" "}
+                                    {settings.check_out_end_time}
+                                </strong>
                             </div>
                         </div>
                     </div>
                 </div>
-                <div className="col-md-3">
-                    <div className="card border-0 shadow-sm border-start border-info border-3">
-                        <div className="card-body">
-                            <div className="d-flex align-items-center">
-                                <i className="bi bi-hourglass-split fs-3 text-info me-3"></i>
-                                <div>
-                                    <small className="text-muted d-block">
-                                        Toleransi
-                                    </small>
-                                    <strong className="fs-6">
-                                        {settings.late_tolerance_minutes} menit
-                                    </strong>
-                                </div>
+                <div className="col-6 col-md-3">
+                    <div className="stat-card stat-highlight-rose h-100">
+                        <div className="d-flex align-items-center gap-3">
+                            <span className="stat-icon-chip" aria-hidden="true">
+                                <i className="bi bi-hourglass-split"></i>
+                            </span>
+                            <div>
+                                <small className="d-block">Toleransi</small>
+                                <strong className="fs-6">
+                                    {settings.late_tolerance_minutes} menit
+                                </strong>
                             </div>
                         </div>
                     </div>
@@ -1357,32 +1360,131 @@ const AdminSettings = () => {
                             <div className="cards">
                                 <div className="cards-title">
                                     <h5 className="mb-0">
-                                        <i className="bi bi-bell me-2"></i>
+                                        <i className="bi bi-bell me-2" aria-hidden="true"></i>
                                         Pengaturan Notifikasi
                                     </h5>
                                 </div>
-                                <div className="cards-body">
+                                <div className="cards-body d-flex flex-column gap-3">
+                                    {/* Kanal 1: In-App Notification (Always-On) */}
+                                    <div
+                                        className="rounded-3 p-3 d-flex flex-column flex-sm-row align-items-sm-center justify-content-between gap-2"
+                                        style={{
+                                            backgroundColor: "var(--success-soft)",
+                                            border: "1px solid var(--success-soft-border)",
+                                        }}
+                                    >
+                                        <div className="d-flex align-items-start gap-2">
+                                            <i
+                                                className="bi bi-bell-fill mt-1 flex-shrink-0"
+                                                style={{ color: "var(--success-soft-text)" }}
+                                                aria-hidden="true"
+                                            />
+                                            <div>
+                                                <div
+                                                    className="fw-bold small"
+                                                    style={{ color: "var(--success-soft-text)" }}
+                                                >
+                                                    Notifikasi In-App (Ikon Lonceng)
+                                                </div>
+                                                <div className="small text-secondary">
+                                                    Selalu aktif untuk semua role (User, Supervisor, dan Admin) tanpa bergantung pada konfigurasi SMTP.
+                                                </div>
+                                            </div>
+                                        </div>
+                                        <span className="badge bg-success align-self-start align-self-sm-center flex-shrink-0">
+                                            Selalu Aktif
+                                        </span>
+                                    </div>
+
+                                    {/* Kanal 2: Email (SMTP) Toggle */}
                                     <div className="card bg-primary bg-opacity-10 border-0">
                                         <div className="card-body">
                                             <SwitchInput
-                                                label="Aktifkan Notifikasi Email"
-                                                description="Kirim notifikasi email untuk aktivitas penting seperti permohonan cuti, approval, dan reminder"
-                                                value={
-                                                    settings.notification_enabled
-                                                }
+                                                label="Aktifkan Notifikasi Email (SMTP)"
+                                                description="Kirim email otomatis untuk pengajuan izin, penolakan logbook, digest harian supervisor, dan eskalasi admin."
+                                                value={settings.notification_enabled}
                                                 settingKey="notification_enabled"
                                                 size="large"
                                             />
                                         </div>
                                     </div>
 
-                                    {settings.notification_enabled && (
-                                        <div className="alert alert-info border border-primary mt-3 mb-0">
-                                            <i className="bi bi-check-circle text-primary me-2"></i>
-                                            <small>
-                                                Notifikasi email aktif untuk
-                                                semua user
-                                            </small>
+                                    {/* Status Jujur Koneksi SMTP */}
+                                    {!settings.notification_enabled ? (
+                                        <div className="small text-secondary d-flex align-items-center gap-2 px-1">
+                                            <i className="bi bi-info-circle" aria-hidden="true" />
+                                            <span>
+                                                Notifikasi email sedang nonaktif. Sistem tetap mengirim notifikasi In-App secara normal.
+                                            </span>
+                                        </div>
+                                    ) : notifStatus && !notifStatus.smtp_configured ? (
+                                        <div
+                                            className="rounded-3 p-3 small d-flex align-items-start gap-2"
+                                            style={{
+                                                backgroundColor: "var(--warning-soft)",
+                                                border: "1px solid var(--warning-soft-border)",
+                                                color: "var(--warning-soft-text)",
+                                            }}
+                                            role="alert"
+                                        >
+                                            <i
+                                                className="bi bi-exclamation-triangle-fill fs-5 flex-shrink-0"
+                                                aria-hidden="true"
+                                            />
+                                            <div>
+                                                <div className="fw-bold mb-1">
+                                                    SMTP Belum Dikonfigurasi di Server (<code>.env</code>)
+                                                </div>
+                                                <div className="text-secondary">
+                                                    Toggle email aktif, tetapi variabel <code>EMAIL_USER</code> dan <code>EMAIL_PASS</code> belum diisi di <code>backend/.env</code>. Pengiriman email akan dilewati secara aman tanpa error, sementara <strong>Notifikasi In-App tetap berjalan normal</strong>.
+                                                </div>
+                                            </div>
+                                        </div>
+                                    ) : notifStatus && !notifStatus.smtp_ready ? (
+                                        <div
+                                            className="rounded-3 p-3 small d-flex align-items-start gap-2"
+                                            style={{
+                                                backgroundColor: "var(--danger-soft)",
+                                                border: "1px solid var(--danger-soft-border)",
+                                                color: "var(--danger-soft-text)",
+                                            }}
+                                            role="alert"
+                                        >
+                                            <i
+                                                className="bi bi-x-circle-fill fs-5 flex-shrink-0"
+                                                aria-hidden="true"
+                                            />
+                                            <div>
+                                                <div className="fw-bold mb-1">
+                                                    Koneksi SMTP Gagal
+                                                </div>
+                                                <div className="text-secondary">
+                                                    {notifStatus.smtp_error ||
+                                                        "Server gagal terhubung ke SMTP. Periksa EMAIL_HOST, EMAIL_PORT, EMAIL_USER, dan EMAIL_PASS di backend/.env."}
+                                                </div>
+                                            </div>
+                                        </div>
+                                    ) : (
+                                        <div
+                                            className="rounded-3 p-3 small d-flex align-items-start gap-2"
+                                            style={{
+                                                backgroundColor: "var(--success-soft)",
+                                                border: "1px solid var(--success-soft-border)",
+                                                color: "var(--success-soft-text)",
+                                            }}
+                                        >
+                                            <i
+                                                className="bi bi-check-circle-fill flex-shrink-0 mt-1"
+                                                aria-hidden="true"
+                                            />
+                                            <div>
+                                                <strong>SMTP Terhubung &amp; Aktif.</strong>{" "}
+                                                {notifStatus?.smtp_user_masked && (
+                                                    <span>
+                                                        Pengirim: <code>{notifStatus.smtp_user_masked}</code> ({notifStatus.smtp_host}:{notifStatus.smtp_port}).
+                                                    </span>
+                                                )}
+                                            </div>
                                         </div>
                                     )}
                                 </div>

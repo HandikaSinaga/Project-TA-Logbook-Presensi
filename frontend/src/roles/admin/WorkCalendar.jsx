@@ -1,1666 +1,1297 @@
-import { useState, useEffect, useCallback, useMemo, useRef } from "react";
-import { Calendar, momentLocalizer } from "react-big-calendar";
-import moment from "moment";
-import "moment/locale/id";
-import "react-big-calendar/lib/css/react-big-calendar.css";
+import { useState, useEffect, useCallback, useMemo } from "react";
 import {
     Card,
-    Badge,
-    Spinner,
-    Alert,
     Row,
     Col,
+    Alert,
+    Spinner,
+    Table,
+    ProgressBar,
     Form,
-    Button,
-    InputGroup,
 } from "react-bootstrap";
 import { Link, useSearchParams } from "react-router-dom";
-import axiosInstance from "../../utils/axiosInstance";
 import toast from "react-hot-toast";
+import axiosInstance from "../../utils/axiosInstance";
+import { getJakartaDate } from "../../utils/dateUtils";
 import {
-    isFutureDate,
-    isToday as checkIsToday,
-    formatDateToString,
-} from "../../utils/dateHelper";
+    buildCalendarModuleLink,
+    getMonthBoundsYMD,
+    isValidDateParam,
+    shiftDateYMD,
+} from "../../utils/calendarDeepLink";
+import CalendarGrid from "../../components/calendar/CalendarGrid";
+import CalendarDateInspector from "../../components/calendar/CalendarDateInspector";
 import "../../assets/styles/WorkCalendar.css";
 
-moment.locale("id");
-const localizer = momentLocalizer(moment);
+const ORG_LEGEND = [
+    { type: "present", label: "Hadir" },
+    { type: "late", label: "Terlambat" },
+    { type: "absent", label: "Alpha" },
+    { type: "leave", label: "Izin" },
+    { type: "holiday", label: "Libur Nasional" },
+    { type: "holidayCustom", label: "Libur Kantor" },
+];
 
-// Enhanced Color palette with industry best practices
-const COLORS = {
-    holiday: "#dc3545", // Red - National holiday (Priority 1)
-    holidayCustom: "#fd7e14", // Orange - Custom holiday (Priority 2)
-    absent: "#6c757d", // Gray - Absent/Alpha (Priority 3)
-    leave: "#6f42c1", // Purple - Approved leave (Priority 4)
-    late: "#ffc107", // Yellow - Late (Priority 5)
-    present: "#28a745", // Green - On time (Priority 6)
-    logbook: "#17a2b8", // Cyan - Logbook (Priority 7)
-    weekend: "#f8f9fa", // Light gray - Weekend
+const USER_LEGEND = [
+    ...ORG_LEGEND,
+    { type: "logbook", label: "Logbook Terisi" },
+];
+
+const PAGE_SIZE = 10;
+
+const toYMD = (year, month, day) =>
+    `${year}-${String(month).padStart(2, "0")}-${String(day).padStart(2, "0")}`;
+
+const parseInitialPeriod = (searchParams) => {
+    const todayStr = getJakartaDate();
+    const [defY, defM] = todayStr.split("-").map(Number);
+    const qDate = searchParams.get("date");
+    const qDivId = searchParams.get("division_id") || "";
+    const qUserId = searchParams.get("user_id") || "";
+    if (isValidDateParam(qDate)) {
+        const [dy, dm] = qDate.split("-").map(Number);
+        return {
+            year: dy,
+            month: dm,
+            date: qDate,
+            divisionId: qDivId,
+            userId: qUserId,
+        };
+    }
+    const qYear = parseInt(searchParams.get("year"), 10);
+    const qMonth = parseInt(searchParams.get("month"), 10);
+    const year = !Number.isNaN(qYear) && qYear >= 2020 && qYear <= 2035 ? qYear : defY;
+    const month = !Number.isNaN(qMonth) && qMonth >= 1 && qMonth <= 12 ? qMonth : defM;
+    return {
+        year,
+        month,
+        date: year === defY && month === defM ? todayStr : null,
+        divisionId: qDivId,
+        userId: qUserId,
+    };
 };
 
-const EVENT_PRIORITY = {
-    holiday: 1,
-    absent: 2,
-    leave: 3,
-    late: 4,
-    present: 5,
+const getLeaveShortLabel = (type, status) => {
+    const base =
+        type === "izin_sakit" || type === "sakit" || type === "sick"
+            ? "Sakit"
+            : "Izin";
+    return status === "pending" ? `${base} (Pending)` : base;
 };
 
-// ─── Reusable ComboSelect: dropdown yang bisa diketik + lihat semua opsi ─────
-const ComboSelect = ({ label, placeholder, options, value, onChange, onClear, renderOption, getLabel }) => {
-    const [inputVal, setInputVal] = useState("");
-    const [open, setOpen] = useState(false);
-    const ref = useRef(null);
-
-    // Sync inputVal when value changes externally (e.g. reset)
-    useEffect(() => {
-        if (!value) setInputVal("");
-        else {
-            const found = options.find(o => String(o.id) === String(value));
-            if (found) setInputVal(getLabel(found));
-        }
-    }, [value, options]);
-
-    // Close on outside click
-    useEffect(() => {
-        const handler = e => { if (ref.current && !ref.current.contains(e.target)) setOpen(false); };
-        document.addEventListener("mousedown", handler);
-        return () => document.removeEventListener("mousedown", handler);
-    }, []);
-
-    const filtered = inputVal.trim()
-        ? options.filter(o => getLabel(o).toLowerCase().includes(inputVal.toLowerCase()))
-        : options;
-
-    const handleSelect = (opt) => {
-        setInputVal(getLabel(opt));
-        setOpen(false);
-        onChange(opt);
-    };
-
-    const handleClear = () => {
-        setInputVal("");
-        setOpen(false);
-        onClear();
-    };
-
-    return (
-        <div ref={ref} style={{ position: "relative" }}>
-            <div className="input-group input-group-sm">
-                <Form.Control
-                    size="sm"
-                    placeholder={placeholder}
-                    value={inputVal}
-                    onChange={e => { setInputVal(e.target.value); setOpen(true); }}
-                    onFocus={() => setOpen(true)}
-                    autoComplete="off"
-                    style={{ borderRight: value ? "none" : undefined }}
-                />
-                {value && (
-                    <button className="btn btn-outline-secondary btn-sm" type="button"
-                        onClick={handleClear} title="Hapus pilihan"
-                        style={{ border: "1px solid var(--border-color)", borderLeft: "none", padding: "0 8px" }}
-                    >✕</button>
-                )}
-                <button className="btn btn-outline-secondary btn-sm" type="button"
-                    onClick={() => setOpen(o => !o)}
-                    style={{ border: "1px solid var(--border-color)", borderLeft: "none", padding: "0 8px" }}
-                >{open ? "▲" : "▼"}</button>
-            </div>
-            {open && (
-                <div style={{ position:"absolute", top:"calc(100% + 2px)", left:0, right:0, zIndex:2000,
-                    background:"var(--bg-card)", border:"1px solid var(--border-color)", borderRadius:6,
-                    maxHeight:220, overflowY:"auto", boxShadow:"0 6px 20px rgba(0,0,0,0.2)" }}>
-                    {/* Semua item */}
-                    <div className="px-2 py-1 small text-muted fw-medium" style={{background:"var(--bg-body)",borderBottom:"1px solid var(--border-color)"}}>
-                        {filtered.length} dari {options.length} {label.toLowerCase()}
-                    </div>
-                    {filtered.length === 0 ? (
-                        <div className="px-2 py-2 small text-muted text-center">Tidak ditemukan</div>
-                    ) : (
-                        <>
-                            <div className="px-2 py-1 small text-muted" style={{cursor:"pointer",borderBottom:"1px solid var(--border-color)"}}
-                                onMouseDown={e => { e.preventDefault(); handleClear(); }}>
-                                — Semua {label}
-                            </div>
-                            {filtered.map(opt => (
-                                <div key={opt.id}
-                                    className="px-2 py-1 small"
-                                    style={{ cursor:"pointer",
-                                        background: String(value) === String(opt.id) ? "var(--bg-body)" : "transparent",
-                                        color: String(value) === String(opt.id) ? "var(--text-primary)" : "inherit",
-                                        fontWeight: String(value) === String(opt.id) ? 600 : 400 }}
-                                    onMouseOver={e => { if(String(value) !== String(opt.id)) e.currentTarget.style.background="rgba(0,0,0,0.05)"; }}
-                                    onMouseOut={e => { e.currentTarget.style.background = String(value) === String(opt.id) ? "var(--bg-body)" : "transparent"; }}
-                                    onMouseDown={e => { e.preventDefault(); handleSelect(opt); }}
-                                >
-                                    {renderOption ? renderOption(opt) : getLabel(opt)}
-                                </div>
-                            ))}
-                        </>
-                    )}
-                </div>
-            )}
-        </div>
-    );
+const isMemberActiveOnDate = (member, dateStr) => {
+    const joinRaw = member.division_assigned_at || member.created_at;
+    if (!joinRaw) return true;
+    return dateStr >= String(joinRaw).slice(0, 10);
 };
 
 const AdminWorkCalendar = () => {
     const [searchParams, setSearchParams] = useSearchParams();
-    const [loading, setLoading] = useState(true);
-    const [currentDate, setCurrentDate] = useState(() => {
-        const urlMonth = searchParams.get("month");
-        const urlYear = searchParams.get("year");
-        if (urlMonth && urlYear) {
-            return new Date(parseInt(urlYear), parseInt(urlMonth) - 1, 1);
-        }
-        return new Date();
-    });
+    const todayStr = getJakartaDate();
+    const [todayY, todayM] = todayStr.split("-").map(Number);
+
+    const initial = useMemo(() => parseInitialPeriod(searchParams), []);
+    const [year, setYear] = useState(initial.year);
+    const [month, setMonth] = useState(initial.month);
+    const [selectedDivisionId, setSelectedDivisionId] = useState(initial.divisionId);
+    const [selectedUserId, setSelectedUserId] = useState(initial.userId);
+    const [statusFilter, setStatusFilter] = useState("all");
+
     const [calendarData, setCalendarData] = useState(null);
-    const [events, setEvents] = useState([]);
-    const [selectedDate, setSelectedDate] = useState(null);
+    const [loading, setLoading] = useState(true);
+    const [error, setError] = useState(null);
+
+    const [selectedDate, setSelectedDate] = useState(() => initial.date);
     const [dateDetail, setDateDetail] = useState(null);
     const [loadingDetail, setLoadingDetail] = useState(false);
-    const [selectedDivisionId, setSelectedDivisionId] = useState("");
-    const [selectedUserId, setSelectedUserId] = useState("");
-    // allDivisions comes from backend response (no separate fetch needed)
 
-    // Filter states
-    const [selectedMonth, setSelectedMonth] = useState(() => {
-        const urlMonth = searchParams.get("month");
-        return urlMonth || String(new Date().getMonth() + 1).padStart(2, "0");
-    });
-    const [selectedYear, setSelectedYear] = useState(() => {
-        const urlYear = searchParams.get("year");
-        return urlYear || String(new Date().getFullYear());
-    });
-    const [statusFilter, setStatusFilter] = useState("all");
-    // Pagination + sorting + filtering for member scorecard
-    const [memberPage, setMemberPage] = useState(1);
-    const MEMBER_PAGE_SIZE = 25;
+    // Member table controls
     const [memberSearch, setMemberSearch] = useState("");
-    const [memberSearchInput, setMemberSearchInput] = useState(""); // debounced
-    const [memberSort, setMemberSort] = useState({ col: "attendanceRate", dir: "desc" });
-    const [memberStatusFilter, setMemberStatusFilter] = useState("all"); // all | low | medium | high
-    // Sorting for division stats
-    const [divSort, setDivSort] = useState({ col: "attendanceRate", dir: "desc" });
+    const [memberSort, setMemberSort] = useState({
+        key: "attendanceRate",
+        dir: "desc",
+    });
+    const [memberPage, setMemberPage] = useState(1);
 
-    const detailRef = useRef(null);
-    const memberSearchTimer = useRef(null);
-
-    // Debounce member search
-    const handleMemberSearchChange = useCallback((val) => {
-        setMemberSearchInput(val);
-        clearTimeout(memberSearchTimer.current);
-        memberSearchTimer.current = setTimeout(() => {
-            setMemberSearch(val);
-            setMemberPage(1);
-        }, 300);
-    }, []);
-
-    // Fetch calendar data
-    const fetchCalendarData = useCallback(
-        async (date) => {
-            try {
-                setLoading(true);
-                const year = date.getFullYear();
-                const month = date.getMonth() + 1;
-
-                const params = { year, month };
-                if (selectedDivisionId) params.division_id = parseInt(selectedDivisionId);
-                if (selectedUserId) params.user_id = parseInt(selectedUserId);
-
-                const response = await axiosInstance.get("/admin/calendar", { params });
-
-                if (response.data.success && response.data.data) {
-                    setCalendarData(response.data.data);
-                    generateEvents(response.data.data);
-                } else {
-                    throw new Error("Invalid response format");
-                }
-            } catch (error) {
-                console.error("Error fetching calendar:", error);
-                toast.error(error.response?.data?.message || "Gagal memuat kalender");
-                setCalendarData(null);
-            } finally {
-                setLoading(false);
-            }
+    const updateUrlState = useCallback(
+        (nextYear, nextMonth, nextDate, nextDivId, nextUserId) => {
+            const qp = { year: String(nextYear), month: String(nextMonth) };
+            if (nextDate) qp.date = nextDate;
+            if (nextDivId) qp.division_id = String(nextDivId);
+            if (nextUserId) qp.user_id = String(nextUserId);
+            setSearchParams(qp, { replace: true });
         },
-        [selectedDivisionId, selectedUserId], // eslint-disable-line
+        [setSearchParams],
     );
 
-    // generateEvents: multi-event per day (no priority suppression) like supervisor team view
-    // For user-specific view: single priority-based event per day
-    const generateEvents = useCallback((data) => {
-        if (!data || !data.holidays) { setEvents([]); return; }
+    const syncPeriod = useCallback(
+        (nextYear, nextMonth, autoSelectDate = undefined) => {
+            const nextSelected =
+                autoSelectDate !== undefined
+                    ? autoSelectDate
+                    : nextYear === todayY && nextMonth === todayM
+                      ? todayStr
+                      : null;
+            setYear(nextYear);
+            setMonth(nextMonth);
+            setSelectedDate(nextSelected);
+            if (!nextSelected) setDateDetail(null);
+            updateUrlState(
+                nextYear,
+                nextMonth,
+                nextSelected,
+                selectedDivisionId,
+                selectedUserId,
+            );
+        },
+        [
+            updateUrlState,
+            selectedDivisionId,
+            selectedUserId,
+            todayY,
+            todayM,
+            todayStr,
+        ],
+    );
 
-        const eventsByDate = {};
-        const addEvent = (date, event, priority) => {
-            const dateKey = moment(date).format("YYYY-MM-DD");
-            if (!eventsByDate[dateKey]) eventsByDate[dateKey] = [];
-            eventsByDate[dateKey].push({ ...event, priority });
-        };
+    const handleSelectDate = useCallback(
+        (dateStr) => {
+            setSelectedDate(dateStr);
+            updateUrlState(
+                year,
+                month,
+                dateStr,
+                selectedDivisionId,
+                selectedUserId,
+            );
+        },
+        [year, month, selectedDivisionId, selectedUserId, updateUrlState],
+    );
 
-        const isUserView = !!selectedUserId;
+    const handleSelectDivision = useCallback(
+        (divId) => {
+            setSelectedDivisionId(divId);
+            setSelectedUserId("");
+            updateUrlState(year, month, selectedDate, divId, "");
+        },
+        [year, month, selectedDate, updateUrlState],
+    );
 
-        // 1. Holidays (always shown, highest priority)
-        if (Array.isArray(data.holidays)) {
-            data.holidays.forEach((holiday) => {
-                addEvent(holiday.date, {
-                    id: `holiday-${holiday.id}`,
-                    title: `🎉 ${holiday.name}`,
-                    start: new Date(holiday.date + "T00:00:00"),
-                    end: new Date(holiday.date + "T23:59:59"),
-                    allDay: true, type: "holiday",
-                    color: holiday.is_national ? COLORS.holiday : COLORS.holidayCustom,
-                    resource: holiday,
-                }, EVENT_PRIORITY.holiday);
-            });
-        }
+    const handleSelectUser = useCallback(
+        (uid) => {
+            setSelectedUserId(uid);
+            setStatusFilter("all");
+            updateUrlState(year, month, selectedDate, selectedDivisionId, uid);
+        },
+        [year, month, selectedDate, selectedDivisionId, updateUrlState],
+    );
 
-        const holidayDates = new Set(data.holidays?.map(h => h.date) || []);
-
-        if (isUserView && data.user?.created_at) {
-            // ── USER-SPECIFIC VIEW: single event per day, priority-based ──
-            const userJoinDate = moment(data.user.created_at).startOf("day");
-
-            // Add "Belum Bergabung" event if before join date
-            if (data.period && data.workingDays) {
-                const today = moment().startOf("day");
-                for (let d = moment(data.period.firstDay).clone(); d.isSameOrBefore(moment(data.period.lastDay)); d.add(1, "day")) {
-                    const ds = d.format("YYYY-MM-DD");
-                    if (d.isBefore(userJoinDate) && d.isSameOrBefore(today)) {
-                        if (data.workingDays.includes(d.day()) && d.day() !== 0 && d.day() !== 6 && !holidayDates.has(ds)) {
-                            addEvent(ds, { id: `prejoin-${ds}`, title: "Belum Bergabung", start: new Date(ds + "T00:00:00"), end: new Date(ds + "T23:59:59"), allDay: true, type: "prejoin", color: "#e2e8f0", textColor: "#64748b", resource: { date: ds } }, EVENT_PRIORITY.absent);
-                        }
-                    }
-                }
-            }
-
-            // 2. Attendance (Present, Late, Absent)
-            data.attendances?.forEach((att) => {
-                if (att.status === 'holiday') return; // Handled by global holidays
-
-                const date = att.date;
-                let title = "Hadir";
-                let type = "present";
-                let color = COLORS.present;
-                let priority = EVENT_PRIORITY.present;
-
-                if (att.status === "late") {
-                    title = `⏰ Telat (${att.check_in_time?.substring(0, 5)})`;
-                    type = "late";
-                    color = COLORS.late;
-                    priority = EVENT_PRIORITY.late;
-                } else if (att.status === "absent") {
-                    title = "❌ Alpha";
-                    type = "absent";
-                    color = COLORS.absent;
-                    priority = EVENT_PRIORITY.absent;
-                } else {
-                    const timeStr = att.check_in_time?.substring(0, 5) || "";
-                    title = `✓ Hadir (${timeStr})`;
-                }
-
-                addEvent(
-                    date,
-                    {
-                        id: `att-${att.id}`,
-                        title,
-                        start: new Date(date + "T00:00:00"),
-                        end: new Date(date + "T23:59:59"),
-                        allDay: true,
-                        type,
-                        color,
-                        resource: att,
-                    },
-                    priority,
-                );
-            });
-
-            // 3. Leaves (Izin/Cuti)
-            data.leaves?.forEach((leave) => {
-                const start = moment(leave.start_date);
-                const end = moment(leave.end_date);
-
-                for (let d = start.clone(); d.isSameOrBefore(end); d.add(1, "day")) {
-                    const dateStr = d.format("YYYY-MM-DD");
-                    addEvent(
-                        dateStr,
-                        {
-                            id: `leave-${leave.id}-${dateStr}`,
-                            title: `🏖️ Izin: ${leave.type?.replace("izin_", "").toUpperCase() || "IZIN"}`,
-                            start: new Date(dateStr + "T00:00:00"),
-                            end: new Date(dateStr + "T23:59:59"),
-                            allDay: true,
-                            type: "leave",
-                            color: COLORS.leave,
-                            resource: leave,
-                        },
-                        EVENT_PRIORITY.leave,
-                    );
-                }
-            });
-
-            // 4. Logbooks
-            data.logbooks?.forEach((lb) => {
-                const date = lb.date;
-                addEvent(
-                    date,
-                    {
-                        id: `lb-${lb.id}`,
-                        title: `📝 Logbook: ${lb.activity}`,
-                        start: new Date(date + "T00:00:00"),
-                        end: new Date(date + "T23:59:59"),
-                        allDay: true,
-                        type: "logbook",
-                        color: COLORS.logbook,
-                        resource: lb,
-                    },
-                    6, // Lowest priority
-                );
-            });
-        } else {
-            // ── TEAM/ORG VIEW: multi-event per day, no suppression ──
-            const totalUsers = data.users?.length || data.summary?.totalUsers || 0;
-            const attByDate = {};
-            data.attendances?.forEach(a => {
-                if (a.status === "absent") return; // Skip synthesized absent records
-                if (!attByDate[a.date]) attByDate[a.date] = { onTime: 0, late: 0 };
-                attByDate[a.date][a.status === "late" ? "late" : "onTime"]++;
-            });
-            const leaveDateMap = {};
-            data.leaves?.filter(l => l.status === "approved").forEach(l => {
-                for (let d = moment(l.start_date).clone(); d.isSameOrBefore(moment(l.end_date)); d.add(1, "day")) {
-                    const ds = d.format("YYYY-MM-DD"); if (!leaveDateMap[ds]) leaveDateMap[ds] = 0; leaveDateMap[ds]++;
-                }
-            });
-
-            const allDates = new Set([
-                ...Object.keys(attByDate),
-                ...Object.keys(leaveDateMap),
-            ]);
-            // Add all working days in period
-            if (data.period && data.workingDays) {
-                const today = moment().startOf("day");
-                for (let d = moment(data.period.firstDay).clone(); d.isSameOrBefore(moment(data.period.lastDay)); d.add(1, "day")) {
-                    if (data.workingDays.includes(d.day()) && !d.isAfter(today)) allDates.add(d.format("YYYY-MM-DD"));
-                }
-            }
-
-            const today = moment().startOf("day");
-            allDates.forEach(dateStr => {
-                if (holidayDates.has(dateStr)) return;
-                const dm = moment(dateStr);
-                if (dm.isAfter(today)) return;
-                if (data.workingDays && !data.workingDays.includes(dm.day())) return;
-
-                const onTime = attByDate[dateStr]?.onTime || 0;
-                const late = attByDate[dateStr]?.late || 0;
-                const leave = leaveDateMap[dateStr] || 0;
-                
-                const activeTeamSize = data.users?.filter(user => {
-                    if (!user.created_at) return true;
-                    const joinDate = moment(user.created_at).startOf("day");
-                    return !moment(dateStr).isBefore(joinDate);
-                }).length || data.summary?.totalUsers || 0;
-                
-                const absent = Math.max(0, activeTeamSize - onTime - late - leave);
-
-                if (onTime > 0) addEvent(dateStr, { id: `present-${dateStr}`, title: `✓ ${onTime} Tepat`, start: new Date(dateStr + "T00:00:00"), end: new Date(dateStr + "T23:59:59"), allDay: true, type: "present", color: COLORS.present, resource: { date: dateStr, count: onTime } }, 50);
-                if (late > 0) addEvent(dateStr, { id: `late-${dateStr}`, title: `⏰ ${late} Terlambat`, start: new Date(dateStr + "T00:00:00"), end: new Date(dateStr + "T23:59:59"), allDay: true, type: "late", color: COLORS.late, resource: { date: dateStr, count: late } }, 51);
-                if (leave > 0) addEvent(dateStr, { id: `leave-${dateStr}`, title: `🏖️ ${leave} Izin`, start: new Date(dateStr + "T00:00:00"), end: new Date(dateStr + "T23:59:59"), allDay: true, type: "leave", color: COLORS.leave, resource: { date: dateStr, count: leave } }, 52);
-                if (absent > 0) addEvent(dateStr, { id: `absent-${dateStr}`, title: `❌ ${absent} Alpha`, start: new Date(dateStr + "T00:00:00"), end: new Date(dateStr + "T23:59:59"), allDay: true, type: "absent", color: COLORS.absent, resource: { date: dateStr, count: absent } }, 53);
-            });
-        }
-
-        // Resolve: user view = 1 event/date; team view = all (except holiday suppresses all)
-        const finalEvents = [];
-        Object.keys(eventsByDate).forEach(dateKey => {
-            const evs = eventsByDate[dateKey].sort((a, b) => a.priority - b.priority);
-            if (isUserView) {
-                const { priority: _p, ...ev } = evs[0]; finalEvents.push(ev);
+    const handleStepDate = useCallback(
+        (delta) => {
+            if (!selectedDate) return;
+            const nextStr = shiftDateYMD(selectedDate, delta);
+            const [ny, nm] = nextStr.split("-").map(Number);
+            if (ny !== year || nm !== month) {
+                syncPeriod(ny, nm, nextStr);
             } else {
-                const hasHoliday = evs.some(e => e.type === "holiday");
-                (hasHoliday ? evs.filter(e => e.type === "holiday") : evs)
-                    .forEach(e => { const { priority: _p, ...ev } = e; finalEvents.push(ev); });
-            }
-        });
-
-        setEvents(finalEvents);
-    }, [selectedUserId]);
-
-    // Fetch date detail
-    const fetchDateDetail = useCallback(
-        async (date) => {
-            try {
-                setLoadingDetail(true);
-                const dateStr = moment(date).format("YYYY-MM-DD");
-
-                const params = {};
-                if (selectedDivisionId) {
-                    params.division_id = selectedDivisionId;
-                }
-
-                const response = await axiosInstance.get(
-                    `/admin/calendar/date/${dateStr}`,
-                    { params },
-                );
-
-                if (response.data.success) {
-                    setDateDetail(response.data.data);
-                    // Auto scroll to detail section
-                    setTimeout(() => {
-                        detailRef.current?.scrollIntoView({
-                            behavior: "smooth",
-                            block: "start",
-                        });
-                    }, 100);
-                }
-            } catch (error) {
-                console.error("Error fetching date detail:", error);
-                toast.error("Gagal memuat detail tanggal");
-            } finally {
-                setLoadingDetail(false);
+                handleSelectDate(nextStr);
             }
         },
-        [selectedDivisionId],
+        [selectedDate, year, month, syncPeriod, handleSelectDate],
     );
 
-    // Handle date/event click with future date validation
-    const handleSelectSlot = useCallback(
-        (slotInfo) => {
-            const selectedDateStr = formatDateToString(slotInfo.start);
+    const fetchCalendar = useCallback(async () => {
+        try {
+            setLoading(true);
+            setError(null);
+            const params = { year, month };
+            if (selectedDivisionId) params.division_id = selectedDivisionId;
+            if (selectedUserId) params.user_id = selectedUserId;
 
-            // Prevent selecting future dates
-            if (isFutureDate(selectedDateStr)) {
-                toast.error("Tidak dapat melihat detail tanggal di masa depan");
-                return;
-            }
-
-            setSelectedDate(slotInfo.start);
-            fetchDateDetail(slotInfo.start);
-        },
-        [fetchDateDetail],
-    );
-
-    const handleSelectEvent = useCallback(
-        (event) => {
-            const selectedDateStr = formatDateToString(event.start);
-
-            // Prevent selecting future dates
-            if (isFutureDate(selectedDateStr)) {
-                toast.error("Tidak dapat melihat detail tanggal di masa depan");
-                return;
-            }
-
-            setSelectedDate(event.start);
-            fetchDateDetail(event.start);
-        },
-        [fetchDateDetail],
-    );
-
-    const handleNavigate = useCallback(
-        (date) => {
-            setCurrentDate(date);
-            fetchCalendarData(date);
-            setSelectedDate(null);
-            setDateDetail(null);
-        },
-        [fetchCalendarData],
-    );
-
-    // Handle division filter change
-    const handleDivisionFilterChange = useCallback((e) => {
-        setSelectedDivisionId(e.target.value);
-        setSelectedUserId(""); // Reset user when division changes
-    }, []);
-
-    // Handle user filter change
-    const handleUserFilterChange = useCallback((e) => {
-        setSelectedUserId(e.target.value);
-    }, []);
-
-    // Month/Year filter handlers
-    const handleMonthChange = useCallback((e) => {
-        setSelectedMonth(e.target.value);
-    }, []);
-
-    const handleYearChange = useCallback((e) => {
-        setSelectedYear(e.target.value);
-    }, []);
-
-    const handleApplyFilter = useCallback(() => {
-        // Create new date from selected month and year
-        const newDate = new Date(
-            parseInt(selectedYear),
-            parseInt(selectedMonth) - 1,
-            1,
-        );
-        setCurrentDate(newDate);
-        fetchCalendarData(newDate);
-
-        // Update URL params
-        setSearchParams({ month: selectedMonth, year: selectedYear });
-
-        // Close detail if open
-        setSelectedDate(null);
-        setDateDetail(null);
-    }, [selectedMonth, selectedYear, setSearchParams, fetchCalendarData]);
-
-    const handleResetFilter = useCallback(() => {
-        const today = new Date();
-        const currentMonth = String(today.getMonth() + 1).padStart(2, "0");
-        const currentYear = String(today.getFullYear());
-        setSelectedMonth(currentMonth);
-        setSelectedYear(currentYear);
-        setCurrentDate(today);
-        setSelectedDivisionId("");
-        setSelectedUserId("");
-        setMemberSearch("");
-        setMemberPage(1);
-        setSearchParams({});
-        setSelectedDate(null);
-        setDateDetail(null);
-        fetchCalendarData(today);
-    }, [setSearchParams, fetchCalendarData]);
-
-    // Close detail section
-    const handleCloseDetail = useCallback(() => {
-        setSelectedDate(null);
-        setDateDetail(null);
-    }, []);
-
-    // Event styling - Apply colors to all events
-    const eventStyleGetter = useCallback((event) => {
-        if (!event || !event.color) return {};
-
-        return {
-            style: {
-                backgroundColor: event.color,
-                borderRadius: "4px",
-                opacity: 0.95,
-                color: "white",
-                border: "none",
-                fontSize: "0.75rem",
-                fontWeight: "600",
-                padding: "2px 6px",
-                boxShadow: "0 1px 3px rgba(0,0,0,0.2)",
-            },
-        };
-    }, []);
-
-    // ── Derived/memoized data for large-data performance ──────────────────
-
-    // Divisions list
-    const allDivisions = useMemo(() => calendarData?.allDivisions || [], [calendarData?.allDivisions]);
-
-    // Users list: only role:user, filtered by selected division
-    const allUsers = useMemo(() => {
-        const all = (calendarData?.users || []).filter(u => u.role !== "supervisor");
-        return selectedDivisionId
-            ? all.filter(u => String(u.division_id) === String(selectedDivisionId))
-            : all;
-    }, [calendarData?.users, selectedDivisionId]);
-
-    // Division stats: sorted by divSort
-    const sortedDivisionStats = useMemo(() => {
-        const stats = calendarData?.divisionStats || [];
-        return [...stats].sort((a, b) => {
-            const v = divSort.col;
-            const aVal = a[v] ?? 0;
-            const bVal = b[v] ?? 0;
-            if (typeof aVal === "string") return divSort.dir === "asc" ? aVal.localeCompare(bVal) : bVal.localeCompare(aVal);
-            return divSort.dir === "asc" ? aVal - bVal : bVal - aVal;
-        });
-    }, [calendarData?.divisionStats, divSort]);
-
-    // Division insight
-    const divisionInsight = useMemo(() => {
-        if (!sortedDivisionStats.length) return null;
-        const sorted = [...sortedDivisionStats].sort((a, b) => b.attendanceRate - a.attendanceRate);
-        return { best: sorted[0], worst: sorted[sorted.length - 1] };
-    }, [sortedDivisionStats]);
-
-    // Member scorecard: filter by search + status tab, then sort
-    const filteredMembers = useMemo(() => {
-        let all = (calendarData?.memberStats || []).filter(m => m.role !== "supervisor");
-        // Status filter
-        if (memberStatusFilter === "high") all = all.filter(m => m.attendanceRate >= 80);
-        else if (memberStatusFilter === "medium") all = all.filter(m => m.attendanceRate >= 60 && m.attendanceRate < 80);
-        else if (memberStatusFilter === "low") all = all.filter(m => m.attendanceRate < 60);
-        // Search
-        if (memberSearch.trim()) {
-            const q = memberSearch.toLowerCase();
-            all = all.filter(m => m.name.toLowerCase().includes(q) || m.divisionName?.toLowerCase().includes(q));
-        }
-        // Sort
-        return [...all].sort((a, b) => {
-            const aVal = a[memberSort.col] ?? 0;
-            const bVal = b[memberSort.col] ?? 0;
-            if (typeof aVal === "string") return memberSort.dir === "asc" ? aVal.localeCompare(bVal) : bVal.localeCompare(aVal);
-            return memberSort.dir === "asc" ? aVal - bVal : bVal - aVal;
-        });
-    }, [calendarData?.memberStats, memberSearch, memberStatusFilter, memberSort]);
-
-    // Paginated member list
-    const paginatedMembers = useMemo(() => {
-        const start = (memberPage - 1) * MEMBER_PAGE_SIZE;
-        return filteredMembers.slice(start, start + MEMBER_PAGE_SIZE);
-    }, [filteredMembers, memberPage]);
-
-    const totalMemberPages = Math.ceil(filteredMembers.length / MEMBER_PAGE_SIZE);
-
-    // Helper: toggle sort for scorecard
-    const toggleMemberSort = useCallback((col) => {
-        setMemberSort(prev => ({ col, dir: prev.col === col && prev.dir === "desc" ? "asc" : "desc" }));
-        setMemberPage(1);
-    }, []);
-
-    // Helper: toggle sort for divisions
-    const toggleDivSort = useCallback((col) => {
-        setDivSort(prev => ({ col, dir: prev.col === col && prev.dir === "desc" ? "asc" : "desc" }));
-    }, []);
-
-    // Helper: sort indicator
-    const SortIcon = ({ col, activeSort }) => {
-        if (activeSort.col !== col) return <span className="text-muted ms-1" style={{opacity:0.3}}>⇅</span>;
-        return <span className="ms-1">{activeSort.dir === "asc" ? "↑" : "↓"}</span>;
-    };
-
-    const orgDateStats = useMemo(() => {
-        if (selectedUserId || !calendarData?.attendances) return {};
-        const stats = {};
-        const totalUsers = calendarData.users?.length || calendarData.summary?.totalUsers || 0;
-        calendarData.attendances.forEach(a => {
-            if (!stats[a.date]) stats[a.date] = { present: 0 };
-            stats[a.date].present++;
-        });
-        Object.keys(stats).forEach(d => { stats[d].totalUsers = totalUsers; });
-        return stats;
-    }, [calendarData, selectedUserId]);
-
-    // Day cell styling: heatmap for org/team view, standard for user view
-    const dayPropGetter = useCallback(
-        (date) => {
-            const dayOfWeek = date.getDay();
-            const dateStr = formatDateToString(date);
-            const isTodayDate = checkIsToday(dateStr);
-            const isFuture = isFutureDate(dateStr);
-            const isWorkingDay = calendarData?.workingDays?.includes(dayOfWeek);
-
-            let className = "";
-
-            if (isFuture) {
-                className = "future-date-disabled";
-            } else if (selectedUserId && calendarData?.user?.created_at) {
-                // User-specific: check pre-join date
-                const userJoinDate = moment(calendarData.user.created_at).startOf("day");
-                if (moment(date).isBefore(userJoinDate)) {
-                    className = "pre-join-date-disabled";
-                } else if (isTodayDate) {
-                    className = "today-highlight";
-                } else if (!isWorkingDay) {
-                    className = "weekend";
-                }
-
-                // Check for holidays in user view (Overrides weekend)
-                const holiday = calendarData?.holidays?.find(h => h.date === dateStr);
-                if (holiday) {
-                    className = `${className} ${holiday.is_national ? 'holiday-national' : 'holiday-custom'}`.trim();
-                }
+            const res = await axiosInstance.get("/admin/calendar", { params });
+            if (res.data?.success) {
+                setCalendarData(res.data.data);
             } else {
-                // Org/team view heatmap
-                if (isTodayDate) {
-                    className = "today-highlight";
-                } else if (!isWorkingDay) {
-                    className = "weekend";
-                }
-
-                // Check for holidays in org view (Override heatmap if holiday)
-                const holiday = calendarData?.holidays?.find(h => h.date === dateStr);
-                if (holiday) {
-                    className = `${className} ${holiday.is_national ? 'holiday-national' : 'holiday-custom'}`.trim();
-                }
+                setError(res.data?.message || "Gagal memuat kalender");
             }
-
-            return { className };
-        },
-        [calendarData, selectedUserId, orgDateStats],
-    );
+        } catch (err) {
+            const msg = err.response?.data?.message || "Gagal memuat kalender";
+            setError(msg);
+            toast.error(msg);
+        } finally {
+            setLoading(false);
+        }
+    }, [year, month, selectedDivisionId, selectedUserId]);
 
     useEffect(() => {
-        fetchCalendarData(currentDate);
-    }, [fetchCalendarData, currentDate]);
+        fetchCalendar();
+    }, [fetchCalendar]);
 
-    // Indonesian messages
-    const messages = useMemo(
-        () => ({
-            allDay: "Sepanjang Hari",
-            previous: "◄",
-            next: "►",
-            today: "Hari Ini",
-            month: "Bulan",
-            week: "Minggu",
-            day: "Hari",
-            agenda: "Agenda",
-            date: "Tanggal",
-            time: "Waktu",
-            event: "Kegiatan",
-            noEventsInRange: "Tidak ada kegiatan",
-            showMore: (total) => `+${total} lagi`,
-        }),
-        [],
+    useEffect(() => {
+        if (!selectedDate) {
+            setDateDetail(null);
+            return;
+        }
+        let cancelled = false;
+        const loadDetail = async () => {
+            try {
+                setLoadingDetail(true);
+                const params = {};
+                if (selectedDivisionId) params.division_id = selectedDivisionId;
+                if (selectedUserId) params.user_id = selectedUserId;
+
+                const res = await axiosInstance.get(
+                    `/admin/calendar/date/${selectedDate}`,
+                    { params },
+                );
+                if (!cancelled && res.data?.success) {
+                    setDateDetail(res.data.data);
+                }
+            } catch (err) {
+                if (!cancelled) {
+                    setDateDetail(null);
+                    toast.error(
+                        err.response?.data?.message ||
+                            "Gagal memuat detail tanggal",
+                    );
+                }
+            } finally {
+                if (!cancelled) setLoadingDetail(false);
+            }
+        };
+        loadDetail();
+        return () => {
+            cancelled = true;
+        };
+    }, [selectedDate, selectedDivisionId, selectedUserId]);
+
+    useEffect(() => {
+        setMemberPage(1);
+    }, [memberSearch, selectedDivisionId, year, month]);
+
+    const handlePrevMonth = () => {
+        const d = new Date(year, month - 2, 1);
+        syncPeriod(d.getFullYear(), d.getMonth() + 1);
+    };
+
+    const handleNextMonth = () => {
+        const d = new Date(year, month, 1);
+        syncPeriod(d.getFullYear(), d.getMonth() + 1);
+    };
+
+    const handleToday = () => {
+        syncPeriod(todayY, todayM, todayStr);
+    };
+
+    const handleResetFilters = () => {
+        setSelectedDivisionId("");
+        setSelectedUserId("");
+        setStatusFilter("all");
+        updateUrlState(year, month, selectedDate, "", "");
+    };
+
+    const workingDays = calendarData?.workingDays || [1, 2, 3, 4, 5];
+    const allDivisions = calendarData?.allDivisions || [];
+    const scopedUsers = calendarData?.users || [];
+    const isSingleUser = Boolean(selectedUserId);
+
+    const dayMap = useMemo(() => {
+        if (!calendarData) return {};
+        const map = {};
+        const daysInMonth = new Date(year, month, 0).getDate();
+
+        const holidayByDate = new Map();
+        (calendarData.holidays || []).forEach((h) => {
+            holidayByDate.set(String(h.date).slice(0, 10), h);
+        });
+
+        // SINGLE USER MODE
+        if (isSingleUser) {
+            const attByDate = new Map();
+            (calendarData.attendances || []).forEach((a) => {
+                attByDate.set(String(a.date).slice(0, 10), a);
+            });
+            const lbByDate = new Map();
+            (calendarData.logbooks || []).forEach((l) => {
+                if (l.status !== "not_filled") {
+                    lbByDate.set(String(l.date).slice(0, 10), l);
+                }
+            });
+            const leaveByDate = new Map();
+            (calendarData.leaves || []).forEach((lv) => {
+                if (lv.status !== "approved" && lv.status !== "pending") return;
+                const [sy, sm, sd] = String(lv.start_date)
+                    .slice(0, 10)
+                    .split("-")
+                    .map(Number);
+                const [ey, em, ed] = String(lv.end_date)
+                    .slice(0, 10)
+                    .split("-")
+                    .map(Number);
+                const cur = new Date(sy, sm - 1, sd);
+                const end = new Date(ey, em - 1, ed);
+                while (cur <= end) {
+                    const key = toYMD(
+                        cur.getFullYear(),
+                        cur.getMonth() + 1,
+                        cur.getDate(),
+                    );
+                    if (!leaveByDate.has(key) || lv.status === "approved") {
+                        leaveByDate.set(key, lv);
+                    }
+                    cur.setDate(cur.getDate() + 1);
+                }
+            });
+
+            const joinRaw =
+                calendarData.user?.division_assigned_at ||
+                calendarData.user?.created_at;
+            const joinDateStr = joinRaw ? String(joinRaw).slice(0, 10) : null;
+
+            for (let d = 1; d <= daysInMonth; d++) {
+                const dateStr = toYMD(year, month, d);
+                const dow = new Date(year, month - 1, d).getDay();
+                const isWorkingDay = workingDays.includes(dow);
+                const holiday = holidayByDate.get(dateStr) || null;
+                const att = attByDate.get(dateStr) || null;
+                const lb = lbByDate.get(dateStr) || null;
+                const lv = leaveByDate.get(dateStr) || null;
+
+                const pills = [];
+                const dots = [];
+
+                if (holiday) {
+                    const hType = holiday.is_national ? "holiday" : "holidayCustom";
+                    pills.push({
+                        type: hType,
+                        icon: "bi-calendar-heart",
+                        label: holiday.name,
+                    });
+                    dots.push(hType);
+                }
+
+                if (att && att.status !== "absent" && att.status !== "holiday") {
+                    const isLate = att.status === "late";
+                    const time = att.check_in_time
+                        ? att.check_in_time.slice(0, 5)
+                        : "";
+                    pills.push({
+                        type: isLate ? "late" : "present",
+                        icon: isLate ? "bi-clock" : "bi-check-circle",
+                        label: time
+                            ? `${isLate ? "Telat" : "Hadir"} ${time}`
+                            : isLate
+                              ? "Terlambat"
+                              : "Hadir",
+                    });
+                    dots.push(isLate ? "late" : "present");
+                } else if (!holiday && lv) {
+                    pills.push({
+                        type: lv.status === "pending" ? "late" : "leave",
+                        icon: "bi-calendar-x",
+                        label: getLeaveShortLabel(lv.type, lv.status),
+                    });
+                    dots.push("leave");
+                } else if (
+                    !holiday &&
+                    isWorkingDay &&
+                    (!joinDateStr || dateStr >= joinDateStr) &&
+                    (dateStr < todayStr || att?.status === "absent")
+                ) {
+                    pills.push({
+                        type: "absent",
+                        icon: "bi-x-circle",
+                        label: "Alpha",
+                    });
+                    dots.push("absent");
+                }
+
+                const logbookBadge = lb ? lb.status : null;
+                if (logbookBadge) dots.push("logbook");
+
+                map[dateStr] = {
+                    holiday,
+                    pills,
+                    dots,
+                    logbookBadge,
+                    dimmed: Boolean(
+                        joinDateStr && dateStr < joinDateStr && !holiday,
+                    ),
+                };
+            }
+            return map;
+        }
+
+        // ORG / DIVISION AGGREGATE MODE
+        const attByDate = new Map();
+        (calendarData.attendances || []).forEach((a) => {
+            const key = String(a.date).slice(0, 10);
+            if (!attByDate.has(key)) attByDate.set(key, []);
+            attByDate.get(key).push(a);
+        });
+
+        const approvedLeavesByDate = new Map();
+        (calendarData.leaves || []).forEach((lv) => {
+            if (lv.status !== "approved") return;
+            const [sy, sm, sd] = String(lv.start_date)
+                .slice(0, 10)
+                .split("-")
+                .map(Number);
+            const [ey, em, ed] = String(lv.end_date)
+                .slice(0, 10)
+                .split("-")
+                .map(Number);
+            const cur = new Date(sy, sm - 1, sd);
+            const end = new Date(ey, em - 1, ed);
+            while (cur <= end) {
+                const key = toYMD(
+                    cur.getFullYear(),
+                    cur.getMonth() + 1,
+                    cur.getDate(),
+                );
+                if (!approvedLeavesByDate.has(key)) {
+                    approvedLeavesByDate.set(key, new Set());
+                }
+                approvedLeavesByDate.get(key).add(lv.user_id);
+                cur.setDate(cur.getDate() + 1);
+            }
+        });
+
+        for (let d = 1; d <= daysInMonth; d++) {
+            const dateStr = toYMD(year, month, d);
+            const dow = new Date(year, month - 1, d).getDay();
+            const isWorkingDay = workingDays.includes(dow);
+            const holiday = holidayByDate.get(dateStr) || null;
+
+            const pills = [];
+            const dots = [];
+            let heatLevel = null;
+            let dimmed = false;
+
+            if (holiday) {
+                const hType = holiday.is_national ? "holiday" : "holidayCustom";
+                pills.push({
+                    type: hType,
+                    icon: "bi-calendar-heart",
+                    label: holiday.name,
+                });
+                dots.push(hType);
+            } else if (isWorkingDay && dateStr <= todayStr) {
+                const activeUsers = scopedUsers.filter((u) =>
+                    isMemberActiveOnDate(u, dateStr),
+                );
+                const activeIds = new Set(activeUsers.map((u) => u.id));
+                const dayAtts = (attByDate.get(dateStr) || []).filter((a) =>
+                    activeIds.has(a.user_id),
+                );
+                const realAtts = dayAtts.filter(
+                    (a) => a.status !== "absent" && a.status !== "holiday",
+                );
+                const presentIds = new Set(realAtts.map((a) => a.user_id));
+                const lateCount = realAtts.filter((a) => a.status === "late").length;
+                const presentCount = realAtts.length;
+
+                const leaveUserIds = approvedLeavesByDate.get(dateStr) || new Set();
+                let leaveOnlyCount = 0;
+                leaveUserIds.forEach((uid) => {
+                    if (activeIds.has(uid) && !presentIds.has(uid)) {
+                        leaveOnlyCount++;
+                    }
+                });
+
+                const explicitAbsentCount = dayAtts.filter(
+                    (a) => a.status === "absent" && !leaveUserIds.has(a.user_id),
+                ).length;
+
+                const absentCount =
+                    dateStr < todayStr
+                        ? Math.max(
+                              0,
+                              activeUsers.length - presentCount - leaveOnlyCount,
+                          )
+                        : explicitAbsentCount;
+
+                if (presentCount > 0) {
+                    pills.push({
+                        type: "present",
+                        icon: "bi-check-circle",
+                        label: `${presentCount} Hadir`,
+                    });
+                    dots.push("present");
+                }
+                if (lateCount > 0) {
+                    pills.push({
+                        type: "late",
+                        icon: "bi-clock",
+                        label: `${lateCount} Telat`,
+                    });
+                    dots.push("late");
+                }
+                if (absentCount > 0) {
+                    pills.push({
+                        type: "absent",
+                        icon: "bi-x-circle",
+                        label: `${absentCount} Alpha`,
+                    });
+                    dots.push("absent");
+                }
+                if (leaveOnlyCount > 0) {
+                    pills.push({
+                        type: "leave",
+                        icon: "bi-calendar-x",
+                        label: `${leaveOnlyCount} Izin`,
+                    });
+                    dots.push("leave");
+                }
+
+                if (
+                    activeUsers.length > 0 &&
+                    (dateStr < todayStr || presentCount > 0)
+                ) {
+                    const rate = Math.round(
+                        (presentCount / activeUsers.length) * 100,
+                    );
+                    heatLevel =
+                        rate >= 85 ? "high" : rate >= 60 ? "mid" : "low";
+                }
+
+                if (statusFilter === "absent" && absentCount === 0) dimmed = true;
+                if (statusFilter === "late" && lateCount === 0) dimmed = true;
+                if (statusFilter === "leave" && leaveOnlyCount === 0) dimmed = true;
+            } else if (!holiday && isWorkingDay && dateStr > todayStr) {
+                const futureLeaveUsers = approvedLeavesByDate.get(dateStr) || new Set();
+                if (futureLeaveUsers.size > 0) {
+                    pills.push({
+                        type: "leave",
+                        icon: "bi-calendar-x",
+                        label: `${futureLeaveUsers.size} Izin`,
+                    });
+                    dots.push("leave");
+                }
+                if (statusFilter !== "all" && !(statusFilter === "leave" && futureLeaveUsers.size > 0)) {
+                    dimmed = true;
+                }
+            } else if (statusFilter !== "all") {
+                dimmed = true;
+            }
+
+            map[dateStr] = {
+                holiday,
+                pills,
+                dots,
+                heatLevel,
+                dimmed,
+            };
+        }
+
+        return map;
+    }, [
+        calendarData,
+        year,
+        month,
+        workingDays,
+        todayStr,
+        isSingleUser,
+        scopedUsers,
+        statusFilter,
+    ]);
+
+    const summary = calendarData?.summary || {};
+    const divisionStats = calendarData?.divisionStats || [];
+    const memberStats = calendarData?.memberStats || [];
+    const monthBounds = useMemo(() => getMonthBoundsYMD(year, month), [year, month]);
+
+    const filteredMembers = useMemo(() => {
+        const q = memberSearch.trim().toLowerCase();
+        const list = q
+            ? memberStats.filter(
+                  (m) =>
+                      m.name?.toLowerCase().includes(q) ||
+                      m.divisionName?.toLowerCase().includes(q),
+              )
+            : [...memberStats];
+
+        list.sort((a, b) => {
+            const valA = a[memberSort.key] ?? 0;
+            const valB = b[memberSort.key] ?? 0;
+            if (typeof valA === "string") {
+                return memberSort.dir === "asc"
+                    ? valA.localeCompare(valB)
+                    : valB.localeCompare(valA);
+            }
+            return memberSort.dir === "asc" ? valA - valB : valB - valA;
+        });
+        return list;
+    }, [memberStats, memberSearch, memberSort]);
+
+    const totalPages = Math.max(1, Math.ceil(filteredMembers.length / PAGE_SIZE));
+    const pagedMembers = filteredMembers.slice(
+        (memberPage - 1) * PAGE_SIZE,
+        memberPage * PAGE_SIZE,
     );
 
-    if (loading && !calendarData) {
-        return (
-            <div
-                className="d-flex justify-content-center align-items-center"
-                style={{ minHeight: "400px" }}
-            >
-                <Spinner animation="border" variant="primary" />
-            </div>
+    const toggleSort = (key) => {
+        setMemberSort((prev) =>
+            prev.key === key
+                ? { key, dir: prev.dir === "asc" ? "desc" : "asc" }
+                : { key, dir: "desc" },
         );
-    }
+    };
+
+    const hasActiveFilter =
+        Boolean(selectedDivisionId) ||
+        Boolean(selectedUserId) ||
+        statusFilter !== "all";
+
+    const toolbarFilters = (
+        <>
+            <select
+                className="form-select form-select-sm"
+                style={{ minWidth: "140px", maxWidth: "180px", height: "34px" }}
+                value={selectedDivisionId}
+                onChange={(e) => handleSelectDivision(e.target.value)}
+                aria-label="Filter divisi"
+            >
+                <option value="">Semua Divisi</option>
+                {allDivisions.map((div) => (
+                    <option key={div.id} value={div.id}>
+                        {div.name}
+                    </option>
+                ))}
+            </select>
+
+            <select
+                className="form-select form-select-sm"
+                style={{ minWidth: "145px", maxWidth: "190px", height: "34px" }}
+                value={selectedUserId}
+                onChange={(e) => handleSelectUser(e.target.value)}
+                aria-label="Filter karyawan"
+            >
+                <option value="">Semua Karyawan ({scopedUsers.length})</option>
+                {scopedUsers.map((u) => (
+                    <option key={u.id} value={u.id}>
+                        {u.name}
+                    </option>
+                ))}
+            </select>
+
+            {!isSingleUser && (
+                <select
+                    className="form-select form-select-sm"
+                    style={{ width: "130px", height: "34px" }}
+                    value={statusFilter}
+                    onChange={(e) => setStatusFilter(e.target.value)}
+                    aria-label="Sorot status harian"
+                >
+                    <option value="all">Semua Hari</option>
+                    <option value="absent">Ada Alpha</option>
+                    <option value="late">Ada Terlambat</option>
+                    <option value="leave">Ada Izin</option>
+                </select>
+            )}
+
+            {hasActiveFilter && (
+                <button
+                    type="button"
+                    className="btn btn-sm btn-outline-secondary"
+                    style={{ height: "34px" }}
+                    onClick={handleResetFilters}
+                    title="Reset filter"
+                >
+                    <i className="bi bi-arrow-counterclockwise" aria-hidden="true" />
+                </button>
+            )}
+        </>
+    );
 
     return (
-        <div className="work-calendar-container p-3">
-            {/* Header with Gradient */}
-            <div className="mb-4">
-                <div className="d-flex align-items-center justify-content-between flex-wrap gap-2">
-                    <div>
-                        <h3
-                            className="mb-1 fw-bold"
-                            style={{
-                                background:
-                                    "linear-gradient(135deg, #667eea 0%, #764ba2 100%)",
-                                WebkitBackgroundClip: "text",
-                                WebkitTextFillColor: "transparent",
-                                backgroundClip: "text",
-                            }}
-                        >
-                            <i
-                                className="bi bi-calendar-week me-2"
-                                style={{ color: "#667eea" }}
-                            ></i>
-                            Kalender Kerja - Monitoring Sistem
-                        </h3>
-                        <p className="text-muted small mb-0">
-                            <i className="bi bi-info-circle me-1"></i>
-                            Monitor seluruh aktivitas organisasi (klik tanggal
-                            untuk detail)
-                        </p>
-                    </div>
-                    <div className="d-flex gap-2">
-                        <Badge bg="primary" className="px-3 py-2">
-                            <i className="bi bi-calendar-day me-1"></i>
-                            {moment().format("DD MMMM YYYY")}
-                        </Badge>
-                        <Link
-                            to="/admin/system-settings"
-                            className="btn btn-outline-primary btn-sm"
-                        >
-                            <i className="bi bi-gear me-2"></i>
-                            Kelola Hari Libur
-                        </Link>
-                    </div>
+        <div className="work-calendar-container">
+            {/* Page Header */}
+            <div className="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
+                <div>
+                    <h4 className="fw-bold mb-1">
+                        <i
+                            className="bi bi-calendar3 text-primary me-2"
+                            aria-hidden="true"
+                        />
+                        Kalender Perusahaan
+                    </h4>
+                    <p className="text-muted small mb-0">
+                        {isSingleUser && calendarData?.user?.name
+                            ? `Menampilkan kalender individu: ${calendarData.user.name}`
+                            : "Monitoring kehadiran lintas divisi, hari libur, logbook, dan izin"}
+                    </p>
                 </div>
-
-                {/* Calendar Legend */}
-                <div className="d-flex flex-wrap gap-3 mt-3 px-2 py-2 bg-light rounded-3 small">
-                    <div className="d-flex align-items-center">
-                        <div style={{ width: "12px", height: "12px", backgroundColor: COLORS.holiday, borderRadius: "2px", marginRight: "6px" }}></div>
-                        <span className="text-muted fw-medium">Libur Nasional</span>
-                    </div>
-                    <div className="d-flex align-items-center">
-                        <div style={{ width: "12px", height: "12px", backgroundColor: COLORS.holidayCustom, borderRadius: "2px", marginRight: "6px" }}></div>
-                        <span className="text-muted fw-medium">Libur Perusahaan/Kustom</span>
-                    </div>
-                    <div className="d-flex align-items-center">
-                        <div style={{ width: "12px", height: "12px", backgroundColor: COLORS.present, borderRadius: "2px", marginRight: "6px" }}></div>
-                        <span className="text-muted fw-medium">Hadir Tepat Waktu</span>
-                    </div>
-                    <div className="d-flex align-items-center">
-                        <div style={{ width: "12px", height: "12px", backgroundColor: COLORS.late, borderRadius: "2px", marginRight: "6px" }}></div>
-                        <span className="text-muted fw-medium">Terlambat</span>
-                    </div>
-                    <div className="d-flex align-items-center">
-                        <div style={{ width: "12px", height: "12px", backgroundColor: COLORS.absent, borderRadius: "2px", marginRight: "6px" }}></div>
-                        <span className="text-muted fw-medium">Alpha/Absen</span>
-                    </div>
-                    <div className="d-flex align-items-center">
-                        <div style={{ width: "12px", height: "12px", backgroundColor: COLORS.leave, borderRadius: "2px", marginRight: "6px" }}></div>
-                        <span className="text-muted fw-medium">Izin/Cuti</span>
-                    </div>
-                </div>
+                <Link
+                    to={buildCalendarModuleLink("admin", "holidays", { year })}
+                    className="btn btn-sm btn-outline-primary"
+                >
+                    <i
+                        className="bi bi-calendar-event me-1"
+                        aria-hidden="true"
+                    />
+                    Kelola Hari Libur
+                </Link>
             </div>
 
-            {/* Filter Panel - Full Featured with Search */}
-            <Card className="mb-3 border-0 shadow-sm">
-                <Card.Body className="p-3">
-                    <div className="d-flex align-items-center mb-2 gap-2">
-                        <i className="bi bi-funnel-fill text-primary"></i>
-                        <strong className="small">Filter Monitoring</strong>
-                        {(selectedDivisionId || selectedUserId) && (
-                            <Badge bg="primary" pill className="small">
-                                {selectedUserId ? "User" : "Divisi"} aktif
-                            </Badge>
-                        )}
-                    </div>
-                    <Row className="g-2 align-items-end">
-                        {/* Division search filter */}
-                        <Col xs={12} md={3}>
-                            <Form.Label className="small fw-medium mb-1">Divisi</Form.Label>
-                            <ComboSelect
-                                label="Divisi"
-                                placeholder="Pilih atau cari divisi..."
-                                options={allDivisions}
-                                value={selectedDivisionId}
-                                getLabel={d => d.name}
-                                onChange={div => {
-                                    setSelectedDivisionId(String(div.id));
-                                    setSelectedUserId(""); // reset user saat divisi berubah
-                                }}
-                                onClear={() => { setSelectedDivisionId(""); setSelectedUserId(""); }}
-                            />
-                        </Col>
-
-                        {/* User combobox — hanya role:user (anggota) */}
-                        <Col xs={12} md={3}>
-                            <Form.Label className="small fw-medium mb-1">
-                                Anggota
-                                {selectedDivisionId && (
-                                    <span className="text-muted ms-1 small">
-                                        ({allUsers.length} orang)
-                                    </span>
-                                )}
-                            </Form.Label>
-                            <ComboSelect
-                                label="Anggota"
-                                placeholder="Pilih atau cari anggota..."
-                                options={allUsers}
-                                value={selectedUserId}
-                                getLabel={u => u.name}
-                                renderOption={u => (
-                                    <span>
-                                        {u.name}
-                                        {u.divisionName && (
-                                            <small className="text-muted ms-2" style={{fontSize:"0.75rem"}}>
-                                                {u.divisionName}
-                                            </small>
-                                        )}
-                                    </span>
-                                )}
-                                onChange={u => setSelectedUserId(String(u.id))}
-                                onClear={() => setSelectedUserId("")}
-                            />
-                        </Col>
-
-                        <Col xs={6} md={2}>
-                            <Form.Label className="small fw-medium mb-1">Bulan</Form.Label>
-                            <Form.Select size="sm" value={selectedMonth} onChange={handleMonthChange}>
-                                {["01","02","03","04","05","06","07","08","09","10","11","12"].map((m,i) => (
-                                    <option key={m} value={m}>{moment().month(i).format("MMMM")}</option>
-                                ))}
-                            </Form.Select>
-                        </Col>
-                        <Col xs={6} md={2}>
-                            <Form.Label className="small fw-medium mb-1">Tahun</Form.Label>
-                            <Form.Select size="sm" value={selectedYear} onChange={handleYearChange}>
-                                {Array.from({length: 4}, (_, i) => new Date().getFullYear() - i).map(y => (
-                                    <option key={y} value={y}>{y}</option>
-                                ))}
-                            </Form.Select>
-                        </Col>
-                        <Col xs={12} md={2} className="d-flex gap-2">
-                            <Button size="sm" variant="primary" className="flex-grow-1" onClick={handleApplyFilter}>
-                                <i className="bi bi-search me-1"></i>Terapkan
-                            </Button>
-                            <Button size="sm" variant="outline-secondary" onClick={handleResetFilter} title="Reset semua filter">
-                                <i className="bi bi-arrow-counterclockwise"></i>
-                            </Button>
-                        </Col>
-                    </Row>
-                    {selectedUserId && (
-                        <div className="mt-2 p-2 rounded d-flex align-items-center gap-2 bg-info bg-opacity-10 text-info" style={{fontSize:"0.82rem"}}>
-                            <i className="bi bi-person-circle text-primary"></i>
-                            <span>
-                                <strong>Mode Individual:</strong>{" "}
-                                Menampilkan kalender personal{" "}
-                                <strong>{allUsers.find(u => String(u.id) === String(selectedUserId))?.name || ""}</strong>
-                                {" "}&mdash; data sama seperti tampilan user bersangkutan.
-                            </span>
-                        </div>
-                    )}
-                </Card.Body>
-            </Card>
-
-            {/* KPI Summary Cards - 6 metrics */}
-            {calendarData?.summary && (
-                <Row className="g-3 mb-4">
-                    {[
-                        { gradient: "linear-gradient(135deg,#667eea,#764ba2)", icon: "bi-people", label: selectedUserId ? "User Dipilih" : "Total Anggota", value: calendarData.summary.totalUsers || 0 },
-                        { gradient: "linear-gradient(135deg,#43e97b,#38f9d7)", icon: "bi-check-circle", label: "Kehadiran", value: calendarData.summary.totalAttendances || 0 },
-                        { gradient: "linear-gradient(135deg,#f6d365,#fda085)", icon: "bi-clock-history", label: "Terlambat", value: calendarData.summary.lateCount || 0 },
-                        { gradient: "linear-gradient(135deg,#f093fb,#f5576c)", icon: "bi-x-circle", label: "Alpha/Absen", value: calendarData.summary.absentCount || 0 },
-                        { gradient: "linear-gradient(135deg,#6f42c1,#a855f7)", icon: "bi-briefcase", label: "Izin Disetujui", value: calendarData.summary.leaveStats?.approved || 0 },
-                        { gradient: "linear-gradient(135deg,#17a2b8,#4facfe)", icon: "bi-journal-text", label: "Logbook", value: calendarData.summary.totalLogbooks || 0 },
-                    ].map((card, i) => (
-                        <Col xs={6} md={2} key={i}>
-                            <Card className="border-0 shadow-sm h-100" style={{ background: card.gradient, color: "white" }}>
-                                <Card.Body className="p-3 text-center">
-                                    <div className="mb-1"><i className={`bi ${card.icon}`} style={{ fontSize: "1.8rem" }}></i></div>
-                                    <h4 className="mb-0 fw-bold text-white">{card.value}</h4>
-                                    <small className="text-white fw-medium" style={{ fontSize: "0.75rem" }}>{card.label}</small>
-                                </Card.Body>
-                            </Card>
-                        </Col>
-                    ))}
-                </Row>
+            {error && (
+                <Alert variant="danger" className="mb-3">
+                    <i
+                        className="bi bi-exclamation-triangle-fill me-2"
+                        aria-hidden="true"
+                    />
+                    {error}
+                </Alert>
             )}
 
-            {/* Legend */}
-            <Card className="mb-4 border-0 shadow-sm">
-                <Card.Body className="p-3">
-                    <div className="d-flex align-items-center gap-2 mb-3">
-                        <i className="bi bi-palette text-primary"></i>
-                        <strong className="small">Keterangan Warna Kalender</strong>
-                        <span className="text-muted small ms-auto">
-                            {selectedUserId ? "Mode individual — 1 event/hari" : "Mode tim — multi event/hari + heatmap"}
-                        </span>
-                    </div>
-                    <Row className="g-2">
-                        { [
-                            { color: COLORS.holiday, label: "Libur Nasional", icon: "🎉" },
-                            { color: COLORS.holidayCustom, label: "Libur Kantor", icon: "📅" },
-                            { color: COLORS.present, label: "Hadir Tepat", icon: "✓" },
-                            { color: COLORS.late, label: "Terlambat", icon: "⏰" },
-                            { color: COLORS.leave, label: "Izin/Cuti", icon: "🏖️" },
-                            { color: COLORS.absent, label: "Alpha", icon: "❌" },
-                        ].map((item, i) => (
-                            <Col xs={6} md={4} lg={2} key={i}>
-                                <div className="d-flex align-items-center gap-2 p-2 rounded bg-light">
-                                    <span style={{ display: "inline-block", width: 16, height: 16, borderRadius: 4, backgroundColor: item.color, flexShrink: 0 }}></span>
-                                    <span style={{ fontSize: "0.8rem" }}>{item.icon} {item.label}</span>
-                                </div>
-                            </Col>
-                        ))}
-                    </Row>
-                    {!selectedUserId && (
-                        <div className="mt-2 d-flex gap-3 flex-wrap">
-                            <small className="text-muted"><span style={{ display:"inline-block",width:12,height:12,borderRadius:3,backgroundColor:"#e8f5e9",border:"1px solid #ccc",marginRight:4 }}></span>≥90% hadir</small>
-                            <small className="text-muted"><span style={{ display:"inline-block",width:12,height:12,borderRadius:3,backgroundColor:"#fff9c4",border:"1px solid #ccc",marginRight:4 }}></span>70–89%</small>
-                            <small className="text-muted"><span style={{ display:"inline-block",width:12,height:12,borderRadius:3,backgroundColor:"#fff3e0",border:"1px solid #ccc",marginRight:4 }}></span>50–69%</small>
-                            <small className="text-muted"><span style={{ display:"inline-block",width:12,height:12,borderRadius:3,backgroundColor:"#ffebee",border:"1px solid #ccc",marginRight:4 }}></span>&lt;50%</small>
-                        </div>
-                    )}
-                </Card.Body>
-            </Card>
-
-            {/* Division Scorecard — only in org/division view */}
-            {!selectedUserId && calendarData?.divisionStats?.length > 0 && (
-                <Card className="border-0 shadow-sm mb-4">
-                    <Card.Header className="bg-white border-0 py-3">
-                        <div className="d-flex align-items-center gap-2 flex-wrap">
-                            <i className="bi bi-diagram-3 text-primary"></i>
-                            <strong>Statistik per Divisi</strong>
-                            <Badge bg="secondary" pill>{sortedDivisionStats.length} divisi</Badge>
-                            <small className="text-muted ms-auto">Klik header kolom untuk urutkan</small>
-                        </div>
-                        {/* Insight bar */}
-                        {divisionInsight && (
-                            <div className="d-flex gap-3 mt-2 flex-wrap">
-                                <small className="text-muted">
-                                    🏆 Terbaik: <strong className="text-success">{divisionInsight.best.name}</strong>
-                                    {" "}({divisionInsight.best.attendanceRate}%)
-                                </small>
-                                <small className="text-muted">
-                                    ⚠ Perlu perhatian: <strong className="text-danger">{divisionInsight.worst.name}</strong>
-                                    {" "}({divisionInsight.worst.attendanceRate}%)
-                                </small>
-                            </div>
-                        )}
-                    </Card.Header>
-                    <Card.Body className="p-0">
-                        <div className="table-responsive">
-                            <table className="table table-hover table-sm mb-0">
-                                <thead className="bg-light" style={{ position: "sticky", top: 0, zIndex: 2 }}>
-                                    <tr>
-                                        {[
-                                            { key: "name", label: "Divisi", align: "start" },
-                                            { key: "memberCount", label: "👥 Anggota", align: "center" },
-                                            { key: "attendanceDays", label: "✓ Hadir", align: "center" },
-                                            { key: "lateDays", label: "⏰ Terlambat", align: "center" },
-                                            { key: "absentDays", label: "✕ Alpha", align: "center" },
-                                            { key: "logbookCount", label: "📓 Logbook", align: "center" },
-                                            { key: "attendanceRate", label: "📊 Rate", align: "center", minWidth: 140 },
-                                        ].map(col => (
-                                            <th key={col.key}
-                                                className={`text-${col.align} py-2 small`}
-                                                style={{ cursor: "pointer", userSelect: "none", minWidth: col.minWidth || undefined, paddingLeft: col.key === "name" ? 16 : undefined }}
-                                                onClick={() => toggleDivSort(col.key)}
-                                            >
-                                                {col.label} <SortIcon col={col.key} activeSort={divSort} />
-                                            </th>
-                                        ))}
-                                    </tr>
-                                </thead>
-                                <tbody>
-                                    {sortedDivisionStats.map((div, idx) => {
-                                        const isBest = divisionInsight?.best?.id === div.id;
-                                        const isWorst = divisionInsight?.worst?.id === div.id && sortedDivisionStats.length > 1;
-                                        const rateColor = div.attendanceRate >= 90 ? "#28a745" : div.attendanceRate >= 70 ? "#ffc107" : "#dc3545";
-                                        return (
-                                            <tr key={div.id} style={{ cursor: "pointer" }} className={isBest ? "table-success" : isWorst ? "table-danger" : "bg-white"}
-                                                onClick={() => { setSelectedDivisionId(String(div.id)); handleApplyFilter(); }}>
-                                                <td className="ps-3 py-2 small">
-                                                    <span className="fw-medium">{div.name}</span>
-                                                    {isBest && <Badge bg="success" className="ms-2" style={{fontSize:"0.65rem"}}>🏆 Terbaik</Badge>}
-                                                    {isWorst && <Badge bg="danger" className="ms-2" style={{fontSize:"0.65rem"}}>⚠ Terendah</Badge>}
-                                                </td>
-                                                <td className="text-center py-2 small fw-medium">{div.memberCount}</td>
-                                                <td className="text-center py-2 small"><span className="text-success fw-bold">{div.attendanceDays}</span></td>
-                                                <td className="text-center py-2 small"><span className="text-warning fw-bold">{div.lateDays}</span></td>
-                                                <td className="text-center py-2 small"><span className="text-danger fw-bold">{div.absentDays}</span></td>
-                                                <td className="text-center py-2 small"><span className="text-info fw-bold">{div.logbookCount}</span></td>
-                                                <td className="py-2" style={{minWidth:140}}>
-                                                    <div className="d-flex align-items-center gap-2 px-2">
-                                                        <div className="flex-grow-1" style={{ height: 8, background: "#e9ecef", borderRadius: 4, overflow: "hidden" }}>
-                                                            <div style={{ width: `${div.attendanceRate}%`, height: "100%", borderRadius: 4, background: rateColor, transition: "width 0.4s ease" }}></div>
-                                                        </div>
-                                                        <small className="fw-bold" style={{ fontSize: "0.78rem", minWidth: 36, color: rateColor }}>{div.attendanceRate}%</small>
-                                                    </div>
-                                                </td>
-                                            </tr>
-                                        );
+            {loading && !calendarData ? (
+                <div className="text-center py-5">
+                    <Spinner animation="border" variant="primary" />
+                    <p className="text-muted small mt-2 mb-0">
+                        Memuat kalender perusahaan...
+                    </p>
+                </div>
+            ) : (
+                <>
+                    {/* KPI Strip (Interactive deep-links) */}
+                    {isSingleUser ? (
+                        <Row className="g-3 mb-3">
+                            <Col xs={6} lg={3}>
+                                <Link
+                                    to={buildCalendarModuleLink("admin", "attendance", {
+                                        ...monthBounds,
+                                        division_id: selectedDivisionId || undefined,
+                                        user_id: selectedUserId,
+                                        status: "present",
                                     })}
-                                </tbody>
-                            </table>
-                        </div>
-                    </Card.Body>
-                </Card>
-            )}
-
-            {/* Member Scorecard — Upgraded with sort, filter tabs, debounce search */}
-            {!selectedUserId && (calendarData?.memberStats?.filter(m => m.role !== "supervisor").length || 0) > 0 && (
-                <Card className="border-0 shadow-sm mb-4">
-                    <Card.Header className="bg-white border-0 pb-0 pt-3 px-3">
-                        {/* Title row */}
-                        <div className="d-flex align-items-center gap-2 flex-wrap mb-2">
-                            <i className="bi bi-person-lines-fill text-primary"></i>
-                            <strong>Scorecard Anggota</strong>
-                            <Badge bg="secondary" pill>
-                                {(calendarData?.memberStats || []).filter(m => m.role !== "supervisor").length} total
-                            </Badge>
-                            {selectedDivisionId && (
-                                <Badge bg="info" pill>
-                                    {allDivisions.find(d => String(d.id) === String(selectedDivisionId))?.name || "Divisi"}
-                                </Badge>
-                            )}
-                            {filteredMembers.length !== (calendarData?.memberStats || []).filter(m => m.role !== "supervisor").length && (
-                                <Badge bg="warning" text="dark" pill>{filteredMembers.length} ditampilkan</Badge>
-                            )}
-                            {/* Search */}
-                            <div className="ms-auto" style={{ minWidth: 220 }}>
-                                <Form.Control
-                                    size="sm"
-                                    placeholder="🔍 Cari nama atau divisi..."
-                                    value={memberSearchInput}
-                                    onChange={e => handleMemberSearchChange(e.target.value)}
-                                />
-                            </div>
-                        </div>
-                        {/* Status filter tabs */}
-                        <div className="d-flex gap-1 pb-0" style={{ borderBottom: "1px solid #dee2e6" }}>
-                            {[
-                                { key: "all", label: "Semua", icon: "bi-people", color: "secondary" },
-                                { key: "high", label: "Baik ≥80%", icon: "bi-check-circle", color: "success" },
-                                { key: "medium", label: "Cukup 60–79%", icon: "bi-dash-circle", color: "warning" },
-                                { key: "low", label: "Rendah <60%", icon: "bi-x-circle", color: "danger" },
-                            ].map(tab => {
-                                const all = (calendarData?.memberStats || []).filter(m => m.role !== "supervisor");
-                                const count = tab.key === "all" ? all.length
-                                    : tab.key === "high" ? all.filter(m => m.attendanceRate >= 80).length
-                                    : tab.key === "medium" ? all.filter(m => m.attendanceRate >= 60 && m.attendanceRate < 80).length
-                                    : all.filter(m => m.attendanceRate < 60).length;
-                                return (
-                                    <button key={tab.key} type="button"
-                                        className={`btn btn-sm px-3 py-1 border-0 rounded-top-3 ${memberStatusFilter === tab.key ? `btn-${tab.color} text-white` : "btn-light text-muted"}`}
-                                        style={{ fontSize: "0.78rem", borderBottom: memberStatusFilter === tab.key ? "2px solid transparent" : "none", marginBottom: -1 }}
-                                        onClick={() => { setMemberStatusFilter(tab.key); setMemberPage(1); }}
-                                    >
-                                        <i className={`bi ${tab.icon} me-1`}></i>{tab.label}
-                                        <span className={`ms-1 badge rounded-pill ${memberStatusFilter === tab.key ? "bg-white text-dark" : "bg-secondary"}`}
-                                            style={{ fontSize: "0.65rem" }}>{count}</span>
-                                    </button>
-                                );
-                            })}
-                            <small className="text-muted ms-auto align-self-center pe-2" style={{fontSize:"0.72rem"}}>
-                                Klik header kolom untuk urutkan
-                            </small>
-                        </div>
-                    </Card.Header>
-                    <Card.Body className="p-0">
-                        <div className="table-responsive" style={{ maxHeight: 520, overflowY: "auto" }}>
-                            <table className="table table-hover table-sm mb-0">
-                                <thead className="bg-light" style={{ position: "sticky", top: 0, zIndex: 2 }}>
-                                    <tr>
-                                        <th className="ps-3 py-2 small text-muted">#</th>
-                                        {[
-                                            { key: "name", label: "Nama" },
-                                            { key: "divisionName", label: "Divisi" },
-                                            { key: "attendanceDays", label: "✓ Hadir" },
-                                            { key: "lateDays", label: "⏰ Telat" },
-                                            { key: "absentDays", label: "✕ Alpha" },
-                                            { key: "leaveDays", label: "🏖 Izin" },
-                                            { key: "logbookDays", label: "📓 LB" },
-                                            { key: "attendanceRate", label: "📊 Rate", minWidth: 130 },
-                                        ].map(col => (
-                                            <th key={col.key}
-                                                className={`py-2 small ${col.key !== "name" && col.key !== "divisionName" ? "text-center" : ""}`}
-                                                style={{ cursor: "pointer", userSelect: "none", minWidth: col.minWidth || undefined }}
-                                                onClick={() => toggleMemberSort(col.key)}
-                                            >
-                                                {col.label} <SortIcon col={col.key} activeSort={memberSort} />
-                                            </th>
-                                        ))}
-                                        <th className="text-center py-2 small">Status</th>
-                                    </tr>
-                                </thead>
-                                <tbody>
-                                    {paginatedMembers.length === 0 ? (
-                                        <tr><td colSpan={10} className="text-center py-4 text-muted">
-                                            <i className="bi bi-search d-block mb-2" style={{fontSize:"1.5rem"}}></i>
-                                            Tidak ada anggota yang cocok
-                                        </td></tr>
-                                    ) : paginatedMembers.map((m, idx) => {
-                                        const rate = m.attendanceRate || 0;
-                                        const rateColor = rate >= 80 ? "#28a745" : rate >= 60 ? "#e6a817" : "#dc3545";
-                                        const perfLabel = rate >= 80 ? ["Baik", "success"] : rate >= 60 ? ["Cukup", "warning"] : ["Rendah", "danger"];
-                                        return (
-                                            <tr key={m.id} style={{ cursor: "pointer" }}
-                                                onClick={() => setSelectedUserId(String(m.id))}>
-                                                <td className="ps-3 py-2 small text-muted">{(memberPage-1)*MEMBER_PAGE_SIZE + idx + 1}</td>
-                                                <td className="py-2 small fw-medium" style={{maxWidth:160, overflow:"hidden", textOverflow:"ellipsis", whiteSpace:"nowrap"}}>{m.name}</td>
-                                                <td className="py-2 small text-muted" style={{maxWidth:120, overflow:"hidden", textOverflow:"ellipsis", whiteSpace:"nowrap"}}>{m.divisionName || "-"}</td>
-                                                <td className="text-center py-2 small"><span className="text-success fw-bold">{m.attendanceDays}</span></td>
-                                                <td className="text-center py-2 small"><span className="text-warning fw-bold">{m.lateDays}</span></td>
-                                                <td className="text-center py-2 small"><span className="text-danger fw-bold">{m.absentDays}</span></td>
-                                                <td className="text-center py-2 small fw-bold" style={{color:"#6f42c1"}}>{m.leaveDays}</td>
-                                                <td className="text-center py-2 small text-info fw-bold">{m.logbookDays}</td>
-                                                <td className="py-2" style={{minWidth:130}}>
-                                                    <div className="d-flex align-items-center gap-1 px-1">
-                                                        <div className="flex-grow-1" style={{ height: 6, background: "#e9ecef", borderRadius: 3, overflow: "hidden" }}>
-                                                            <div style={{ width: `${rate}%`, height: "100%", borderRadius: 3, background: rateColor, transition: "width 0.4s ease" }}></div>
-                                                        </div>
-                                                        <small className="fw-bold" style={{ fontSize: "0.72rem", minWidth: 30, color: rateColor }}>{rate}%</small>
-                                                    </div>
-                                                </td>
-                                                <td className="text-center py-2">
-                                                    <Badge bg={perfLabel[1]} style={{fontSize:"0.65rem"}}>{perfLabel[0]}</Badge>
-                                                </td>
-                                            </tr>
-                                        );
-                                    })}
-                                </tbody>
-                            </table>
-                        </div>
-                        {/* Pagination */}
-                        <div className="d-flex align-items-center justify-content-between px-3 py-2 border-top" style={{ background: "#fafafa" }}>
-                            <small className="text-muted">
-                                {filteredMembers.length === 0 ? "Tidak ada data" :
-                                    `Menampilkan ${(memberPage-1)*MEMBER_PAGE_SIZE+1}–${Math.min(memberPage*MEMBER_PAGE_SIZE, filteredMembers.length)} dari ${filteredMembers.length} anggota`}
-                            </small>
-                            {totalMemberPages > 1 && (
-                                <div className="d-flex gap-1">
-                                    <Button size="sm" variant="outline-secondary" disabled={memberPage <= 1} onClick={() => setMemberPage(p => p-1)}>‹</Button>
-                                    {Array.from({length: totalMemberPages}, (_, i) => i+1)
-                                        .filter(p => p === 1 || p === totalMemberPages || Math.abs(p - memberPage) <= 1)
-                                        .reduce((acc, p, i, arr) => { if (i > 0 && p - arr[i-1] > 1) acc.push("..."); acc.push(p); return acc; }, [])
-                                        .map((p, i) => p === "..." ? (
-                                            <span key={`e-${i}`} className="px-2 py-1 small text-muted">…</span>
-                                        ) : (
-                                            <Button key={p} size="sm" variant={p === memberPage ? "primary" : "outline-secondary"} onClick={() => setMemberPage(p)}>{p}</Button>
-                                        ))
-                                    }
-                                    <Button size="sm" variant="outline-secondary" disabled={memberPage >= totalMemberPages} onClick={() => setMemberPage(p => p+1)}>›</Button>
-                                </div>
-                            )}
-                        </div>
-                    </Card.Body>
-                </Card>
-            )}
-
-            <Card
-                className="border-0 mb-4"
-                style={{
-                    boxShadow: "0 10px 40px rgba(0,0,0,0.1)",
-                    borderRadius: "16px",
-                    overflow: "hidden",
-                }}
-            >
-                {/* Calendar Header with Integrated Filter */}
-                <div
-                    className="p-3"
-                    style={{
-                        background:
-                            "linear-gradient(135deg, #667eea 0%, #764ba2 100%)",
-                        color: "white",
-                    }}
-                >
-                    <Row className="align-items-center g-2">
-                        <Col md={6}>
-                            <div className="d-flex align-items-center">
-                                <div
-                                    className="d-flex align-items-center justify-content-center me-3"
-                                    style={{
-                                        width: "48px",
-                                        height: "48px",
-                                        borderRadius: "12px",
-                                        background: "rgba(255,255,255,0.2)",
-                                        backdropFilter: "blur(10px)",
-                                    }}
+                                    className="cal-kpi-link"
                                 >
+                                    <Card className="border-0 shadow-sm h-100">
+                                        <Card.Body className="py-3">
+                                            <div className="text-muted small fw-medium">
+                                                Hadir
+                                            </div>
+                                            <div className="fs-4 fw-bold text-success tabular-nums">
+                                                {summary.totalAttendances || 0}
+                                            </div>
+                                            <div className="text-muted small">
+                                                {summary.onTimeCount || 0} tepat waktu
+                                            </div>
+                                        </Card.Body>
+                                    </Card>
+                                </Link>
+                            </Col>
+                            <Col xs={6} lg={3}>
+                                <Link
+                                    to={buildCalendarModuleLink("admin", "attendance", {
+                                        ...monthBounds,
+                                        division_id: selectedDivisionId || undefined,
+                                        user_id: selectedUserId,
+                                        status: "late",
+                                    })}
+                                    className="cal-kpi-link"
+                                >
+                                    <Card className="border-0 shadow-sm h-100">
+                                        <Card.Body className="py-3">
+                                            <div className="text-muted small fw-medium">
+                                                Terlambat
+                                            </div>
+                                            <div className="fs-4 fw-bold text-warning tabular-nums">
+                                                {summary.lateCount || 0}
+                                            </div>
+                                            <div className="text-muted small">
+                                                Logbook: {summary.totalLogbooks || 0}
+                                            </div>
+                                        </Card.Body>
+                                    </Card>
+                                </Link>
+                            </Col>
+                            <Col xs={6} lg={3}>
+                                <Link
+                                    to={buildCalendarModuleLink("admin", "attendance", {
+                                        ...monthBounds,
+                                        division_id: selectedDivisionId || undefined,
+                                        user_id: selectedUserId,
+                                        status: "absent",
+                                    })}
+                                    className="cal-kpi-link"
+                                >
+                                    <Card className="border-0 shadow-sm h-100">
+                                        <Card.Body className="py-3">
+                                            <div className="text-muted small fw-medium">
+                                                Alpha
+                                            </div>
+                                            <div className="fs-4 fw-bold text-danger tabular-nums">
+                                                {summary.absentCount || 0}
+                                            </div>
+                                            <div className="text-muted small">
+                                                Dari {summary.expectedWorkingDays || 0}{" "}
+                                                hari kerja
+                                            </div>
+                                        </Card.Body>
+                                    </Card>
+                                </Link>
+                            </Col>
+                            <Col xs={6} lg={3}>
+                                <Link
+                                    to={buildCalendarModuleLink("admin", "leave", {
+                                        ...monthBounds,
+                                        division_id: selectedDivisionId || undefined,
+                                        user_id: selectedUserId,
+                                        status: "approved",
+                                    })}
+                                    className="cal-kpi-link"
+                                >
+                                    <Card className="border-0 shadow-sm h-100">
+                                        <Card.Body className="py-3">
+                                            <div className="text-muted small fw-medium">
+                                                Izin Disetujui
+                                            </div>
+                                            <div className="fs-4 fw-bold text-primary tabular-nums">
+                                                {summary.leaveDays ??
+                                                    summary.leaveCount ??
+                                                    0}
+                                            </div>
+                                            <div className="text-muted small">
+                                                Hari izin bulan ini
+                                            </div>
+                                        </Card.Body>
+                                    </Card>
+                                </Link>
+                            </Col>
+                        </Row>
+                    ) : (
+                        <Row className="g-3 mb-3">
+                            <Col xs={6} lg={3}>
+                                <Card className="border-0 shadow-sm h-100">
+                                    <Card.Body className="py-3">
+                                        <div className="text-muted small fw-medium">
+                                            Total Karyawan
+                                        </div>
+                                        <div className="fs-4 fw-bold text-primary tabular-nums">
+                                            {summary.totalUsers ?? scopedUsers.length}
+                                        </div>
+                                        <div className="text-muted small">
+                                            {summary.workingDaysElapsed || 0} hari
+                                            kerja berjalan
+                                        </div>
+                                    </Card.Body>
+                                </Card>
+                            </Col>
+                            <Col xs={6} lg={3}>
+                                <Link
+                                    to={buildCalendarModuleLink("admin", "attendance", {
+                                        ...monthBounds,
+                                        division_id: selectedDivisionId || undefined,
+                                    })}
+                                    className="cal-kpi-link"
+                                    title="Buka presensi bulan ini"
+                                >
+                                    <Card className="border-0 shadow-sm h-100">
+                                        <Card.Body className="py-3">
+                                            <div className="text-muted small fw-medium">
+                                                Total Kehadiran
+                                            </div>
+                                            <div className="fs-4 fw-bold text-success tabular-nums">
+                                                {summary.totalAttendances || 0}
+                                            </div>
+                                            <div className="text-muted small">
+                                                {summary.onTimeCount || 0} tepat •{" "}
+                                                {summary.lateCount || 0} telat
+                                            </div>
+                                        </Card.Body>
+                                    </Card>
+                                </Link>
+                            </Col>
+                            <Col xs={6} lg={3}>
+                                <Link
+                                    to={buildCalendarModuleLink("admin", "logbook", {
+                                        ...monthBounds,
+                                        division_id: selectedDivisionId || undefined,
+                                    })}
+                                    className="cal-kpi-link"
+                                    title="Buka logbook bulan ini"
+                                >
+                                    <Card className="border-0 shadow-sm h-100">
+                                        <Card.Body className="py-3">
+                                            <div className="text-muted small fw-medium">
+                                                Logbook Terisi
+                                            </div>
+                                            <div className="fs-4 fw-bold tabular-nums">
+                                                {summary.totalLogbooks || 0}
+                                            </div>
+                                            <div className="text-muted small">
+                                                {summary.totalHolidays || 0} hari libur
+                                                bulan ini
+                                            </div>
+                                        </Card.Body>
+                                    </Card>
+                                </Link>
+                            </Col>
+                            <Col xs={6} lg={3}>
+                                <Link
+                                    to={buildCalendarModuleLink("admin", "leave", {
+                                        ...monthBounds,
+                                        division_id: selectedDivisionId || undefined,
+                                    })}
+                                    className="cal-kpi-link"
+                                    title="Buka perijinan bulan ini"
+                                >
+                                    <Card className="border-0 shadow-sm h-100">
+                                        <Card.Body className="py-3">
+                                            <div className="text-muted small fw-medium">
+                                                Pengajuan Izin
+                                            </div>
+                                            <div className="fs-4 fw-bold text-warning tabular-nums">
+                                                {summary.leaveStats?.approved || 0}
+                                            </div>
+                                            <div className="text-muted small">
+                                                Disetujui •{" "}
+                                                {summary.leaveStats?.pending || 0} pending
+                                            </div>
+                                        </Card.Body>
+                                    </Card>
+                                </Link>
+                            </Col>
+                        </Row>
+                    )}
+
+                    {/* Main Split: Calendar Grid + Sticky Inspector */}
+                    <Row className="g-3 align-items-start mb-4">
+                        <Col xl={8}>
+                            <CalendarGrid
+                                year={year}
+                                month={month}
+                                selectedDate={selectedDate}
+                                onSelectDate={handleSelectDate}
+                                onPrevMonth={handlePrevMonth}
+                                onNextMonth={handleNextMonth}
+                                onToday={handleToday}
+                                onMonthYearChange={(y, m, d) => syncPeriod(y, m, d)}
+                                workingDays={workingDays}
+                                dayMap={dayMap}
+                                loading={loading}
+                                legendItems={isSingleUser ? USER_LEGEND : ORG_LEGEND}
+                                headerExtra={toolbarFilters}
+                            />
+                        </Col>
+                        <Col xl={4}>
+                            <CalendarDateInspector
+                                selectedDate={selectedDate}
+                                detail={dateDetail}
+                                loading={loadingDetail}
+                                role="admin"
+                                divisionId={selectedDivisionId}
+                                selectedUserId={selectedUserId}
+                                onStepDate={handleStepDate}
+                            />
+                        </Col>
+                    </Row>
+
+                    {/* Division Performance Comparison */}
+                    {!isSingleUser && divisionStats.length > 0 && (
+                        <Card className="border-0 shadow-sm mb-4">
+                            <Card.Header className="py-3">
+                                <h6 className="fw-bold mb-0">
                                     <i
-                                        className="bi bi-calendar3"
-                                        style={{ fontSize: "1.5rem" }}
-                                    ></i>
-                                </div>
+                                        className="bi bi-building text-primary me-2"
+                                        aria-hidden="true"
+                                    />
+                                    Performa Kehadiran per Divisi
+                                </h6>
+                                <small className="text-muted">
+                                    Klik baris divisi untuk memfilter kalender
+                                </small>
+                            </Card.Header>
+                            <Card.Body className="p-0">
+                                <Table responsive hover className="mb-0 align-middle">
+                                    <thead>
+                                        <tr>
+                                            <th>Divisi</th>
+                                            <th className="text-center">Anggota</th>
+                                            <th className="text-center">Hadir</th>
+                                            <th className="text-center">Telat</th>
+                                            <th className="text-center">Alpha</th>
+                                            <th className="text-center">Izin</th>
+                                            <th className="text-center">Logbook</th>
+                                            <th style={{ minWidth: "160px" }}>
+                                                Tingkat Hadir
+                                            </th>
+                                        </tr>
+                                    </thead>
+                                    <tbody>
+                                        {divisionStats.map((d) => (
+                                            <tr
+                                                key={d.id}
+                                                style={{ cursor: "pointer" }}
+                                                onClick={() =>
+                                                    handleSelectDivision(
+                                                        String(d.id),
+                                                    )
+                                                }
+                                            >
+                                                <td className="fw-semibold">
+                                                    {d.name}
+                                                </td>
+                                                <td className="text-center tabular-nums">
+                                                    {d.memberCount}
+                                                </td>
+                                                <td className="text-center tabular-nums text-success fw-semibold">
+                                                    {d.attendanceDays}
+                                                </td>
+                                                <td className="text-center tabular-nums text-warning fw-semibold">
+                                                    {d.lateDays}
+                                                </td>
+                                                <td className="text-center tabular-nums text-danger fw-semibold">
+                                                    {d.absentDays}
+                                                </td>
+                                                <td className="text-center tabular-nums text-primary">
+                                                    {d.leaveDays}
+                                                </td>
+                                                <td className="text-center tabular-nums">
+                                                    {d.logbookCount}
+                                                </td>
+                                                <td>
+                                                    <div className="d-flex align-items-center gap-2">
+                                                        <ProgressBar
+                                                            now={d.attendanceRate}
+                                                            variant={
+                                                                d.attendanceRate >= 85
+                                                                    ? "success"
+                                                                    : d.attendanceRate >=
+                                                                        60
+                                                                      ? "warning"
+                                                                      : "danger"
+                                                            }
+                                                            style={{
+                                                                height: "7px",
+                                                                flex: 1,
+                                                            }}
+                                                        />
+                                                        <span className="small fw-semibold tabular-nums">
+                                                            {d.attendanceRate}%
+                                                        </span>
+                                                    </div>
+                                                </td>
+                                            </tr>
+                                        ))}
+                                    </tbody>
+                                </Table>
+                            </Card.Body>
+                        </Card>
+                    )}
+
+                    {/* Searchable & Sortable Member Scorecard */}
+                    {!isSingleUser && memberStats.length > 0 && (
+                        <Card className="border-0 shadow-sm">
+                            <Card.Header className="py-3 d-flex flex-wrap justify-content-between align-items-center gap-2">
                                 <div>
-                                    <h5 className="mb-0 fw-bold">
-                                        Tampilan Kalender
-                                    </h5>
-                                    <small className="text-white">
-                                        Pilih periode untuk melihat aktivitas
-                                        organisasi
+                                    <h6 className="fw-bold mb-0">
+                                        <i
+                                            className="bi bi-people text-primary me-2"
+                                            aria-hidden="true"
+                                        />
+                                        Ringkasan Kehadiran Karyawan
+                                    </h6>
+                                    <small className="text-muted">
+                                        Klik nama karyawan untuk melihat kalender
+                                        individunya
                                     </small>
                                 </div>
-                            </div>
-                        </Col>
-                        <Col md={6}>
-                            <Row className="g-2 justify-content-md-end">
-                                <Col xs={12} sm="auto">
-                                    <InputGroup size="sm">
-                                        <InputGroup.Text
-                                            style={{
-                                                background:
-                                                    "rgba(255,255,255,0.2)",
-                                                border: "none",
-                                                color: "white",
-                                            }}
-                                        >
-                                            <i className="bi bi-calendar-month"></i>
-                                        </InputGroup.Text>
-                                        <Form.Select
-                                            value={selectedMonth}
-                                            onChange={handleMonthChange}
-                                            style={{
-                                                minWidth: "130px",
-                                                background:
-                                                    "rgba(255,255,255,0.95)",
-                                                border: "none",
-                                                fontWeight: "500",
-                                            }}
-                                        >
-                                            {Array.from(
-                                                { length: 12 },
-                                                (_, i) => {
-                                                    const month = String(
-                                                        i + 1,
-                                                    ).padStart(2, "0");
-                                                    return (
-                                                        <option
-                                                            key={month}
-                                                            value={month}
-                                                        >
-                                                            {moment(
-                                                                `2024-${month}-01`,
-                                                            ).format("MMMM")}
-                                                        </option>
-                                                    );
-                                                },
-                                            )}
-                                        </Form.Select>
-                                    </InputGroup>
-                                </Col>
-                                <Col xs={12} sm="auto">
-                                    <InputGroup size="sm">
-                                        <InputGroup.Text
-                                            style={{
-                                                background:
-                                                    "rgba(255,255,255,0.2)",
-                                                border: "none",
-                                                color: "white",
-                                            }}
-                                        >
-                                            <i className="bi bi-calendar-range"></i>
-                                        </InputGroup.Text>
-                                        <Form.Select
-                                            value={selectedYear}
-                                            onChange={handleYearChange}
-                                            style={{
-                                                minWidth: "100px",
-                                                background:
-                                                    "rgba(255,255,255,0.95)",
-                                                border: "none",
-                                                fontWeight: "500",
-                                            }}
-                                        >
-                                            {Array.from(
-                                                { length: 5 },
-                                                (_, i) => {
-                                                    const year =
-                                                        new Date().getFullYear() -
-                                                        i;
-                                                    return (
-                                                        <option
-                                                            key={year}
-                                                            value={year}
-                                                        >
-                                                            {year}
-                                                        </option>
-                                                    );
-                                                },
-                                            )}
-                                        </Form.Select>
-                                    </InputGroup>
-                                </Col>
-                                <Col xs="auto">
-                                    <Button
-                                        variant="light"
-                                        size="sm"
-                                        onClick={handleApplyFilter}
-                                        className="fw-medium"
-                                        style={{
-                                            boxShadow:
-                                                "0 2px 8px rgba(0,0,0,0.15)",
-                                        }}
-                                    >
-                                        <i className="bi bi-arrow-repeat me-1"></i>
-                                        Terapkan
-                                    </Button>
-                                </Col>
-                                <Col xs="auto">
-                                    <Button
-                                        variant="outline-light"
-                                        size="sm"
-                                        onClick={handleResetFilter}
-                                        className="fw-medium"
-                                    >
-                                        <i className="bi bi-arrow-counterclockwise me-1"></i>
-                                        Reset
-                                    </Button>
-                                </Col>
-                            </Row>
-                        </Col>
-                    </Row>
-                </div>
-
-                {/* Calendar Body */}
-                <Card.Body style={{ height: "550px", padding: "1.5rem" }}>
-                    <Calendar
-                        localizer={localizer}
-                        events={events}
-                        startAccessor="start"
-                        endAccessor="end"
-                        style={{ height: "100%" }}
-                        onSelectSlot={handleSelectSlot}
-                        onSelectEvent={handleSelectEvent}
-                        onNavigate={handleNavigate}
-                        selectable
-                        popup
-                        eventPropGetter={eventStyleGetter}
-                        dayPropGetter={dayPropGetter}
-                        messages={messages}
-                        views={["month"]}
-                        defaultView="month"
-                    />
-                </Card.Body>
-            </Card>
-
-            {/* Detail Section - Below Calendar with Auto Scroll */}
-            {selectedDate && (
-                <div ref={detailRef} className="detail-section">
-                    <Card className="border-0 shadow">
-                        <Card.Header className="bg-primary text-white d-flex justify-content-between align-items-center">
-                            <div>
-                                <i className="bi bi-calendar-check me-2"></i>
-                                <strong>
-                                    {moment(selectedDate).format(
-                                        "dddd, DD MMMM YYYY",
-                                    )}
-                                </strong>
-                            </div>
-                            <Button
-                                variant="light"
-                                size="sm"
-                                onClick={handleCloseDetail}
-                                className="btn-close btn-close-white"
-                                aria-label="Close"
-                            ></Button>
-                        </Card.Header>
-                        <Card.Body>
-                            {loadingDetail ? (
-                                <div className="text-center py-4">
-                                    <Spinner
-                                        animation="border"
-                                        variant="primary"
-                                        size="sm"
-                                    />
-                                    <p className="mt-2 text-muted small">
-                                        Memuat detail...
-                                    </p>
-                                </div>
-                            ) : dateDetail ? (
-                                <>
-                                    {/* Statistics Card */}
-                                    <Alert
-                                        variant="light"
-                                        className="border mb-3 py-2"
-                                    >
-                                        <Row className="text-center">
-                                            <Col xs={3}>
-                                                <h5 className="mb-0 text-primary">
-                                                    {dateDetail.summary
-                                                        ?.totalUsers || 0}
-                                                </h5>
-                                                <small className="text-muted">
-                                                    Total User
-                                                </small>
-                                            </Col>
-                                            <Col xs={3}>
-                                                <h5 className="mb-0 text-success">
-                                                    {dateDetail.summary
-                                                        ?.presentCount || 0}
-                                                </h5>
-                                                <small className="text-muted">
-                                                    Hadir
-                                                </small>
-                                            </Col>
-                                            <Col xs={3}>
-                                                <h5 className="mb-0 text-warning">
-                                                    {dateDetail.summary
-                                                        ?.leaveCount || 0}
-                                                </h5>
-                                                <small className="text-muted">
-                                                    Izin
-                                                </small>
-                                            </Col>
-                                            <Col xs={3}>
-                                                <h5 className="mb-0 text-danger">
-                                                    {dateDetail.summary
-                                                        ?.absentCount || 0}
-                                                </h5>
-                                                <small className="text-muted">
-                                                    Tidak Hadir
-                                                </small>
-                                            </Col>
-                                        </Row>
-                                        {dateDetail.holiday && (
-                                            <div className="mt-2 pt-2 border-top text-center">
-                                                <Badge bg="danger">
-                                                    🎉 {dateDetail.holiday.name}
-                                                </Badge>
-                                            </div>
+                                <Form.Control
+                                    type="search"
+                                    size="sm"
+                                    placeholder="Cari nama atau divisi..."
+                                    value={memberSearch}
+                                    onChange={(e) => setMemberSearch(e.target.value)}
+                                    style={{ maxWidth: "240px" }}
+                                    aria-label="Cari karyawan"
+                                />
+                            </Card.Header>
+                            <Card.Body className="p-0">
+                                <Table responsive hover className="mb-0 align-middle">
+                                    <thead>
+                                        <tr>
+                                            <th
+                                                style={{ cursor: "pointer" }}
+                                                onClick={() => toggleSort("name")}
+                                            >
+                                                Nama{" "}
+                                                {memberSort.key === "name" && (
+                                                    <i
+                                                        className={`bi bi-caret-${
+                                                            memberSort.dir === "asc"
+                                                                ? "up"
+                                                                : "down"
+                                                        }-fill ms-1`}
+                                                    />
+                                                )}
+                                            </th>
+                                            <th>Divisi</th>
+                                            <th
+                                                className="text-center"
+                                                style={{ cursor: "pointer" }}
+                                                onClick={() =>
+                                                    toggleSort("attendanceDays")
+                                                }
+                                            >
+                                                Hadir
+                                            </th>
+                                            <th
+                                                className="text-center"
+                                                style={{ cursor: "pointer" }}
+                                                onClick={() =>
+                                                    toggleSort("lateDays")
+                                                }
+                                            >
+                                                Telat
+                                            </th>
+                                            <th
+                                                className="text-center"
+                                                style={{ cursor: "pointer" }}
+                                                onClick={() =>
+                                                    toggleSort("absentDays")
+                                                }
+                                            >
+                                                Alpha
+                                            </th>
+                                            <th className="text-center">Izin</th>
+                                            <th className="text-center">Logbook</th>
+                                            <th
+                                                style={{
+                                                    minWidth: "160px",
+                                                    cursor: "pointer",
+                                                }}
+                                                onClick={() =>
+                                                    toggleSort("attendanceRate")
+                                                }
+                                            >
+                                                Tingkat Hadir{" "}
+                                                {memberSort.key ===
+                                                    "attendanceRate" && (
+                                                    <i
+                                                        className={`bi bi-caret-${
+                                                            memberSort.dir === "asc"
+                                                                ? "up"
+                                                                : "down"
+                                                        }-fill ms-1`}
+                                                    />
+                                                )}
+                                            </th>
+                                        </tr>
+                                    </thead>
+                                    <tbody>
+                                        {pagedMembers.length === 0 ? (
+                                            <tr>
+                                                <td
+                                                    colSpan={8}
+                                                    className="text-center py-4 text-muted small"
+                                                >
+                                                    Tidak ada karyawan yang cocok
+                                                    dengan pencarian.
+                                                </td>
+                                            </tr>
+                                        ) : (
+                                            pagedMembers.map((m) => (
+                                                <tr
+                                                    key={m.id}
+                                                    style={{ cursor: "pointer" }}
+                                                    onClick={() =>
+                                                        handleSelectUser(
+                                                            String(m.id),
+                                                        )
+                                                    }
+                                                >
+                                                    <td className="fw-semibold">
+                                                        {m.name}
+                                                    </td>
+                                                    <td className="text-muted small">
+                                                        {m.divisionName}
+                                                    </td>
+                                                    <td className="text-center tabular-nums text-success fw-semibold">
+                                                        {m.attendanceDays}
+                                                    </td>
+                                                    <td className="text-center tabular-nums text-warning fw-semibold">
+                                                        {m.lateDays}
+                                                    </td>
+                                                    <td className="text-center tabular-nums text-danger fw-semibold">
+                                                        {m.absentDays}
+                                                    </td>
+                                                    <td className="text-center tabular-nums text-primary">
+                                                        {m.leaveDays}
+                                                    </td>
+                                                    <td className="text-center tabular-nums">
+                                                        {m.logbookDays}
+                                                    </td>
+                                                    <td>
+                                                        <div className="d-flex align-items-center gap-2">
+                                                            <ProgressBar
+                                                                now={
+                                                                    m.attendanceRate
+                                                                }
+                                                                variant={
+                                                                    m.attendanceRate >=
+                                                                    85
+                                                                        ? "success"
+                                                                        : m.attendanceRate >=
+                                                                            60
+                                                                          ? "warning"
+                                                                          : "danger"
+                                                                }
+                                                                style={{
+                                                                    height: "7px",
+                                                                    flex: 1,
+                                                                }}
+                                                            />
+                                                            <span className="small fw-semibold tabular-nums">
+                                                                {m.attendanceRate}%
+                                                            </span>
+                                                        </div>
+                                                    </td>
+                                                </tr>
+                                            ))
                                         )}
-                                    </Alert>
-
-                                    {/* Data Tables */}
-                                    <Row className="g-3">
-                                        {/* Attendances */}
-                                        <Col md={6}>
-                                            <h6 className="mb-2">
-                                                <i className="bi bi-people me-2 text-success"></i>
-                                                Presensi (
-                                                {dateDetail.attendances
-                                                    ?.length || 0}
+                                    </tbody>
+                                </Table>
+                            </Card.Body>
+                            {totalPages > 1 && (
+                                <Card.Footer className="d-flex justify-content-between align-items-center py-2 px-3">
+                                    <span className="small text-muted">
+                                        Halaman {memberPage} dari {totalPages} (
+                                        {filteredMembers.length} karyawan)
+                                    </span>
+                                    <div className="d-flex gap-1">
+                                        <button
+                                            type="button"
+                                            className="btn btn-sm btn-outline-secondary"
+                                            disabled={memberPage <= 1}
+                                            onClick={() =>
+                                                setMemberPage((p) =>
+                                                    Math.max(1, p - 1),
                                                 )
-                                            </h6>
-                                            <div
-                                                style={{
-                                                    maxHeight: "250px",
-                                                    overflowY: "auto",
-                                                }}
-                                            >
-                                                {dateDetail.attendances
-                                                    ?.length > 0 ? (
-                                                    dateDetail.attendances.map(
-                                                        (att) => (
-                                                            <Card
-                                                                key={att.id}
-                                                                className="mb-2 border"
-                                                            >
-                                                                <Card.Body className="p-2">
-                                                                    <div className="d-flex justify-content-between align-items-center">
-                                                                        <div>
-                                                                            <strong className="small">
-                                                                                {att
-                                                                                    .user
-                                                                                    ?.name ||
-                                                                                    "User"}
-                                                                            </strong>
-                                                                            <br />
-                                                                            <small className="text-muted">
-                                                                                {att.check_in_time ||
-                                                                                    "N/A"}{" "}
-                                                                                -{" "}
-                                                                                {att.check_out_time ||
-                                                                                    "Belum"}
-                                                                            </small>
-                                                                        </div>
-                                                                        <div>
-                                                                            {att.status ===
-                                                                                "late" && (
-                                                                                <Badge
-                                                                                    bg="warning"
-                                                                                    text="dark"
-                                                                                >
-                                                                                    ⏰
-                                                                                    Late
-                                                                                </Badge>
-                                                                            )}
-                                                                        </div>
-                                                                    </div>
-                                                                </Card.Body>
-                                                            </Card>
-                                                        ),
-                                                    )
-                                                ) : (
-                                                    <Alert
-                                                        variant="light"
-                                                        className="py-2 small mb-0 text-muted border"
-                                                    >
-                                                        <i className="bi bi-info-circle me-1"></i>
-                                                        Tidak ada presensi
-                                                    </Alert>
-                                                )}
-                                            </div>
-                                        </Col>
-
-                                        {/* Leaves */}
-                                        <Col md={6}>
-                                            <h6 className="mb-2">
-                                                <i className="bi bi-calendar-x me-2 text-purple"></i>
-                                                Izin/Cuti (
-                                                {dateDetail.leaves?.length || 0}
+                                            }
+                                        >
+                                            Sebelumnya
+                                        </button>
+                                        <button
+                                            type="button"
+                                            className="btn btn-sm btn-outline-secondary"
+                                            disabled={memberPage >= totalPages}
+                                            onClick={() =>
+                                                setMemberPage((p) =>
+                                                    Math.min(totalPages, p + 1),
                                                 )
-                                            </h6>
-                                            <div
-                                                style={{
-                                                    maxHeight: "250px",
-                                                    overflowY: "auto",
-                                                }}
-                                            >
-                                                {dateDetail.leaves?.length >
-                                                0 ? (
-                                                    dateDetail.leaves.map(
-                                                        (leave) => (
-                                                            <Card
-                                                                key={leave.id}
-                                                                className="mb-2 border"
-                                                            >
-                                                                <Card.Body className="p-2">
-                                                                    <div className="d-flex justify-content-between">
-                                                                        <div>
-                                                                            <strong className="small">
-                                                                                {leave
-                                                                                    .user
-                                                                                    ?.name ||
-                                                                                    "User"}
-                                                                            </strong>
-                                                                            <br />
-                                                                            <small className="text-muted">
-                                                                                {
-                                                                                    leave.type
-                                                                                }
-                                                                            </small>
-                                                                        </div>
-                                                                        <Badge
-                                                                            bg={
-                                                                                leave.status ===
-                                                                                "approved"
-                                                                                    ? "success"
-                                                                                    : leave.status ===
-                                                                                        "rejected"
-                                                                                      ? "danger"
-                                                                                      : "warning"
-                                                                            }
-                                                                        >
-                                                                            {
-                                                                                leave.status
-                                                                            }
-                                                                        </Badge>
-                                                                    </div>
-                                                                </Card.Body>
-                                                            </Card>
-                                                        ),
-                                                    )
-                                                ) : (
-                                                    <Alert
-                                                        variant="light"
-                                                        className="py-2 small mb-0 text-muted border"
-                                                    >
-                                                        <i className="bi bi-info-circle me-1"></i>
-                                                        Tidak ada izin/cuti
-                                                    </Alert>
-                                                )}
-                                            </div>
-                                        </Col>
-                                    </Row>
-                                </>
-                            ) : (
-                                <Alert variant="danger" className="mb-0">
-                                    <i className="bi bi-exclamation-triangle me-2"></i>
-                                    Gagal memuat detail tanggal
-                                </Alert>
+                                            }
+                                        >
+                                            Berikutnya
+                                        </button>
+                                    </div>
+                                </Card.Footer>
                             )}
-                        </Card.Body>
-                    </Card>
-                </div>
+                        </Card>
+                    )}
+                </>
             )}
-
         </div>
     );
 };

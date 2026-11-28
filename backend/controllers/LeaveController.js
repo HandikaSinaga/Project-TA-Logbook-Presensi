@@ -4,7 +4,44 @@ import { getPublicPath } from "../utils/uploadHelper.js";
 import { getJakartaDate } from "../utils/dateHelper.js";
 import NotificationService from "../services/NotificationService.js";
 
-const { Leave, User, AppSetting, Division } = models;
+const { Leave, User, AppSetting, Division, Attendance, Logbook } = models;
+
+const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
+const normalizeDateStr = (val) => {
+    if (!val) return null;
+    const str = String(val).trim().slice(0, 10);
+    return DATE_RE.test(str) ? str : null;
+};
+
+const normalizeLeaveType = (type) => {
+    if (!type || type === "all") return null;
+    const map = {
+        sick: "izin_sakit",
+        sakit: "izin_sakit",
+        izin_sakit: "izin_sakit",
+        permission: "izin_keperluan",
+        izin: "izin_keperluan",
+        leave: "izin_keperluan",
+        izin_keperluan: "izin_keperluan",
+    };
+    return map[type] || type;
+};
+
+const applyOverlapDateFilter = (whereClause, dateFromRaw, dateToRaw) => {
+    const fromStr = normalizeDateStr(dateFromRaw);
+    const toStr = normalizeDateStr(dateToRaw);
+    if (fromStr && toStr) {
+        whereClause[Op.and] = [
+            ...(whereClause[Op.and] || []),
+            { start_date: { [Op.lte]: toStr } },
+            { end_date: { [Op.gte]: fromStr } },
+        ];
+    } else if (fromStr) {
+        whereClause.end_date = { [Op.gte]: fromStr };
+    } else if (toStr) {
+        whereClause.start_date = { [Op.lte]: toStr };
+    }
+};
 
 class LeaveController {
     // Get leave quota for user
@@ -41,53 +78,94 @@ class LeaveController {
         }
     }
 
-    // Get user's leaves
+    // Get user's leaves (with stats, search, and pagination)
     async getUserLeaves(req, res) {
         try {
             const userId = req.user.id;
-            const { status, date_from, date_to } = req.query;
+            const { status, date_from, date_to, search, page = 1, limit = 20 } = req.query;
 
-            const whereClause = { user_id: userId };
+            const baseWhere = { user_id: userId };
+            applyOverlapDateFilter(baseWhere, date_from, date_to);
 
+            const whereClause = { ...baseWhere };
             if (status && status !== "all") {
                 whereClause.status = status;
             }
+            if (search && search.trim() !== "") {
+                const term = `%${search.trim()}%`;
+                whereClause[Op.or] = [
+                    { reason: { [Op.like]: term } },
+                    { review_notes: { [Op.like]: term } },
+                ];
+            }
 
-            // Filter by date range - check for overlap
-            if (date_from || date_to) {
-                if (date_from && date_to) {
-                    const filterStart = new Date(date_from);
-                    const filterEnd = new Date(date_to);
-                    filterEnd.setHours(23, 59, 59, 999);
+            const pageNum = Math.max(1, parseInt(page, 10) || 1);
+            const limitNum = Math.min(100, Math.max(1, parseInt(limit, 10) || 20));
+            const offset = (pageNum - 1) * limitNum;
 
-                    whereClause[Op.and] = [
-                        { start_date: { [Op.lte]: filterEnd } },
-                        { end_date: { [Op.gte]: filterStart } },
-                    ];
-                } else if (date_from) {
-                    whereClause.end_date = { [Op.gte]: new Date(date_from) };
-                } else if (date_to) {
-                    const filterEnd = new Date(date_to);
-                    filterEnd.setHours(23, 59, 59, 999);
-                    whereClause.start_date = { [Op.lte]: filterEnd };
+            const [leaves, totalRecords, allUserLeaves] = await Promise.all([
+                Leave.findAll({
+                    where: whereClause,
+                    include: [
+                        {
+                            model: User,
+                            as: "reviewer",
+                            attributes: ["id", "name", "role", "avatar"],
+                            required: false,
+                        },
+                    ],
+                    order: [["created_at", "DESC"]],
+                    limit: limitNum,
+                    offset,
+                }),
+                Leave.count({ where: whereClause }),
+                Leave.findAll({
+                    where: { user_id: userId },
+                    attributes: ["status", "duration", "start_date", "end_date"],
+                    raw: true,
+                }),
+            ]);
+
+            let approved = 0;
+            let pending = 0;
+            let rejected = 0;
+            let usedDays = 0;
+            for (const l of allUserLeaves) {
+                if (l.status === "approved") {
+                    approved++;
+                    if (l.duration) {
+                        usedDays += Number(l.duration) || 0;
+                    } else if (l.start_date && l.end_date) {
+                        const diff = Math.abs(new Date(l.end_date) - new Date(l.start_date));
+                        usedDays += Math.ceil(diff / (1000 * 60 * 60 * 24)) + 1;
+                    }
+                } else if (l.status === "pending") {
+                    pending++;
+                } else if (l.status === "rejected") {
+                    rejected++;
                 }
             }
 
-            const leaves = await Leave.findAll({
-                where: whereClause,
-                include: [
-                    {
-                        model: User,
-                        as: "reviewer",
-                        attributes: ["id", "name"],
-                    },
-                ],
-                order: [["created_at", "DESC"]],
-            });
+            const totalPages = Math.ceil(totalRecords / limitNum);
 
             res.json({
                 success: true,
                 data: leaves,
+                stats: {
+                    total: allUserLeaves.length,
+                    approved,
+                    pending,
+                    rejected,
+                    used: usedDays,
+                },
+                pagination: {
+                    page: pageNum,
+                    limit: limitNum,
+                    total_records: totalRecords,
+                    total_pages: totalPages,
+                    has_next: pageNum < totalPages,
+                    has_prev: pageNum > 1,
+                },
             });
         } catch (error) {
             console.error(
@@ -153,28 +231,84 @@ class LeaveController {
                 });
             }
 
-            if (!type || !start_date || !end_date || !reason) {
+            const startStr = normalizeDateStr(start_date);
+            const endStr = normalizeDateStr(end_date);
+            if (!type || !startStr || !endStr || !reason || !String(reason).trim()) {
                 return res.status(400).json({
                     success: false,
-                    message: "Type, dates, and reason are required",
+                    message: "Jenis izin, tanggal mulai/selesai, dan alasan wajib diisi",
                 });
             }
 
-            // Map frontend type to backend enum
-            const typeMapping = {
-                sakit: "izin_sakit",
-                izin: "izin_keperluan",
-                izin_sakit: "izin_sakit",
-                izin_keperluan: "izin_keperluan",
-            };
+            if (endStr < startStr) {
+                return res.status(400).json({
+                    success: false,
+                    message: "Tanggal selesai tidak boleh lebih awal dari tanggal mulai",
+                });
+            }
 
-            const mappedType = typeMapping[type] || "izin_keperluan";
+            const mappedType = normalizeLeaveType(type) || "izin_keperluan";
 
-            // Calculate total days
-            const start = new Date(start_date);
-            const end = new Date(end_date);
-            const diffTime = Math.abs(end - start);
-            const totalDays = Math.ceil(diffTime / (1000 * 60 * 60 * 24)) + 1;
+            // Prevent overlapping pending/approved leave requests for the same dates
+            const overlapping = await Leave.findOne({
+                where: {
+                    user_id: userId,
+                    status: { [Op.in]: ["pending", "approved"] },
+                    start_date: { [Op.lte]: endStr },
+                    end_date: { [Op.gte]: startStr },
+                },
+                attributes: ["id", "start_date", "end_date", "status"],
+                raw: true,
+            });
+            if (overlapping) {
+                return res.status(409).json({
+                    success: false,
+                    message: `Sudah terdapat pengajuan izin pada rentang tanggal tersebut (${overlapping.start_date} s/d ${overlapping.end_date}).`,
+                });
+            }
+
+            // Calculate total days (DATEONLY local-safe)
+            const [sy, sm, sd] = startStr.split("-").map(Number);
+            const [ey, em, ed] = endStr.split("-").map(Number);
+            const totalDays =
+                Math.round(
+                    (Date.UTC(ey, em - 1, ed) - Date.UTC(sy, sm - 1, sd)) /
+                        (1000 * 60 * 60 * 24),
+                ) + 1;
+
+            // Validate yearly leave quota
+            const quotaSetting = await AppSetting.findOne({
+                where: { key: "max_leave_days_per_year" },
+                raw: true,
+            });
+            const maxQuota = quotaSetting ? parseInt(quotaSetting.value, 10) : 12;
+            if (Number.isFinite(maxQuota) && maxQuota > 0) {
+                const yearStr = String(sy);
+                const approvedInYear = await Leave.findAll({
+                    where: {
+                        user_id: userId,
+                        status: "approved",
+                        start_date: {
+                            [Op.between]: [`${yearStr}-01-01`, `${yearStr}-12-31`],
+                        },
+                    },
+                    attributes: ["duration", "start_date", "end_date"],
+                    raw: true,
+                });
+                const usedDays = approvedInYear.reduce((sum, item) => {
+                    if (item.duration) return sum + Number(item.duration);
+                    const s = new Date(item.start_date);
+                    const e = new Date(item.end_date);
+                    return sum + Math.ceil(Math.abs(e - s) / (1000 * 60 * 60 * 24)) + 1;
+                }, 0);
+                const remaining = Math.max(0, maxQuota - usedDays);
+                if (totalDays > remaining) {
+                    return res.status(400).json({
+                        success: false,
+                        message: `Kuota izin tahun ${yearStr} tidak mencukupi (tersisa ${remaining} hari, pengajuan ${totalDays} hari).`,
+                    });
+                }
+            }
 
             // Get attachment from uploaded file with organized path
             const attachmentPath = req.file
@@ -184,27 +318,26 @@ class LeaveController {
             const leave = await Leave.create({
                 user_id: userId,
                 type: mappedType,
-                start_date,
-                end_date,
+                start_date: startStr,
+                end_date: endStr,
                 duration: totalDays,
-                reason,
+                reason: String(reason).trim(),
                 attachment: attachmentPath,
                 status: "pending",
             });
 
-            // Notify supervisor in the background (non-blocking)
+            // Notify all active division supervisors (or escalate to Admin if none)
             try {
-                const supervisor = await User.findOne({
-                    where: { 
+                const supervisors = await User.findAll({
+                    where: {
                         division_id: user.division_id,
-                        role: 'supervisor'
+                        role: "supervisor",
+                        is_active: true,
                     },
-                    attributes: ["id", "name", "email"]
+                    attributes: ["id", "name", "email", "role"],
                 });
 
-                if (supervisor) {
-                    NotificationService.notifyLeaveSubmitted(leave, user, supervisor);
-                }
+                NotificationService.notifyLeaveSubmitted(leave, user, supervisors);
             } catch (notifyErr) {
                 console.error("[LeaveController] Failed to notify supervisor:", notifyErr);
             }
@@ -440,50 +573,37 @@ class LeaveController {
                 ];
             }
 
+            applyOverlapDateFilter(whereClause, date_from, date_to);
+
+            const statsBaseWhere = { ...whereClause };
+
             if (status && status !== "all") {
                 whereClause.status = status;
             }
 
-            if (type && type !== "all") {
-                whereClause.type = type;
+            const normalizedType = normalizeLeaveType(type);
+            if (normalizedType) {
+                whereClause.type = normalizedType;
             }
 
-            // Filter by date range - check for overlap
-            // A leave overlaps with filter if: start_date <= date_to AND end_date >= date_from
-            if (date_from || date_to) {
-                if (date_from && date_to) {
-                    // Both dates provided - find leaves that overlap with this range
-                    const filterStart = new Date(date_from);
-                    const filterEnd = new Date(date_to);
-                    filterEnd.setHours(23, 59, 59, 999);
+            const userIncludeCount = {
+                model: User,
+                as: "user",
+                where: userWhereClause,
+                attributes: [],
+            };
 
-                    whereClause[Op.and] = [
-                        { start_date: { [Op.lte]: filterEnd } },
-                        { end_date: { [Op.gte]: filterStart } },
-                    ];
-                } else if (date_from) {
-                    // Only start date - find leaves that end on or after this date
-                    whereClause.end_date = { [Op.gte]: new Date(date_from) };
-                } else if (date_to) {
-                    // Only end date - find leaves that start on or before this date
-                    const filterEnd = new Date(date_to);
-                    filterEnd.setHours(23, 59, 59, 999);
-                    whereClause.start_date = { [Op.lte]: filterEnd };
-                }
-            }
-
-            // Get total count for pagination
-            const totalRecords = await Leave.count({
-                where: whereClause,
-                include: [
-                    {
-                        model: User,
-                        as: "user",
-                        where: userWhereClause,
-                        attributes: [],
-                    },
-                ],
-            });
+            // Get total count + aggregated stats in parallel
+            const [totalRecords, statTotal, statPending, statApproved, statRejected, statSick, statPermission] =
+                await Promise.all([
+                    Leave.count({ where: whereClause, include: [userIncludeCount] }),
+                    Leave.count({ where: statsBaseWhere, include: [userIncludeCount] }),
+                    Leave.count({ where: { ...statsBaseWhere, status: "pending" }, include: [userIncludeCount] }),
+                    Leave.count({ where: { ...statsBaseWhere, status: "approved" }, include: [userIncludeCount] }),
+                    Leave.count({ where: { ...statsBaseWhere, status: "rejected" }, include: [userIncludeCount] }),
+                    Leave.count({ where: { ...statsBaseWhere, type: "izin_sakit" }, include: [userIncludeCount] }),
+                    Leave.count({ where: { ...statsBaseWhere, type: "izin_keperluan" }, include: [userIncludeCount] }),
+                ]);
 
             // Get paginated data
             const leaves = await Leave.findAll({
@@ -513,7 +633,7 @@ class LeaveController {
                     {
                         model: User,
                         as: "reviewer",
-                        attributes: ["id", "name", "avatar"],
+                        attributes: ["id", "name", "role", "avatar"],
                         required: false,
                     },
                 ],
@@ -527,6 +647,14 @@ class LeaveController {
             res.json({
                 success: true,
                 data: leaves,
+                stats: {
+                    total: statTotal,
+                    pending: statPending,
+                    approved: statApproved,
+                    rejected: statRejected,
+                    sick: statSick,
+                    permission: statPermission,
+                },
                 pagination: {
                     page: pageNum,
                     limit: limitNum,
@@ -612,9 +740,12 @@ class LeaveController {
                 });
             }
 
-            // Check if supervisor manages this user
+            // Check if supervisor manages this user (Admin allowed for any division)
             const supervisor = await User.findByPk(supervisorId);
-            if (leave.user.division_id !== supervisor.division_id) {
+            if (
+                supervisor.role !== "admin" &&
+                leave.user.division_id !== supervisor.division_id
+            ) {
                 return res.status(403).json({
                     success: false,
                     message: "Access denied",
@@ -626,6 +757,34 @@ class LeaveController {
                 reviewed_by: supervisorId,
                 reviewed_at: getJakartaDate(),
             });
+
+            // Clean up any auto-backfilled absent attendance / not_filled logbooks within approved leave dates
+            try {
+                const startStr = normalizeDateStr(leave.start_date);
+                const endStr = normalizeDateStr(leave.end_date);
+                if (startStr && endStr) {
+                    await Promise.all([
+                        Attendance.destroy({
+                            where: {
+                                user_id: leave.user_id,
+                                date: { [Op.between]: [startStr, endStr] },
+                                status: "absent",
+                                check_in_time: null,
+                            },
+                        }),
+                        Logbook.destroy({
+                            where: {
+                                user_id: leave.user_id,
+                                date: { [Op.between]: [startStr, endStr] },
+                                status: "not_filled",
+                                is_system_generated: true,
+                            },
+                        }),
+                    ]);
+                }
+            } catch (cleanupErr) {
+                console.error("[LeaveController] Backfill cleanup warning:", cleanupErr.message);
+            }
 
             // Notify user
             try {
@@ -685,7 +844,10 @@ class LeaveController {
             }
 
             const supervisor = await User.findByPk(supervisorId);
-            if (leave.user.division_id !== supervisor.division_id) {
+            if (
+                supervisor.role !== "admin" &&
+                leave.user.division_id !== supervisor.division_id
+            ) {
                 return res.status(403).json({
                     success: false,
                     message: "Access denied",
@@ -731,11 +893,7 @@ class LeaveController {
             const { start_date, end_date, division_id, status, periode, sumber_magang } = req.query;
 
             const whereClause = {};
-            if (start_date && end_date) {
-                whereClause.start_date = {
-                    [Op.between]: [new Date(start_date), new Date(end_date)],
-                };
-            }
+            applyOverlapDateFilter(whereClause, start_date, end_date);
 
             if (status) {
                 whereClause.status = status;
@@ -840,41 +998,36 @@ class LeaveController {
             // Standardize to date_from/date_to (support old start_date/end_date for backward compatibility)
             const dateFrom = date_from || start_date;
             const dateTo = date_to || end_date;
+            applyOverlapDateFilter(whereClause, dateFrom, dateTo);
 
-            // Filter by date range - check for overlap with leave period
-            if (dateFrom || dateTo) {
-                if (dateFrom && dateTo) {
-                    const filterStart = new Date(dateFrom);
-                    const filterEnd = new Date(dateTo);
-                    filterEnd.setHours(23, 59, 59, 999);
-
-                    whereClause[Op.and] = [
-                        { start_date: { [Op.lte]: filterEnd } },
-                        { end_date: { [Op.gte]: filterStart } },
-                    ];
-                } else if (dateFrom) {
-                    whereClause.end_date = { [Op.gte]: new Date(dateFrom) };
-                } else if (dateTo) {
-                    const filterEnd = new Date(dateTo);
-                    filterEnd.setHours(23, 59, 59, 999);
-                    whereClause.start_date = { [Op.lte]: filterEnd };
-                }
+            // Filter by division if provided
+            if (division_id) {
+                userWhereClause.division_id = division_id;
             }
+
+            const statsBaseWhere = { ...whereClause };
 
             // Filter by status if provided
             if (status && status !== "all") {
                 whereClause.status = status;
             }
 
-            // Filter by type if provided
-            if (type && type !== "all") {
-                whereClause.type = type;
+            // Filter by type if provided (normalize frontend values to DB ENUM)
+            const normalizedType = normalizeLeaveType(type);
+            if (normalizedType) {
+                whereClause.type = normalizedType;
             }
 
-            // Filter by division if provided
-            if (division_id) {
-                userWhereClause.division_id = division_id;
-            }
+            const userIncludeCount = {
+                model: User,
+                as: "user",
+                where:
+                    Object.keys(userWhereClause).length > 0
+                        ? userWhereClause
+                        : undefined,
+                required: Object.keys(userWhereClause).length > 0,
+                attributes: [],
+            };
 
             const includeClause = [
                 {
@@ -904,16 +1057,21 @@ class LeaveController {
                 {
                     model: User,
                     as: "reviewer",
-                    attributes: ["id", "name"],
+                    attributes: ["id", "name", "role", "avatar"],
                     required: false,
                 },
             ];
 
-            // Get total count for pagination
-            const totalRecords = await Leave.count({
-                where: whereClause,
-                include: includeClause,
-            });
+            const [totalRecords, statTotal, statPending, statApproved, statRejected, statSick, statPermission] =
+                await Promise.all([
+                    Leave.count({ where: whereClause, include: [userIncludeCount] }),
+                    Leave.count({ where: statsBaseWhere, include: [userIncludeCount] }),
+                    Leave.count({ where: { ...statsBaseWhere, status: "pending" }, include: [userIncludeCount] }),
+                    Leave.count({ where: { ...statsBaseWhere, status: "approved" }, include: [userIncludeCount] }),
+                    Leave.count({ where: { ...statsBaseWhere, status: "rejected" }, include: [userIncludeCount] }),
+                    Leave.count({ where: { ...statsBaseWhere, type: "izin_sakit" }, include: [userIncludeCount] }),
+                    Leave.count({ where: { ...statsBaseWhere, type: "izin_keperluan" }, include: [userIncludeCount] }),
+                ]);
 
             // Get paginated data
             const leaves = await Leave.findAll({
@@ -929,6 +1087,14 @@ class LeaveController {
             res.json({
                 success: true,
                 data: leaves,
+                stats: {
+                    total: statTotal,
+                    pending: statPending,
+                    approved: statApproved,
+                    rejected: statRejected,
+                    sick: statSick,
+                    permission: statPermission,
+                },
                 pagination: {
                     page: pageNum,
                     limit: limitNum,

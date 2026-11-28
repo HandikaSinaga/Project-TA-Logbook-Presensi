@@ -30,6 +30,7 @@ import {
 } from "react-icons/fa";
 import axiosInstance from "../utils/axiosInstance";
 import ImageCropModal from "./common/ImageCropModal";
+import ConfirmModal from "./common/ConfirmModal";
 import { getAvatarUrl } from "../utils/Constant";
 import toast from "react-hot-toast";
 import { getStorageUserString, updateStorageUser } from "../utils/storageHelper";
@@ -52,6 +53,7 @@ const ProfileSettings = ({ role = "user" }) => {
         facebook: "",
     });
     const [savingSocialMedia, setSavingSocialMedia] = useState(false);
+    const [showDeleteAvatarModal, setShowDeleteAvatarModal] = useState(false);
 
     // Helpers to clean social media inputs
     const cleanSocialInput = (platform, value) => {
@@ -218,10 +220,11 @@ const ProfileSettings = ({ role = "user" }) => {
         }
     };
 
-    const handleDeleteAvatar = async () => {
-        if (!window.confirm("Apakah Anda yakin ingin menghapus foto profil?"))
-            return;
+    const handleDeleteAvatar = () => {
+        setShowDeleteAvatarModal(true);
+    };
 
+    const confirmDeleteAvatar = async () => {
         try {
             setUploading(true);
             setError("");
@@ -231,6 +234,7 @@ const ProfileSettings = ({ role = "user" }) => {
             await axiosInstance.delete(endpoint);
 
             toast.success("Foto profil berhasil dihapus");
+            setShowDeleteAvatarModal(false);
             await fetchProfile();
 
             // Update localStorage/sessionStorage
@@ -1055,6 +1059,20 @@ const ProfileSettings = ({ role = "user" }) => {
                 imageSrc={selectedImage}
                 onHide={() => setShowCropModal(false)}
                 onCropComplete={handleCropComplete}
+            />
+
+            {/* Delete Avatar Confirm Modal */}
+            <ConfirmModal
+                show={showDeleteAvatarModal}
+                onClose={() => setShowDeleteAvatarModal(false)}
+                onConfirm={confirmDeleteAvatar}
+                title="Hapus Foto Profil"
+                message="Apakah Anda yakin ingin menghapus foto profil saat ini? Avatar akan kembali ke inisial default."
+                confirmText="Hapus Foto"
+                confirmIcon="bi-trash"
+                variant="danger"
+                loading={uploading}
+                loadingText="Menghapus..."
             />
         </div>
     );

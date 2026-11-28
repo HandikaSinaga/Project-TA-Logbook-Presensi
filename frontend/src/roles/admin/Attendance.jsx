@@ -1,4 +1,5 @@
 import { useState, useEffect, useRef } from "react";
+import { useSearchParams } from "react-router-dom";
 import {
     Modal,
     Badge,
@@ -8,11 +9,25 @@ import {
 } from "react-bootstrap";
 import axiosInstance from "../../utils/axiosInstance";
 import { getAvatarUrl, getImageUrl } from "../../utils/Constant";
+import {
+    getJakartaDate,
+    getJakartaFirstDayOfMonth,
+} from "../../utils/dateUtils";
+import { parseModuleDeepLink } from "../../utils/calendarDeepLink";
 import toast from "react-hot-toast";
 import AttendanceDetailModal from "../../components/AttendanceDetailModal";
 import AdvancedFilters from "../../components/common/AdvancedFilters";
 
 const AdminAttendance = () => {
+    const [searchParams, setSearchParams] = useSearchParams();
+    const initialDeepLink = parseModuleDeepLink(searchParams, [
+        "present",
+        "late",
+        "absent",
+        "holiday",
+    ]);
+    const openedRecordRef = useRef(null);
+
     const [loading, setLoading] = useState(true);
     const [refreshing, setRefreshing] = useState(false);
     const [attendances, setAttendances] = useState([]);
@@ -28,21 +43,29 @@ const AdminAttendance = () => {
         offsite: 0,
         presentPercentage: 0,
         latePercentage: 0,
+        absentPercentage: 0,
         onLeavePercentage: 0,
     });
+    const [activeQuickDate, setActiveQuickDate] = useState("");
 
-    // Filters - Optimized for user monitoring only
+    // Filters - Default to Bulan Ini, overridden by Calendar/URL deep-link params
     const [filters, setFilters] = useState({
-        start_date: new Date().toISOString().split("T")[0],
-        end_date: new Date().toISOString().split("T")[0],
-        division_id: "",
+        start_date: initialDeepLink.hasDateFilter
+            ? initialDeepLink.dateFrom
+            : getJakartaFirstDayOfMonth(),
+        end_date: initialDeepLink.hasDateFilter
+            ? initialDeepLink.dateTo
+            : getJakartaDate(),
+        division_id: initialDeepLink.divisionId,
         periode: "",
         sumber_magang: "",
-        status: "",
+        status: initialDeepLink.status,
         work_type: "",
     });
 
-    const [selectedUserIds, setSelectedUserIds] = useState([]);
+    const [selectedUserIds, setSelectedUserIds] = useState(
+        initialDeepLink.userIds,
+    );
 
     // Pagination state
     const [page, setPage] = useState(1);
@@ -60,6 +83,46 @@ const AdminAttendance = () => {
     const refreshInterval = useRef(null);
 
 
+
+    useEffect(() => {
+        const dl = parseModuleDeepLink(searchParams, [
+            "present",
+            "late",
+            "absent",
+            "holiday",
+        ]);
+        if (dl.hasDateFilter || dl.status || dl.divisionId) {
+            setFilters((prev) => ({
+                ...prev,
+                ...(dl.hasDateFilter
+                    ? { start_date: dl.dateFrom, end_date: dl.dateTo }
+                    : {}),
+                ...(dl.divisionId ? { division_id: dl.divisionId } : {}),
+                ...(dl.status ? { status: dl.status } : {}),
+            }));
+            setPage(1);
+        }
+        if (dl.userIds.length > 0) {
+            setSelectedUserIds(dl.userIds);
+            setPage(1);
+        }
+    }, [searchParams]);
+
+    useEffect(() => {
+        const dl = parseModuleDeepLink(searchParams);
+        if (
+            dl.openId &&
+            openedRecordRef.current !== dl.openId &&
+            attendances.length > 0
+        ) {
+            const match = attendances.find((a) => Number(a.id) === dl.openId);
+            if (match) {
+                openedRecordRef.current = dl.openId;
+                setSelectedAttendance(match);
+                setShowDetailModal(true);
+            }
+        }
+    }, [attendances, searchParams]);
 
     useEffect(() => {
         fetchDivisions();
@@ -96,7 +159,7 @@ const AdminAttendance = () => {
                 clearInterval(refreshInterval.current);
             }
         };
-    }, [autoRefresh, filters]);
+    }, [autoRefresh, filters, selectedUserIds, page]);
 
     const fetchDivisions = async () => {
         try {
@@ -131,6 +194,8 @@ const AdminAttendance = () => {
             if (filters.start_date) params.date_from = filters.start_date;
             if (filters.end_date) params.date_to = filters.end_date;
             if (filters.division_id) params.division_id = filters.division_id;
+            if (filters.periode) params.periode = filters.periode;
+            if (filters.sumber_magang) params.sumber_magang = filters.sumber_magang;
             if (filters.status) params.status = filters.status;
             if (filters.work_type) params.work_type = filters.work_type;
             if (selectedUserIds.length > 0) {
@@ -141,29 +206,56 @@ const AdminAttendance = () => {
                 params,
             });
 
-            let data = response.data.data || [];
-            data = Array.isArray(data) ? data : [];
-
-            // Client-side filtering for periode and sumber_magang (not in backend yet)
-            if (filters.periode) {
-                data = data.filter((a) => a.user?.periode === filters.periode);
-            }
-            if (filters.sumber_magang) {
-                data = data.filter(
-                    (a) => a.user?.sumber_magang === filters.sumber_magang,
-                );
-            }
+            const raw = response.data.data || [];
+            const data = Array.isArray(raw) ? raw : [];
 
             setAttendances(data);
-            setPagination(response.data.pagination);
-            calculateStats(
-                response.data.pagination?.total_records || data.length,
-            );
+            setPagination(response.data.pagination || null);
+
+            const apiStats = response.data.stats;
+            const totalRecords =
+                apiStats?.total ??
+                response.data.pagination?.total_records ??
+                data.length;
+            const present =
+                apiStats?.present ??
+                data.filter((a) => a.status === "present").length;
+            const late =
+                apiStats?.late ?? data.filter((a) => a.status === "late").length;
+            const absent =
+                apiStats?.absent ??
+                data.filter((a) => a.status === "absent").length;
+            const onsite =
+                apiStats?.onsite ??
+                data.filter((a) => a.work_type === "onsite").length;
+            const offsite =
+                apiStats?.offsite ??
+                data.filter((a) => a.work_type === "offsite").length;
+            const onLeave = data.filter(
+                (a) => a.status === "leave" || a.status === "sick" || a.status === "excused",
+            ).length;
+
+            setStats({
+                total: totalRecords,
+                present,
+                late,
+                absent,
+                onLeave,
+                onsite,
+                offsite,
+                presentPercentage:
+                    totalRecords > 0 ? ((present / totalRecords) * 100).toFixed(1) : 0,
+                latePercentage:
+                    totalRecords > 0 ? ((late / totalRecords) * 100).toFixed(1) : 0,
+                absentPercentage:
+                    totalRecords > 0 ? ((absent / totalRecords) * 100).toFixed(1) : 0,
+                onLeavePercentage:
+                    totalRecords > 0 ? ((onLeave / totalRecords) * 100).toFixed(1) : 0,
+            });
 
             if (silent) {
                 toast.success("Data diperbarui", {
                     duration: 2000,
-                    icon: "🔄",
                 });
             }
         } catch (error) {
@@ -177,38 +269,11 @@ const AdminAttendance = () => {
         }
     };
 
-    const calculateStats = (totalRecords) => {
-        // Note: Stats are calculated from current page data for display
-        // For accurate stats across all pages, backend should return aggregated stats
-        const data = attendances;
-        const pageTotal = data.length;
-        const present = data.filter((a) => a.status === "present").length;
-        const late = data.filter((a) => a.status === "late").length;
-        const onLeave = data.filter(
-            (a) => a.status === "leave" || a.status === "sick",
-        ).length;
-        const onsite = data.filter((a) => a.work_type === "onsite").length;
-        const offsite = data.filter((a) => a.work_type === "offsite").length;
-
-        setStats({
-            total: totalRecords || pageTotal,
-            present,
-            late,
-            absent: 0,
-            onLeave,
-            onsite,
-            offsite,
-            presentPercentage:
-                pageTotal > 0 ? ((present / pageTotal) * 100).toFixed(1) : 0,
-            latePercentage:
-                pageTotal > 0 ? ((late / pageTotal) * 100).toFixed(1) : 0,
-            onLeavePercentage:
-                pageTotal > 0 ? ((onLeave / pageTotal) * 100).toFixed(1) : 0,
-        });
-    };
-
     const handleFilterChange = (key, value) => {
-        setFilters({ ...filters, [key]: value });
+        setFilters((prev) => ({ ...prev, [key]: value }));
+        if (key === "start_date" || key === "end_date") {
+            setActiveQuickDate("");
+        }
         if (key !== "search") {
             setPage(1);
         }
@@ -220,10 +285,9 @@ const AdminAttendance = () => {
     };
 
     const handleResetFilters = () => {
-        const today = new Date().toISOString().split("T")[0];
         setFilters({
-            start_date: today,
-            end_date: today,
+            start_date: getJakartaFirstDayOfMonth(),
+            end_date: getJakartaDate(),
             division_id: "",
             periode: "",
             sumber_magang: "",
@@ -231,6 +295,24 @@ const AdminAttendance = () => {
             work_type: "",
         });
         setSelectedUserIds([]);
+        setActiveQuickDate("");
+        setPage(1);
+        if (searchParams.toString()) {
+            setSearchParams({}, { replace: true });
+        }
+    };
+
+    const handleKpiStatusFilter = (statusValue) => {
+        setFilters((prev) => ({
+            ...prev,
+            status:
+                statusValue === ""
+                    ? ""
+                    : prev.status === statusValue
+                      ? ""
+                      : statusValue,
+            ...(statusValue === "" ? { work_type: "" } : {}),
+        }));
         setPage(1);
     };
 
@@ -243,7 +325,7 @@ const AdminAttendance = () => {
             case "today":
                 startDate = endDate = new Date();
                 break;
-            case "thisWeek":
+            case "thisWeek": {
                 const dayOfWeek = today.getDay();
                 const diffToMonday = dayOfWeek === 0 ? -6 : 1 - dayOfWeek;
                 startDate = new Date(today);
@@ -251,6 +333,7 @@ const AdminAttendance = () => {
                 endDate = new Date(startDate);
                 endDate.setDate(startDate.getDate() + 6);
                 break;
+            }
             case "thisMonth":
                 startDate = new Date(today.getFullYear(), today.getMonth(), 1);
                 endDate = new Date(
@@ -267,11 +350,12 @@ const AdminAttendance = () => {
                 return;
         }
 
-        setFilters({
-            ...filters,
-            start_date: startDate.toISOString().split("T")[0],
-            end_date: endDate.toISOString().split("T")[0],
-        });
+        setFilters((prev) => ({
+            ...prev,
+            start_date: getJakartaDate(startDate),
+            end_date: getJakartaDate(endDate),
+        }));
+        setActiveQuickDate(type);
         setPage(1);
     };
 
@@ -353,7 +437,7 @@ const AdminAttendance = () => {
         if (!pagination || pagination.total_pages <= 1) return null;
 
         return (
-            <div className="d-flex justify-content-between align-items-center mt-4 pt-3 border-top">
+            <div className="d-flex flex-wrap justify-content-between align-items-center gap-2">
                 <div className="text-muted small">
                     Menampilkan {(page - 1) * pagination.limit + 1} -{" "}
                     {Math.min(
@@ -362,8 +446,8 @@ const AdminAttendance = () => {
                     )}{" "}
                     dari {pagination.total_records} data
                 </div>
-                <nav>
-                    <ul className="pagination mb-0">
+                <nav aria-label="Navigasi halaman presensi">
+                    <ul className="pagination pagination-sm mb-0">
                         <li
                             className={`page-item ${!pagination.has_prev ? "disabled" : ""
                                 }`}
@@ -443,17 +527,37 @@ const AdminAttendance = () => {
     return (
         <div className="admin-attendance">
             {/* Header */}
-            <div className="d-flex justify-content-between align-items-center mb-4">
+            <div className="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-4">
                 <div>
-                    <h2 className="mb-1">
-                        <i className="bi bi-calendar-check me-2 text-primary"></i>
-                        Monitoring Presensi
-                    </h2>
-                    <p className="text-muted mb-0">
+                    <nav aria-label="breadcrumb" className="mb-1">
+                        <span className="small text-primary fw-medium">
+                            Home <span className="mx-1">&raquo;</span> Monitoring Presensi
+                        </span>
+                    </nav>
+                    <h1 className="page-title mb-1">Monitoring Presensi</h1>
+                    <p className="page-desc mb-0">
                         Kelola dan monitor data presensi karyawan
                     </p>
                 </div>
-                <div className="d-flex gap-2">
+                <div className="d-flex flex-wrap align-items-center gap-2">
+                    <div className="btn-group btn-group-sm" role="group" aria-label="Mode tampilan">
+                        <button
+                            type="button"
+                            className={`btn ${viewMode === "table" ? "btn-primary" : "btn-outline-secondary"}`}
+                            onClick={() => setViewMode("table")}
+                            title="Tampilan Tabel"
+                        >
+                            <i className="bi bi-table" aria-hidden="true"></i>
+                        </button>
+                        <button
+                            type="button"
+                            className={`btn ${viewMode === "grid" ? "btn-primary" : "btn-outline-secondary"}`}
+                            onClick={() => setViewMode("grid")}
+                            title="Tampilan Kartu"
+                        >
+                            <i className="bi bi-grid-3x3-gap" aria-hidden="true"></i>
+                        </button>
+                    </div>
                     <OverlayTrigger
                         placement="bottom"
                         overlay={
@@ -461,7 +565,8 @@ const AdminAttendance = () => {
                         }
                     >
                         <button
-                            className={`btn ${autoRefresh
+                            type="button"
+                            className={`btn btn-sm ${autoRefresh
                                     ? "btn-success"
                                     : "btn-outline-secondary"
                                 }`}
@@ -471,138 +576,119 @@ const AdminAttendance = () => {
                                 className={`bi ${autoRefresh
                                         ? "bi-toggle-on"
                                         : "bi-toggle-off"
-                                    } me-2`}
+                                    }`}
+                                aria-hidden="true"
                             ></i>
                             Auto-Refresh{" "}
                             {autoRefresh && refreshing && (
                                 <Spinner
                                     animation="border"
                                     size="sm"
-                                    className="ms-2"
+                                    className="ms-1"
                                 />
                             )}
                         </button>
                     </OverlayTrigger>
                     <button
-                        className="btn btn-outline-primary"
+                        type="button"
+                        className="btn btn-sm btn-outline-primary"
                         onClick={handleRefresh}
                     >
-                        <i className="bi bi-arrow-clockwise me-2"></i>
+                        <i className="bi bi-arrow-clockwise" aria-hidden="true"></i>
                         Refresh
                     </button>
                 </div>
             </div>
 
-            {/* Statistics Cards */}
+            {/* Statistics Cards — Vivid Highlight Boxes (Interactive Filter) */}
             <div className="row g-3 mb-4">
-                <div className="col-md-3">
-                    <div
-                        className="card border-0 shadow-sm h-100"
-                        style={{ borderLeft: "4px solid #0d6efd" }}
+                <div className="col-6 col-lg-3">
+                    <button
+                        type="button"
+                        className={`kpi-card kpi-blue h-100 ${!filters.status && !filters.work_type ? "is-active" : ""}`}
+                        onClick={() => handleKpiStatusFilter("")}
+                        aria-pressed={!filters.status && !filters.work_type}
+                        title="Tampilkan semua presensi"
                     >
-                        <div className="card-body">
-                            <div className="d-flex justify-content-between align-items-start">
-                                <div>
-                                    <p className="text-muted mb-1 small">
-                                        Total Presensi
-                                    </p>
-                                    <h3 className="mb-0 fw-bold">
-                                        {stats.total}
-                                    </h3>
-                                </div>
-                                <div className="bg-primary bg-opacity-10 p-3 rounded">
-                                    <i className="bi bi-people-fill text-primary fs-4"></i>
-                                </div>
+                        <div className="kpi-card-body">
+                            <div>
+                                <h3 className="kpi-card-value">{stats.total}</h3>
+                                <p className="kpi-card-label">Total Presensi</p>
                             </div>
+                            <span className="kpi-card-icon" aria-hidden="true">
+                                <i className="bi bi-people-fill"></i>
+                            </span>
                         </div>
-                    </div>
+                    </button>
                 </div>
-                <div className="col-md-3">
-                    <div
-                        className="card border-0 shadow-sm h-100"
-                        style={{ borderLeft: "4px solid #198754" }}
+                <div className="col-6 col-lg-3">
+                    <button
+                        type="button"
+                        className={`kpi-card kpi-green h-100 ${filters.status === "present" ? "is-active" : ""}`}
+                        onClick={() => handleKpiStatusFilter("present")}
+                        aria-pressed={filters.status === "present"}
+                        title="Filter status Hadir"
                     >
-                        <div className="card-body">
-                            <div className="d-flex justify-content-between align-items-start">
-                                <div>
-                                    <p className="text-muted mb-1 small">
-                                        Hadir
-                                    </p>
-                                    <h3 className="mb-0 fw-bold">
-                                        {stats.present}
-                                    </h3>
-                                    <p className="mb-0 small text-success fw-semibold">
-                                        {stats.presentPercentage}%
-                                    </p>
-                                </div>
-                                <div className="bg-success bg-opacity-10 p-3 rounded">
-                                    <i className="bi bi-check-circle-fill text-success fs-4"></i>
-                                </div>
+                        <div className="kpi-card-body">
+                            <div>
+                                <h3 className="kpi-card-value">{stats.present}</h3>
+                                <p className="kpi-card-label">Hadir ({stats.presentPercentage}%)</p>
                             </div>
+                            <span className="kpi-card-icon" aria-hidden="true">
+                                <i className="bi bi-check-circle-fill"></i>
+                            </span>
                         </div>
-                    </div>
+                    </button>
                 </div>
-                <div className="col-md-3">
-                    <div
-                        className="card border-0 shadow-sm h-100"
-                        style={{ borderLeft: "4px solid #ffc107" }}
+                <div className="col-6 col-lg-3">
+                    <button
+                        type="button"
+                        className={`kpi-card kpi-orange h-100 ${filters.status === "late" ? "is-active" : ""}`}
+                        onClick={() => handleKpiStatusFilter("late")}
+                        aria-pressed={filters.status === "late"}
+                        title="Filter status Terlambat"
                     >
-                        <div className="card-body">
-                            <div className="d-flex justify-content-between align-items-start">
-                                <div>
-                                    <p className="text-muted mb-1 small">
-                                        Terlambat
-                                    </p>
-                                    <h3 className="mb-0 fw-bold">
-                                        {stats.late}
-                                    </h3>
-                                    <p className="mb-0 small text-warning fw-semibold">
-                                        {stats.latePercentage}%
-                                    </p>
-                                </div>
-                                <div className="bg-warning bg-opacity-10 p-3 rounded">
-                                    <i className="bi bi-exclamation-circle-fill text-warning fs-4"></i>
-                                </div>
+                        <div className="kpi-card-body">
+                            <div>
+                                <h3 className="kpi-card-value">{stats.late}</h3>
+                                <p className="kpi-card-label">Terlambat ({stats.latePercentage}%)</p>
                             </div>
+                            <span className="kpi-card-icon" aria-hidden="true">
+                                <i className="bi bi-exclamation-circle-fill"></i>
+                            </span>
                         </div>
-                    </div>
+                    </button>
                 </div>
-                <div className="col-md-3">
-                    <div
-                        className="card border-0 shadow-sm h-100"
-                        style={{ borderLeft: "4px solid #0dcaf0" }}
+                <div className="col-6 col-lg-3">
+                    <button
+                        type="button"
+                        className={`kpi-card kpi-rose h-100 ${filters.status === "absent" ? "is-active" : ""}`}
+                        onClick={() => handleKpiStatusFilter("absent")}
+                        aria-pressed={filters.status === "absent"}
+                        title="Filter status Tidak Hadir"
                     >
-                        <div className="card-body">
-                            <div className="d-flex justify-content-between align-items-start">
-                                <div>
-                                    <p className="text-muted mb-1 small">
-                                        Izin/Sakit
-                                    </p>
-                                    <h3 className="mb-0 fw-bold">
-                                        {stats.onLeave}
-                                    </h3>
-                                    <p className="mb-0 small text-info fw-semibold">
-                                        {stats.onLeavePercentage}%
-                                    </p>
-                                </div>
-                                <div className="bg-info bg-opacity-10 p-3 rounded">
-                                    <i className="bi bi-file-earmark-text-fill text-info fs-4"></i>
-                                </div>
+                        <div className="kpi-card-body">
+                            <div>
+                                <h3 className="kpi-card-value">{stats.absent}</h3>
+                                <p className="kpi-card-label">Tidak Hadir ({stats.absentPercentage}%)</p>
                             </div>
+                            <span className="kpi-card-icon" aria-hidden="true">
+                                <i className="bi bi-x-circle-fill"></i>
+                            </span>
                         </div>
-                    </div>
+                    </button>
                 </div>
             </div>
 
             {/* Filters */}
             <div className="card border-0 shadow-sm mb-4">
                 <div className="card-body">
-                    <div className="d-flex justify-content-between align-items-center mb-3">
-                        <h5 className="card-title mb-0">
-                            <i className="bi bi-funnel me-2"></i>
+                    <div className="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
+                        <h5 className="card-title mb-0 fs-6 fw-bold">
+                            <i className="bi bi-funnel text-primary me-2" aria-hidden="true"></i>
                             Filter Data
                         </h5>
-                        <div className="d-flex gap-2">
+                        <div className="d-flex flex-wrap gap-2">
                             <OverlayTrigger
                                 placement="top"
                                 overlay={
@@ -610,7 +696,8 @@ const AdminAttendance = () => {
                                 }
                             >
                                 <button
-                                    className="btn btn-sm btn-outline-primary"
+                                    type="button"
+                                    className={`btn btn-sm ${activeQuickDate === "today" ? "btn-primary" : "btn-outline-primary"}`}
                                     onClick={() => handleQuickDate("today")}
                                 >
                                     <i className="bi bi-calendar-day me-1"></i>
@@ -627,7 +714,8 @@ const AdminAttendance = () => {
                                 }
                             >
                                 <button
-                                    className="btn btn-sm btn-outline-primary"
+                                    type="button"
+                                    className={`btn btn-sm ${activeQuickDate === "thisWeek" ? "btn-primary" : "btn-outline-primary"}`}
                                     onClick={() => handleQuickDate("thisWeek")}
                                 >
                                     <i className="bi bi-calendar-week me-1"></i>
@@ -641,7 +729,8 @@ const AdminAttendance = () => {
                                 }
                             >
                                 <button
-                                    className="btn btn-sm btn-outline-primary"
+                                    type="button"
+                                    className={`btn btn-sm ${activeQuickDate === "thisMonth" ? "btn-primary" : "btn-outline-primary"}`}
                                     onClick={() => handleQuickDate("thisMonth")}
                                 >
                                     <i className="bi bi-calendar-month me-1"></i>
@@ -655,7 +744,8 @@ const AdminAttendance = () => {
                                 }
                             >
                                 <button
-                                    className="btn btn-sm btn-outline-primary"
+                                    type="button"
+                                    className={`btn btn-sm ${activeQuickDate === "thisYear" ? "btn-primary" : "btn-outline-primary"}`}
                                     onClick={() => handleQuickDate("thisYear")}
                                 >
                                     <i className="bi bi-calendar-range me-1"></i>
@@ -679,15 +769,15 @@ const AdminAttendance = () => {
                         externalDivisions={divisions}
                     />
 
-                    <div className="row g-3 align-items-end mt-2">
-                        <div className="col-md-3">
-                            <label className="form-label small fw-semibold">
+                    <div className="row g-2 g-md-3 align-items-end mt-2">
+                        <div className="col-6 col-md-3">
+                            <label className="form-label small fw-semibold mb-1">
                                 Tanggal Mulai
                                 <span className="text-danger">*</span>
                             </label>
                             <input
                                 type="date"
-                                className="form-control"
+                                className="form-control form-control-sm"
                                 value={filters.start_date}
                                 onChange={(e) =>
                                     handleFilterChange(
@@ -697,14 +787,14 @@ const AdminAttendance = () => {
                                 }
                             />
                         </div>
-                        <div className="col-md-3">
-                            <label className="form-label small fw-semibold">
+                        <div className="col-6 col-md-3">
+                            <label className="form-label small fw-semibold mb-1">
                                 Tanggal Akhir
                                 <span className="text-danger">*</span>
                             </label>
                             <input
                                 type="date"
-                                className="form-control"
+                                className="form-control form-control-sm"
                                 value={filters.end_date}
                                 onChange={(e) =>
                                     handleFilterChange(
@@ -715,12 +805,12 @@ const AdminAttendance = () => {
                                 min={filters.start_date}
                             />
                         </div>
-                        <div className="col-md-2">
-                            <label className="form-label small fw-semibold">
+                        <div className="col-6 col-md-2">
+                            <label className="form-label small fw-semibold mb-1">
                                 Status Kehadiran
                             </label>
                             <select
-                                className="form-select"
+                                className="form-select form-select-sm"
                                 value={filters.status}
                                 onChange={(e) =>
                                     handleFilterChange("status", e.target.value)
@@ -734,12 +824,12 @@ const AdminAttendance = () => {
                                 <option value="sick">Sakit</option>
                             </select>
                         </div>
-                        <div className="col-md-2">
-                            <label className="form-label small fw-semibold">
+                        <div className="col-6 col-md-2">
+                            <label className="form-label small fw-semibold mb-1">
                                 Tipe Kerja
                             </label>
                             <select
-                                className="form-select"
+                                className="form-select form-select-sm"
                                 value={filters.work_type}
                                 onChange={(e) =>
                                     handleFilterChange(
@@ -753,15 +843,13 @@ const AdminAttendance = () => {
                                 <option value="offsite">Offsite</option>
                             </select>
                         </div>
-                        <div className="col-md-2">
-                            <label className="form-label small fw-semibold">
-                                &nbsp;
-                            </label>
+                        <div className="col-12 col-md-2">
                             <button
-                                className="btn btn-outline-danger w-100"
+                                type="button"
+                                className="btn btn-sm btn-outline-danger w-100"
                                 onClick={handleResetFilters}
                             >
-                                <i className="bi bi-arrow-clockwise me-1"></i>
+                                <i className="bi bi-arrow-counterclockwise" aria-hidden="true"></i>
                                 Reset
                             </button>
                         </div>
@@ -769,26 +857,22 @@ const AdminAttendance = () => {
                 </div>
             </div>
 
-            {/* Content - Table View */}
+            {/* Content - Table View (Desktop Zebra Table + Mobile Card List) */}
             {viewMode === "table" && (
-                <div className="card border-0 shadow-sm">
+                <div className="card border-0 shadow-sm mb-3">
                     <div className="card-body p-0">
-                        <div className="table-responsive">
+                        <div className="table-responsive d-none d-md-block">
                             <table className="table table-hover align-middle mb-0">
-                                <thead className="table-light">
+                                <thead>
                                     <tr>
-                                        <th style={{ width: "50px" }}>
-                                            Avatar
-                                        </th>
-                                        <th>Nama</th>
+                                        <th>Karyawan</th>
                                         <th>Divisi</th>
                                         <th>Tanggal</th>
-                                        <th>Check In</th>
-                                        <th>Check Out</th>
+                                        <th>Waktu</th>
                                         <th>Status</th>
                                         <th>Keterangan Check-in</th>
                                         <th>Keterangan Check-out</th>
-                                        <th style={{ width: "100px" }}>Aksi</th>
+                                        <th className="text-center" style={{ width: "96px" }}>Aksi</th>
                                     </tr>
                                 </thead>
                                 <tbody>
@@ -797,42 +881,37 @@ const AdminAttendance = () => {
                                             const statusBadge = getStatusBadge(
                                                 attendance.status,
                                             );
-                                            const workTypeBadge =
-                                                getWorkTypeBadge(
-                                                    attendance.work_type,
-                                                );
 
                                             return (
                                                 <tr key={attendance.id}>
                                                     <td>
-                                                        <img
-                                                            src={getAvatarUrl(
-                                                                attendance.user,
-                                                            )}
-                                                            alt={
-                                                                attendance.user
-                                                                    ?.name
-                                                            }
-                                                            className="rounded-circle"
-                                                            style={{
-                                                                width: "40px",
-                                                                height: "40px",
-                                                                objectFit:
-                                                                    "cover",
-                                                            }}
-                                                        />
-                                                    </td>
-                                                    <td>
-                                                        <div>
-                                                            <div className="fw-semibold">
-                                                                {
-                                                                    attendance
-                                                                        .user
+                                                        <div className="d-flex align-items-center gap-2">
+                                                            <img
+                                                                src={getAvatarUrl(
+                                                                    attendance.user,
+                                                                )}
+                                                                alt={
+                                                                    attendance.user
                                                                         ?.name
                                                                 }
-                                                            </div>
-                                                            {attendance.user
-                                                                ?.nip && (
+                                                                className="rounded-circle flex-shrink-0"
+                                                                style={{
+                                                                    width: "36px",
+                                                                    height: "36px",
+                                                                    objectFit:
+                                                                        "cover",
+                                                                }}
+                                                            />
+                                                            <div>
+                                                                <div className="fw-semibold">
+                                                                    {
+                                                                        attendance
+                                                                            .user
+                                                                            ?.name
+                                                                    }
+                                                                </div>
+                                                                {attendance.user
+                                                                    ?.nip && (
                                                                     <small className="text-muted">
                                                                         NIP:{" "}
                                                                         {
@@ -842,6 +921,7 @@ const AdminAttendance = () => {
                                                                         }
                                                                     </small>
                                                                 )}
+                                                            </div>
                                                         </div>
                                                     </td>
                                                     <td>
@@ -851,52 +931,38 @@ const AdminAttendance = () => {
                                                                 ?.name || "-"}
                                                         </span>
                                                     </td>
-                                                    <td>
-                                                        <div className="text-nowrap">
-                                                            {formatDate(
-                                                                attendance.date,
-                                                            )}
-                                                        </div>
+                                                    <td className="text-nowrap">
+                                                        {formatDate(
+                                                            attendance.date,
+                                                        )}
                                                     </td>
-                                                    <td>
-                                                        <div>
-                                                            <div>
+                                                    <td className="text-nowrap">
+                                                        <div className="d-flex align-items-center mb-1">
+                                                            <i className="bi bi-box-arrow-in-right text-success me-2" aria-hidden="true"></i>
+                                                            <span className="fw-semibold">
                                                                 {formatTime(
                                                                     attendance.check_in_time,
                                                                 )}
-                                                            </div>
-                                                            {attendance.check_in_photo && (
-                                                                <small className="text-muted">
-                                                                    <i className="bi bi-camera me-1"></i>
-                                                                    Ada foto
-                                                                </small>
-                                                            )}
+                                                            </span>
+                                                        </div>
+                                                        <div className="d-flex align-items-center">
+                                                            <i className="bi bi-box-arrow-right text-danger me-2" aria-hidden="true"></i>
+                                                            <span className="fw-semibold">
+                                                                {formatTime(
+                                                                    attendance.check_out_time,
+                                                                )}
+                                                            </span>
                                                         </div>
                                                     </td>
                                                     <td>
-                                                        <div>
-                                                            {formatTime(
-                                                                attendance.check_out_time,
-                                                            )}
-                                                        </div>
-                                                    </td>
-                                                    <td>
-                                                        <div className="d-flex flex-column gap-1 align-items-start">
-                                                            <Badge
-                                                                bg={statusBadge.bg}
-                                                            >
-                                                                <i
-                                                                    className={`bi bi-${statusBadge.icon} me-1`}
-                                                                ></i>
-                                                                {statusBadge.text}
-                                                            </Badge>
-                                                            {attendance.status !== 'absent' && attendance.status !== 'leave' && attendance.status !== 'sick' && attendance.work_type && (
-                                                                <Badge bg={workTypeBadge.bg} text={workTypeBadge.bg === 'warning' ? 'dark' : 'white'}>
-                                                                    <i className={`bi bi-${workTypeBadge.icon} me-1`}></i>
-                                                                    {workTypeBadge.text}
-                                                                </Badge>
-                                                            )}
-                                                        </div>
+                                                        <Badge
+                                                            bg={statusBadge.bg}
+                                                        >
+                                                            <i
+                                                                className={`bi bi-${statusBadge.icon} me-1`}
+                                                            ></i>
+                                                            {statusBadge.text}
+                                                        </Badge>
                                                     </td>
                                                     {/* Keterangan Check-in */}
                                                     <td>
@@ -978,7 +1044,7 @@ const AdminAttendance = () => {
                                     ) : (
                                         <tr>
                                             <td
-                                                colSpan="10"
+                                                colSpan="8"
                                                 className="text-center py-5"
                                             >
                                                 <div className="text-muted">
@@ -997,6 +1063,89 @@ const AdminAttendance = () => {
                                     )}
                                 </tbody>
                             </table>
+                        </div>
+
+                        {/* Mobile Card List (Zero Horizontal Scroll on Phone) */}
+                        <div className="attendance-mobile-list d-md-none">
+                            {attendances.length > 0 ? (
+                                attendances.map((attendance) => {
+                                    const statusBadge = getStatusBadge(
+                                        attendance.status,
+                                    );
+                                    return (
+                                        <div
+                                            key={attendance.id}
+                                            className="attendance-mobile-card"
+                                        >
+                                            <div className="d-flex justify-content-between align-items-start gap-2 mb-2">
+                                                <div className="d-flex align-items-center gap-2 min-w-0">
+                                                    <img
+                                                        src={getAvatarUrl(
+                                                            attendance.user,
+                                                        )}
+                                                        alt={attendance.user?.name}
+                                                        className="rounded-circle flex-shrink-0"
+                                                        style={{
+                                                            width: "36px",
+                                                            height: "36px",
+                                                            objectFit: "cover",
+                                                        }}
+                                                    />
+                                                    <div className="min-w-0">
+                                                        <div className="fw-semibold text-truncate">
+                                                            {attendance.user?.name}
+                                                        </div>
+                                                        <small className="text-muted">
+                                                            {attendance.user?.division?.name || "-"} ·{" "}
+                                                            {formatDate(attendance.date)}
+                                                        </small>
+                                                    </div>
+                                                </div>
+                                                <Badge bg={statusBadge.bg}>
+                                                    <i className={`bi bi-${statusBadge.icon} me-1`}></i>
+                                                    {statusBadge.text}
+                                                </Badge>
+                                            </div>
+                                            <div className="row g-2 mb-2 small">
+                                                <div className="col-6">
+                                                    <span className="text-muted d-block">Masuk</span>
+                                                    <strong className="me-1">
+                                                        {formatTime(attendance.check_in_time)}
+                                                    </strong>
+                                                    {attendance.check_in_time && (
+                                                        <span className={`badge bg-${attendance.work_type === "onsite" ? "primary" : "warning"}`}>
+                                                            {attendance.work_type === "onsite" ? "ONSITE" : "OFFSITE"}
+                                                        </span>
+                                                    )}
+                                                </div>
+                                                <div className="col-6">
+                                                    <span className="text-muted d-block">Pulang</span>
+                                                    <strong>
+                                                        {formatTime(attendance.check_out_time)}
+                                                    </strong>
+                                                </div>
+                                            </div>
+                                            <div className="d-flex justify-content-end">
+                                                <button
+                                                    type="button"
+                                                    className="btn btn-sm btn-outline-primary"
+                                                    onClick={() =>
+                                                        handleViewDetail(attendance)
+                                                    }
+                                                >
+                                                    <i className="bi bi-eye me-1"></i>
+                                                    Detail
+                                                </button>
+                                            </div>
+                                        </div>
+                                    );
+                                })
+                            ) : (
+                                <div className="text-center py-5 px-3 text-muted">
+                                    <i className="bi bi-inbox fs-1 d-block mb-2"></i>
+                                    <p className="mb-0">Tidak ada data presensi</p>
+                                </div>
+                            )}
                         </div>
                     </div>
                 </div>
@@ -1145,13 +1294,6 @@ const AdminAttendance = () => {
                 attendance={selectedAttendance}
                 showUserInfo={true}
             />
-
-            <style>{`
-                .hover-lift:hover {
-                    transform: translateY(-5px);
-                    box-shadow: 0 0.5rem 1rem rgba(0, 0, 0, 0.15) !important;
-                }
-            `}</style>
         </div>
     );
 };

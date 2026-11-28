@@ -1,26 +1,93 @@
-import React, { useState, useEffect } from "react";
-import {
-    Nav,
-    Form,
-    InputGroup,
-    Collapse,
-    Modal,
-    Button,
-} from "react-bootstrap";
-import { NavLink } from "react-router-dom";
+import React, { useState, useEffect, useMemo } from "react";
+import { Nav, Collapse, Button } from "react-bootstrap";
+import ConfirmModal from "../../common/ConfirmModal";
+import { NavLink, useLocation } from "react-router-dom";
 import { logout } from "../../../services/authService";
-import logo from "../../../assets/images/logo.png";
-import logoutIllustration from "../../../assets/images/logout.png";
+import { clearStorage } from "../../../utils/storageHelper";
+import logoWhite from "../../../assets/images/logo-w.png";
+
+/**
+ * AdminSideNav — Zero-Scroll Smart Auto-Active Accordion Navigation.
+ * - Utama (Dashboard): direct 1-click top anchor.
+ * - 3 distinct domains right beneath Utama:
+ *     1. Monitoring (Presensi, Logbook, Pengajuan Izin, Kalender Kerja)
+ *     2. Organisasi (Pengguna, Divisi, Laporan)
+ *     3. Pengaturan (Lokasi Kantor, Hari Libur, Pengaturan Sistem, Backup Database)
+ * - Single-open accordion automatically syncs to the active route via useLocation,
+ *   keeping the entire sidebar comfortably visible (~496px) with zero scrolling.
+ */
+const NAV_GROUPS = [
+    {
+        id: "monitoring",
+        label: "Monitoring",
+        icon: "bi-activity",
+        items: [
+            { to: "/admin/attendance", icon: "bi-calendar-check", text: "Presensi" },
+            { to: "/admin/logbook", icon: "bi-journal-text", text: "Logbook" },
+            { to: "/admin/leave", icon: "bi-calendar-x", text: "Pengajuan Izin" },
+            { to: "/admin/work-calendar", icon: "bi-calendar-week", text: "Kalender Kerja" },
+        ],
+    },
+    {
+        id: "organization",
+        label: "Organisasi",
+        icon: "bi-building",
+        items: [
+            { to: "/admin/users", icon: "bi-people", text: "Pengguna" },
+            { to: "/admin/divisions", icon: "bi-diagram-3", text: "Divisi" },
+            { to: "/admin/reports", icon: "bi-file-earmark-bar-graph", text: "Laporan" },
+        ],
+    },
+    {
+        id: "settings",
+        label: "Pengaturan",
+        icon: "bi-sliders",
+        items: [
+            { to: "/admin/office-locations", icon: "bi-geo-alt", text: "Lokasi Kantor" },
+            { to: "/admin/holidays", icon: "bi-calendar-heart", text: "Hari Libur" },
+            { to: "/admin/system-settings", icon: "bi-gear", text: "Pengaturan Sistem" },
+            { to: "/admin/database-backup", icon: "bi-database-down", text: "Backup Database" },
+        ],
+    },
+];
+
+const findGroupForPath = (pathname) => {
+    for (const group of NAV_GROUPS) {
+        if (group.items.some((item) => pathname.startsWith(item.to))) {
+            return group.id;
+        }
+    }
+    return null;
+};
 
 const AdminSideNav = ({ isOpen, onClose }) => {
-    const [openManagement, setOpenManagement] = useState(false);
-    const [openMonitoring, setOpenMonitoring] = useState(false);
-    const [openReports, setOpenReports] = useState(false);
-    const [isMinimized, setIsMinimized] = useState(false);
-    const [show, setShow] = useState(false);
+    const { pathname } = useLocation();
+    const activeGroupId = useMemo(() => {
+        for (const group of NAV_GROUPS) {
+            if (group.items.some((item) => pathname.startsWith(item.to))) {
+                return group.id;
+            }
+        }
+        return null;
+    }, [pathname]);
 
-    const handleClose = () => setShow(false);
-    const handleShow = () => setShow(true);
+    const [openGroup, setOpenGroup] = useState(() => findGroupForPath(pathname));
+    const [isMinimized, setIsMinimized] = useState(false);
+    const [showLogout, setShowLogout] = useState(false);
+
+    // Sync expanded accordion strictly to active group (closed on Dashboard & Profile)
+    useEffect(() => {
+        setOpenGroup(activeGroupId);
+    }, [activeGroupId]);
+
+    useEffect(() => {
+        if (!isOpen) return;
+        const handleKeyDown = (e) => {
+            if (e.key === "Escape") onClose();
+        };
+        window.addEventListener("keydown", handleKeyDown);
+        return () => window.removeEventListener("keydown", handleKeyDown);
+    }, [isOpen, onClose]);
 
     const handleLogout = async () => {
         try {
@@ -28,376 +95,202 @@ const AdminSideNav = ({ isOpen, onClose }) => {
             window.location.href = "/login";
         } catch (error) {
             console.error("Logout failed:", error);
+            clearStorage();
+            window.location.href = "/login";
         }
     };
 
-    const toggleMinimize = () => {
-        setIsMinimized(!isMinimized);
-        if (!isMinimized) {
-            setOpenManagement(false);
-            setOpenMonitoring(false);
-            setOpenReports(false);
-        }
-    };
-
-    // Close sidebar when clicking outside on mobile
-    useEffect(() => {
-        const handleClickOutside = (e) => {
-            if (isOpen && window.innerWidth < 768) {
-                const sidebar = document.getElementById("sidebarMenu");
-                if (sidebar && !sidebar.contains(e.target)) {
-                    onClose();
-                }
-            }
-        };
-
-        document.addEventListener("mousedown", handleClickOutside);
-        return () =>
-            document.removeEventListener("mousedown", handleClickOutside);
-    }, [isOpen, onClose]);
-
-    // Close sidebar on navigation for mobile
     const handleNavClick = () => {
-        if (window.innerWidth < 768) {
-            onClose();
+        if (isOpen) onClose();
+    };
+
+    const handleGroupClick = (groupId) => {
+        if (isMinimized) {
+            setIsMinimized(false);
+            setOpenGroup(groupId);
+            return;
         }
+        setOpenGroup((prev) => (prev === groupId ? null : groupId));
     };
 
     return (
         <>
-            {/* Overlay for mobile */}
             {isOpen && (
                 <div
-                    className="sidebar-overlay d-lg-none"
+                    className="portal-sidebar-overlay d-lg-none"
                     onClick={onClose}
-                    style={{
-                        position: "fixed",
-                        top: 0,
-                        left: 0,
-                        width: "100%",
-                        height: "100%",
-                        backgroundColor: "rgba(0, 0, 0, 0.5)",
-                        zIndex: 1040,
-                    }}
+                    aria-hidden="true"
                 />
             )}
 
             <nav
                 id="sidebarMenu"
-                className={`col-md-3 col-lg-2 sticky-top bg-white shadow-end sidebar sidebar-admin ${
+                aria-label="Navigasi Admin"
+                className={`portal-sidebar sidebar ${
                     isMinimized ? "minimized" : ""
                 } ${isOpen ? "show" : ""}`}
-                style={{
-                    position: window.innerWidth < 768 ? "fixed" : "sticky",
-                    left: isOpen || window.innerWidth >= 768 ? 0 : "-100%",
-                    top: 0,
-                    height: "100vh",
-                    zIndex: 1050,
-                    transition: "left 0.3s ease-in-out",
-                }}
             >
-                <div className="position-sticky">
-                    <div
-                        className="d-flex align-items-center top-logo px-3"
-                        style={{
-                            justifyContent: isMinimized
-                                ? "center"
-                                : "space-between",
-                        }}
-                    >
-                        {!isMinimized && (
-                            <img src={logo} alt="Logo" height="32" />
-                        )}
-                        {!isMinimized && (
-                            <div className="d-flex align-items-center">
-                                <i
-                                    className="bi bi-x-lg text-grey cursor-pointer d-lg-none me-3"
-                                    onClick={onClose}
-                                    style={{ fontSize: "1.2rem" }}
-                                ></i>
-                                <i
-                                    className="bi bi-caret-left-square text-grey cursor-pointer d-none d-lg-block"
-                                    onClick={toggleMinimize}
-                                ></i>
-                            </div>
-                        )}
-                        {isMinimized && (
+                <div className="top-logo">
+                    {!isMinimized && (
+                        <img
+                            src={logoWhite}
+                            alt="Logo"
+                            height="32"
+                            style={{ objectFit: "contain" }}
+                        />
+                    )}
+
+                    <div className="d-flex align-items-center gap-1">
+                        <Button
+                            type="button"
+                            variant="link"
+                            className="portal-sidebar-toggle-btn d-lg-none"
+                            onClick={onClose}
+                            aria-label="Tutup menu navigasi"
+                        >
+                            <i className="bi bi-x-lg" aria-hidden="true"></i>
+                        </Button>
+                        <Button
+                            type="button"
+                            variant="link"
+                            className="portal-sidebar-toggle-btn d-none d-lg-inline-flex"
+                            onClick={() => setIsMinimized((prev) => !prev)}
+                            aria-label={
+                                isMinimized
+                                    ? "Perlebar sidebar"
+                                    : "Perkecil sidebar"
+                            }
+                            aria-expanded={!isMinimized}
+                        >
                             <i
-                                className="bi bi-caret-right-square text-grey cursor-pointer d-none d-lg-block"
-                                onClick={toggleMinimize}
+                                className={`bi ${
+                                    isMinimized
+                                        ? "bi-layout-sidebar-inset"
+                                        : "bi-layout-sidebar-inset-reverse"
+                                }`}
+                                aria-hidden="true"
                             ></i>
-                        )}
+                        </Button>
+                    </div>
+                </div>
+
+                <Nav className="nav-container flex-column flex-nowrap">
+                    <div className="menu-box">
+                        <p className="sidebar-section-label">Utama</p>
+                        <Nav.Link
+                            as={NavLink}
+                            to="/admin/dashboard"
+                            title="Dashboard"
+                            aria-label="Dashboard"
+                            onClick={handleNavClick}
+                        >
+                            <i className="bi bi-house" aria-hidden="true"></i>
+                            <span>Dashboard</span>
+                        </Nav.Link>
+
+                        <p className="sidebar-section-label">Menu Admin</p>
+                        {NAV_GROUPS.map((group) => {
+                            const isExpanded = !isMinimized && openGroup === group.id;
+                            const hasActiveChild = activeGroupId === group.id;
+                            return (
+                                <React.Fragment key={group.id}>
+                                    <button
+                                        type="button"
+                                        className={`nav-link drop-menu justify-content-between ${
+                                            isExpanded ? "active-border" : ""
+                                        } ${
+                                            hasActiveChild && !isExpanded
+                                                ? "has-active-child"
+                                                : ""
+                                        }`}
+                                        aria-expanded={isExpanded}
+                                        title={group.label}
+                                        aria-label={group.label}
+                                        onClick={() => handleGroupClick(group.id)}
+                                    >
+                                        <div className="d-flex align-items-center gap-2 min-w-0 flex-grow-1">
+                                            <i
+                                                className={`bi ${group.icon}`}
+                                                aria-hidden="true"
+                                            ></i>
+                                            <span>{group.label}</span>
+                                        </div>
+                                        <i
+                                            className={`chrevon bi ${
+                                                isExpanded
+                                                    ? "bi-chevron-up"
+                                                    : "bi-chevron-down"
+                                            }`}
+                                            aria-hidden="true"
+                                        ></i>
+                                    </button>
+                                    <Collapse className="submenu" in={isExpanded}>
+                                        <div>
+                                            {group.items.map((item) => (
+                                                <Nav.Link
+                                                    key={item.to}
+                                                    as={NavLink}
+                                                    to={item.to}
+                                                    title={item.text}
+                                                    onClick={handleNavClick}
+                                                >
+                                                    <i
+                                                        className={`bi ${item.icon}`}
+                                                        aria-hidden="true"
+                                                    ></i>
+                                                    <span>{item.text}</span>
+                                                </Nav.Link>
+                                            ))}
+                                        </div>
+                                    </Collapse>
+                                </React.Fragment>
+                            );
+                        })}
                     </div>
 
-                    <Nav className="nav-container flex-column px-3">
-                        <div className="menu-box">
-                            {/* Home */}
-                            <Nav.Link
-                                as={NavLink}
-                                to="/admin/dashboard"
-                                className="rounded rounded-35"
-                                onClick={handleNavClick}
-                            >
-                                <i className="bi bi-house me-2"></i>
-                                <span className="text-truncate">Home</span>
-                            </Nav.Link>
+                    <div className="setting-box">
+                        <Nav.Link
+                            as={NavLink}
+                            to="/admin/profile"
+                            title="Profil"
+                            aria-label="Profil"
+                            onClick={handleNavClick}
+                        >
+                            <i
+                                className="bi bi-person-circle"
+                                aria-hidden="true"
+                            ></i>
+                            <span>Profil</span>
+                        </Nav.Link>
 
-                            {/* Management Dropdown */}
-                            <Nav.Link
-                                className={`drop-menu rounded rounded-35 d-flex justify-content-between align-items-center ${
-                                    openManagement ? `active-border` : ``
-                                }`}
-                                onClick={() => {
-                                    if (isMinimized) {
-                                        toggleMinimize();
-                                        setOpenManagement(!openManagement);
-                                    } else {
-                                        setOpenManagement(!openManagement);
-                                    }
-                                }}
-                            >
-                                <div
-                                    className={`w-100 d-flex align-items-center ${
-                                        isMinimized
-                                            ? `justify-content-center`
-                                            : `justify-content-start`
-                                    }`}
-                                >
-                                    <i className="bi bi-people me-2"></i>
-                                    <span className="text-truncate">
-                                        Management
-                                    </span>
-                                </div>
-                                {openManagement ? (
-                                    <i className="chrevon bi bi-chevron-up"></i>
-                                ) : (
-                                    <i className="chrevon bi bi-chevron-down"></i>
-                                )}
-                            </Nav.Link>
-                            <Collapse className="submenu" in={openManagement}>
-                                <div>
-                                    <Nav.Link
-                                        as={NavLink}
-                                        to="/admin/users"
-                                        className="rounded rounded-35"
-                                        onClick={handleNavClick}
-                                    >
-                                        Users
-                                    </Nav.Link>
-                                    <Nav.Link
-                                        as={NavLink}
-                                        to="/admin/divisions"
-                                        className="rounded rounded-35"
-                                        onClick={handleNavClick}
-                                    >
-                                        Divisions
-                                    </Nav.Link>
-                                    <Nav.Link
-                                        as={NavLink}
-                                        to="/admin/office-locations"
-                                        className="rounded rounded-35"
-                                        onClick={handleNavClick}
-                                    >
-                                        Lokasi Kantor
-                                    </Nav.Link>
-                                    <Nav.Link
-                                        as={NavLink}
-                                        to="/admin/holidays"
-                                        className="rounded rounded-35"
-                                        onClick={handleNavClick}
-                                    >
-                                        Hari Libur
-                                    </Nav.Link>
-                                </div>
-                            </Collapse>
-
-                            {/* Monitoring Dropdown */}
-                            <Nav.Link
-                                className={`drop-menu rounded rounded-35 d-flex justify-content-between align-items-center ${
-                                    openMonitoring ? `active-border` : ``
-                                }`}
-                                onClick={() => {
-                                    if (isMinimized) {
-                                        toggleMinimize();
-                                        setOpenMonitoring(!openMonitoring);
-                                    } else {
-                                        setOpenMonitoring(!openMonitoring);
-                                    }
-                                }}
-                            >
-                                <div
-                                    className={`w-100 d-flex align-items-center ${
-                                        isMinimized
-                                            ? `justify-content-center`
-                                            : `justify-content-start`
-                                    }`}
-                                >
-                                    <i className="bi bi-calendar-check me-2"></i>
-                                    <span className="text-truncate">
-                                        Monitoring
-                                    </span>
-                                </div>
-                                {openMonitoring ? (
-                                    <i className="chrevon bi bi-chevron-up"></i>
-                                ) : (
-                                    <i className="chrevon bi bi-chevron-down"></i>
-                                )}
-                            </Nav.Link>
-                            <Collapse className="submenu" in={openMonitoring}>
-                                <div>
-                                    <Nav.Link
-                                        as={NavLink}
-                                        to="/admin/attendance"
-                                        className="rounded rounded-35"
-                                        onClick={handleNavClick}
-                                    >
-                                        Attendance
-                                    </Nav.Link>
-                                    <Nav.Link
-                                        as={NavLink}
-                                        to="/admin/logbook"
-                                        className="rounded rounded-35"
-                                        onClick={handleNavClick}
-                                    >
-                                        Logbook
-                                    </Nav.Link>
-                                    <Nav.Link
-                                        as={NavLink}
-                                        to="/admin/leave"
-                                        className="rounded rounded-35"
-                                        onClick={handleNavClick}
-                                    >
-                                        Leave Requests
-                                    </Nav.Link>
-                                    <Nav.Link
-                                        as={NavLink}
-                                        to="/admin/work-calendar"
-                                        className="rounded rounded-35"
-                                        onClick={handleNavClick}
-                                    >
-                                        Work Calendar
-                                    </Nav.Link>
-                                </div>
-                            </Collapse>
-
-                            {/* Reports & Export Dropdown */}
-                            <Nav.Link
-                                className={`drop-menu rounded rounded-35 d-flex justify-content-between align-items-center ${
-                                    openReports ? `active-border` : ``
-                                }`}
-                                onClick={() => {
-                                    if (isMinimized) {
-                                        toggleMinimize();
-                                        setOpenReports(!openReports);
-                                    } else {
-                                        setOpenReports(!openReports);
-                                    }
-                                }}
-                            >
-                                <div
-                                    className={`w-100 d-flex align-items-center ${
-                                        isMinimized
-                                            ? `justify-content-center`
-                                            : `justify-content-start`
-                                    }`}
-                                >
-                                    <i className="bi bi-file-earmark-text me-2"></i>
-                                    <span className="text-truncate">
-                                        Reports & Export
-                                    </span>
-                                </div>
-                                {openReports ? (
-                                    <i className="chrevon bi bi-chevron-up"></i>
-                                ) : (
-                                    <i className="chrevon bi bi-chevron-down"></i>
-                                )}
-                            </Nav.Link>
-                            <Collapse className="submenu" in={openReports}>
-                                <div>
-                                    <Nav.Link
-                                        as={NavLink}
-                                        to="/admin/reports"
-                                        className="rounded rounded-35"
-                                        onClick={handleNavClick}
-                                    >
-                                        All Reports
-                                    </Nav.Link>
-                                </div>
-                            </Collapse>
-
-                            {/* System Settings - Standalone Menu */}
-                            <Nav.Link
-                                as={NavLink}
-                                to="/admin/system-settings"
-                                className="rounded rounded-35"
-                                onClick={handleNavClick}
-                            >
-                                <i className="bi bi-gear-fill me-2"></i>
-                                <span className="text-truncate">
-                                    System Settings
-                                </span>
-                            </Nav.Link>
-                        </div>
-
-                        {/* Profile & Logout Section */}
-                        <div className="setting-box">
-                            <Nav.Link
-                                as={NavLink}
-                                to="/admin/profile"
-                                className="rounded rounded-35"
-                                onClick={handleNavClick}
-                            >
-                                <i className="bi bi-person-circle me-2"></i>
-                                <span className="text-truncate">Profile</span>
-                            </Nav.Link>
-
-                            <Nav.Link
-                                className="rounded rounded-35"
-                                onClick={handleShow}
-                                style={{ cursor: "pointer" }}
-                            >
-                                <i className="bi bi-box-arrow-right me-2 text-danger"></i>
-                                <span className="text-truncate">Logout</span>
-                            </Nav.Link>
-                        </div>
-                    </Nav>
-                </div>
+                        <button
+                            type="button"
+                            className="nav-link nav-logout"
+                            title="Keluar"
+                            aria-label="Keluar"
+                            onClick={() => setShowLogout(true)}
+                        >
+                            <i
+                                className="bi bi-box-arrow-right"
+                                aria-hidden="true"
+                            ></i>
+                            <span>Keluar</span>
+                        </button>
+                    </div>
+                </Nav>
             </nav>
 
-            {/* Logout Modal */}
-            <Modal show={show} onHide={handleClose} centered>
-                <Modal.Header closeButton>
-                    <Modal.Title>
-                        <i className="bi bi-box-arrow-right me-2"></i>
-                        Konfirmasi Logout
-                    </Modal.Title>
-                </Modal.Header>
-                <Modal.Body className="p-4 d-flex flex-column items-center">
-                    <h4 className="mb-4 fw-bold text-dark">
-                        Time to <span className="text-red">logout</span>?
-                    </h4>
-                    <img src={logoutIllustration} alt="" />
-                    <p className="my-3 text-muted fw-light">
-                        Confirm logout? We'll be here when you return.
-                    </p>
-                    <div className="mt-4 w-100 d-flex justify-content-center">
-                        <Button
-                            variant="outline-muted"
-                            className="py-2 px-5 mx-1 rounded-35"
-                            onClick={handleClose}
-                        >
-                            No, I'll stay
-                        </Button>
-                        <Button
-                            variant="red"
-                            className="py-2 px-5 mx-1 rounded-35"
-                            onClick={handleLogout}
-                        >
-                            Yes, I'm done
-                        </Button>
-                    </div>
-                </Modal.Body>
-            </Modal>
+            <ConfirmModal
+                show={showLogout}
+                onClose={() => setShowLogout(false)}
+                onConfirm={handleLogout}
+                title="Konfirmasi Keluar"
+                message="Anda yakin ingin keluar dari sesi Portal Admin?"
+                confirmText="Ya, Keluar"
+                confirmIcon="bi-box-arrow-right"
+                icon="bi-box-arrow-right"
+                variant="danger"
+            />
         </>
     );
 };

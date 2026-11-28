@@ -64,20 +64,39 @@ class ExportService {
         // Empty row for spacing
         worksheet.addRow([]);
 
+        const isSystemCheckout = (item) => {
+            const addr = (item.check_out_address || "").toLowerCase();
+            const notes = (item.notes || "").toLowerCase();
+            return (
+                addr.includes("force checkout") ||
+                addr.includes("auto checkout") ||
+                notes.includes("lupa checkout") ||
+                notes.includes("checkout otomatis oleh sistem")
+            );
+        };
+
+        const isForceCheckout = (item) => {
+            const addr = (item.check_out_address || "").toLowerCase();
+            const notes = (item.notes || "").toLowerCase();
+            return addr.includes("force checkout") || notes.includes("lupa checkout");
+        };
+
         // Detect work_type mix per record for the label column
         const getWorkTypeLabel = (item) => {
             const checkInType = item.check_in_time ? item.work_type : null;
-            // We infer checkout work type from checkout_offsite_reason:
-            // if checkout_offsite_reason exists the checkout was offsite, else onsite
             const hasCheckout = !!item.check_out_time;
             if (!checkInType) return "-";
-            if (!hasCheckout) return checkInType === "onsite" ? "Onsite" : "Offsite";
+            const base = checkInType === "onsite" ? "Onsite" : "Offsite";
+            if (!hasCheckout) return base;
+            if (isForceCheckout(item)) return `${base} (Tidak Check-out)`;
+            if (isSystemCheckout(item)) return `${base} (Auto Check-out)`;
 
-            // Detect mixed: checkin onsite but checkout has offsite reason => mixed
-            if (checkInType === "onsite" && item.checkout_offsite_reason) return "Onsite → Offsite";
-            // Detect mixed: checkin offsite but checkout onsite (no checkout offsite reason)
-            if (checkInType === "offsite" && !item.checkout_offsite_reason) return "Offsite → Onsite";
-            return checkInType === "onsite" ? "Onsite" : "Offsite";
+            const isCheckoutOffsite = Boolean(
+                item.checkout_offsite_reason || item.check_out_photo,
+            );
+            if (checkInType === "onsite" && isCheckoutOffsite) return "Onsite → Offsite";
+            if (checkInType === "offsite" && !isCheckoutOffsite) return "Offsite → Onsite";
+            return base;
         };
 
         // Set column widths and headers (row 5)
@@ -1125,10 +1144,22 @@ class ExportService {
 
         const getWTLabel = (a) => {
             if (!a.work_type) return "-";
-            if (!a.check_out_time) return a.work_type === "onsite" ? "Onsite" : "Offsite";
-            if (a.work_type === "onsite" && a.checkout_offsite_reason) return "Onsite \u2192 Offsite";
-            if (a.work_type === "offsite" && !a.checkout_offsite_reason) return "Offsite \u2192 Onsite";
-            return a.work_type === "onsite" ? "Onsite" : "Offsite";
+            const base = a.work_type === "onsite" ? "Onsite" : "Offsite";
+            if (!a.check_out_time) return base;
+            const addr = (a.check_out_address || "").toLowerCase();
+            const notes = (a.notes || "").toLowerCase();
+            if (addr.includes("force checkout") || notes.includes("lupa checkout")) {
+                return `${base} (Tidak Check-out)`;
+            }
+            if (addr.includes("auto checkout") || notes.includes("checkout otomatis oleh sistem")) {
+                return `${base} (Auto Check-out)`;
+            }
+            const isCheckoutOffsite = Boolean(
+                a.checkout_offsite_reason || a.check_out_photo,
+            );
+            if (a.work_type === "onsite" && isCheckoutOffsite) return "Onsite \u2192 Offsite";
+            if (a.work_type === "offsite" && !isCheckoutOffsite) return "Offsite \u2192 Onsite";
+            return base;
         };
 
         attendances.forEach((a, idx) => {

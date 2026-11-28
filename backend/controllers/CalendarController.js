@@ -1,95 +1,96 @@
 import { Op } from "sequelize";
 import models from "../models/index.js";
-import { validateDateInput, isFutureDate } from "../utils/dateHelper.js";
+import {
+    isFutureDate,
+    getTodayJakarta,
+    formatDateToString,
+} from "../utils/dateHelper.js";
 import AlphaCalculationService from "../services/AlphaCalculationService.js";
-import WorkCalendarService from "../services/WorkCalendarService.js";
 import AttendanceService from "../services/AttendanceService.js";
 
 const { Holiday, Attendance, Logbook, Leave, User, Division, AppSetting } =
     models;
 
-/**
- * CalendarController - Fully Optimized Version with AlphaCalculationService
- *
- * Best Practices Implemented:
- * - AlphaCalculationService as SINGLE SOURCE OF TRUTH for alpha calculation
- * - User join date (created_at) validation
- * - Promise.all() for parallel queries (better performance)
- * - raw: true untuk queries yang tidak perlu Sequelize instances
- * - Attributes filtering untuk minimal data transfer
- * - Proper error handling dengan descriptive messages in Bahasa Indonesia
- * - Consistent response structure untuk semua endpoints
- * - Helper methods untuk reusable logic
- *
- * @class CalendarController
- */
+const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
+
+const formatLocalYMD = (date) => {
+    const y = date.getFullYear();
+    const m = String(date.getMonth() + 1).padStart(2, "0");
+    const d = String(date.getDate()).padStart(2, "0");
+    return `${y}-${m}-${d}`;
+};
+
+const parseYMD = (str) => {
+    const [y, m, d] = String(str).slice(0, 10).split("-").map(Number);
+    return new Date(y, m - 1, d);
+};
+
+const getWorkingDaysConfig = async () => {
+    try {
+        const setting = await AppSetting.findOne({
+            where: { key: "working_days" },
+            attributes: ["value"],
+            raw: true,
+        });
+        return setting?.value ? JSON.parse(setting.value) : [1, 2, 3, 4, 5];
+    } catch (error) {
+        console.error("Error parsing working_days:", error);
+        return [1, 2, 3, 4, 5];
+    }
+};
+
+const getMonthDateRange = (year, month) => {
+    const nowJkt = getTodayJakarta();
+    const targetYear = year ? parseInt(year, 10) : nowJkt.getFullYear();
+    const targetMonth = month ? parseInt(month, 10) - 1 : nowJkt.getMonth();
+    const firstDay = new Date(targetYear, targetMonth, 1);
+    const lastDay = new Date(targetYear, targetMonth + 1, 0);
+
+    return {
+        year: targetYear,
+        month: targetMonth + 1,
+        firstDay: formatLocalYMD(firstDay),
+        lastDay: formatLocalYMD(lastDay),
+    };
+};
+
+const isMemberActiveOnDate = (member, dateStr) => {
+    const rawJoin = member?.division_assigned_at || member?.created_at;
+    if (!rawJoin) return true;
+    const joinStr = formatDateToString(new Date(rawJoin));
+    return dateStr >= joinStr;
+};
+
 class CalendarController {
-    /**
-     * Helper: Get working days configuration from AppSetting
-     * @returns {Promise<number[]>} Array of working days (0-6, where 0 = Sunday)
-     */
     static async getWorkingDaysConfig() {
-        try {
-            const setting = await AppSetting.findOne({
-                where: { key: "working_days" },
-                attributes: ["value"],
-                raw: true,
-            });
-            return setting?.value ? JSON.parse(setting.value) : [1, 2, 3, 4, 5];
-        } catch (error) {
-            console.error("Error parsing working_days:", error);
-            return [1, 2, 3, 4, 5]; // Default: Senin-Jumat
-        }
+        return getWorkingDaysConfig();
     }
 
-    /**
-     * Helper: Parse and validate month date range
-     * @param {string|number} year - Target year
-     * @param {string|number} month - Target month (1-12)
-     * @returns {Object} Date range object with year, month, firstDay, lastDay
-     */
     static getMonthDateRange(year, month) {
-        const targetYear = year ? parseInt(year) : new Date().getFullYear();
-        const targetMonth = month ? parseInt(month) - 1 : new Date().getMonth();
-        const firstDay = new Date(targetYear, targetMonth, 1);
-        const lastDay = new Date(targetYear, targetMonth + 1, 0);
-
-        // FIX: Use local date formatting to avoid timezone conversion
-        // .toISOString() converts to UTC which causes off-by-one errors in WIB (UTC+7)
-        const formatLocalDate = (date) => {
-            const y = date.getFullYear();
-            const m = String(date.getMonth() + 1).padStart(2, "0");
-            const d = String(date.getDate()).padStart(2, "0");
-            return `${y}-${m}-${d}`;
-        };
-
-        return {
-            year: targetYear,
-            month: targetMonth + 1,
-            firstDay: formatLocalDate(firstDay),
-            lastDay: formatLocalDate(lastDay),
-        };
+        return getMonthDateRange(year, month);
     }
 
     /**
      * USER ROLE: Get calendar data for current user
-     * Uses AlphaCalculationService as single source of truth
-     *
      * @route GET /api/user/calendar
-     * @access Private (User)
      */
     static async getUserCalendar(req, res) {
         try {
             const userId = req.user.id;
             const { year, month } = req.query;
 
-            // Parse date range
-            const period = CalendarController.getMonthDateRange(year, month);
+            const period = getMonthDateRange(year, month);
             const { firstDay, lastDay } = period;
 
-            // Get user info (needed for join date validation)
             const user = await User.findByPk(userId, {
-                attributes: ["id", "name", "email", "created_at", "division_id"],
+                attributes: [
+                    "id",
+                    "name",
+                    "email",
+                    "created_at",
+                    "division_id",
+                    "division_assigned_at",
+                ],
                 raw: true,
             });
 
@@ -100,23 +101,23 @@ class CalendarController {
                 });
             }
 
-            // Backfill missing absences before querying
-            await AttendanceService.ensureAttendanceRecords(
-                userId,
-                firstDay,
-                lastDay,
-            );
+            if (user.division_id) {
+                await AttendanceService.ensureAttendanceRecords(
+                    userId,
+                    firstDay,
+                    lastDay,
+                );
+            }
 
-            // Parallel queries untuk performance optimal
             const [
                 workingDays,
                 holidays,
                 attendances,
-                logbooks,
+                rawLogbooks,
                 leaves,
                 alphaStats,
             ] = await Promise.all([
-                CalendarController.getWorkingDaysConfig(),
+                getWorkingDaysConfig(),
                 Holiday.findAll({
                     where: {
                         date: { [Op.between]: [firstDay, lastDay] },
@@ -155,12 +156,15 @@ class CalendarController {
                     where: {
                         user_id: userId,
                         date: { [Op.between]: [firstDay, lastDay] },
+                        status: { [Op.ne]: "not_filled" },
                     },
                     attributes: [
                         "id",
                         "date",
                         "activity",
                         "description",
+                        "status",
+                        "review_notes",
                         "created_at",
                     ],
                     order: [["date", "ASC"]],
@@ -169,25 +173,9 @@ class CalendarController {
                 Leave.findAll({
                     where: {
                         user_id: userId,
-                        status: "approved", // Only show approved leaves
-                        [Op.or]: [
-                            {
-                                start_date: {
-                                    [Op.between]: [firstDay, lastDay],
-                                },
-                            },
-                            {
-                                end_date: {
-                                    [Op.between]: [firstDay, lastDay],
-                                },
-                            },
-                            {
-                                [Op.and]: [
-                                    { start_date: { [Op.lte]: firstDay } },
-                                    { end_date: { [Op.gte]: lastDay } },
-                                ],
-                            },
-                        ],
+                        status: { [Op.in]: ["approved", "pending"] },
+                        start_date: { [Op.lte]: lastDay },
+                        end_date: { [Op.gte]: firstDay },
                     },
                     attributes: [
                         "id",
@@ -202,7 +190,6 @@ class CalendarController {
                     order: [["start_date", "ASC"]],
                     raw: true,
                 }),
-                // Use AlphaCalculationService as SINGLE SOURCE OF TRUTH
                 AlphaCalculationService.calculateMonthlyAlpha(
                     userId,
                     period.year,
@@ -210,44 +197,47 @@ class CalendarController {
                 ),
             ]);
 
-            // Build summary from AlphaCalculationService + other counts
-            const summary = {
-                totalAttendances: attendances.filter((att) => att.status !== "absent").length,
-                lateCount: attendances.filter((att) => att.status === "late")
-                    .length,
-                offsiteCount: attendances.filter(
-                    (att) => att.work_type === "offsite",
-                ).length,
-                totalLogbooks: logbooks.length,
-                totalLeaves: leaves.length,
-                // Alpha stats from centralized service
-                absentCount: alphaStats.alphaCount,
-                expectedWorkingDays: alphaStats.expectedWorkingDays,
-                attendanceDays: alphaStats.attendanceDays,
-                leaveDays: alphaStats.leaveDays,
-            };
+            const holidayDates = new Set(holidays.map((h) => String(h.date).slice(0, 10)));
+            const normalizedAttendances = attendances.map((att) => {
+                const dKey = String(att.date).slice(0, 10);
+                if (att.status === "absent" && holidayDates.has(dKey)) {
+                    return { ...att, status: "holiday" };
+                }
+                return att;
+            });
 
-            console.log(`[Calendar] Summary for user ${userId}:`, summary);
+            const presentOrLate = normalizedAttendances.filter(
+                (att) => att.status !== "absent" && att.status !== "holiday",
+            );
+
+            const summary = {
+                totalAttendances: presentOrLate.length,
+                onTimeCount: presentOrLate.filter((att) => att.status === "present").length,
+                lateCount: presentOrLate.filter((att) => att.status === "late").length,
+                offsiteCount: presentOrLate.filter((att) => att.work_type === "offsite").length,
+                totalLogbooks: rawLogbooks.length,
+                totalLeaves: leaves.filter((l) => l.status === "approved").length,
+                pendingLeaves: leaves.filter((l) => l.status === "pending").length,
+                leaveCount: alphaStats.leaveDays || 0,
+                leaveDays: alphaStats.leaveDays || 0,
+                absentCount: alphaStats.alphaCount || 0,
+                expectedWorkingDays: alphaStats.expectedWorkingDays || 0,
+                attendanceDays: alphaStats.attendanceDays || 0,
+            };
 
             return res.status(200).json({
                 success: true,
                 message: "Data kalender berhasil dimuat",
                 data: {
                     period,
-                    user: {
-                        id: user.id,
-                        name: user.name,
-                        email: user.email,
-                        created_at: user.created_at,
-                        division_id: user.division_id,
-                    },
+                    user,
                     workingDays,
                     holidays,
-                    attendances,
-                    logbooks,
+                    attendances: normalizedAttendances,
+                    logbooks: rawLogbooks,
                     leaves,
                     summary,
-                    alphaDetails: alphaStats.details, // Include calculation details
+                    alphaDetails: alphaStats.details,
                 },
             });
         } catch (error) {
@@ -255,65 +245,87 @@ class CalendarController {
             return res.status(500).json({
                 success: false,
                 message: "Gagal memuat data kalender",
-                error:
-                    process.env.NODE_ENV === "development"
-                        ? error.message
-                        : undefined,
             });
         }
     }
 
     /**
      * USER ROLE: Get detail data for specific date
-     * Optimized dengan parallel queries
-     *
-     * @route GET /api/user/calendar/:date
-     * @access Private (User)
+     * @route GET /api/user/calendar/date/:date
      */
     static async getUserDateDetail(req, res) {
         try {
             const userId = req.user.id;
             const { date } = req.params;
 
-            // Validate date format and check if future date
-            const validation = validateDateInput(date);
-            if (!validation.isValid) {
+            if (!DATE_RE.test(date)) {
                 return res.status(400).json({
                     success: false,
-                    message: validation.error,
+                    message: "Format tanggal tidak valid. Gunakan YYYY-MM-DD",
                 });
             }
 
-            // Additional check for future dates (security layer)
-            if (isFutureDate(date)) {
-                return res.status(403).json({
-                    success: false,
-                    message: "Tidak dapat mengakses data tanggal di masa depan",
-                });
-            }
-
-            // Calculate day info
-            const targetDate = new Date(date + "T00:00:00");
+            const targetDate = parseYMD(date);
             const dayOfWeek = targetDate.getDay();
-            const workingDays = await CalendarController.getWorkingDaysConfig();
+            const workingDays = await getWorkingDaysConfig();
             const isWorkingDay = workingDays.includes(dayOfWeek);
+            const future = isFutureDate(date);
 
-            // Parallel queries
-            const [holiday, attendance, logbook, leave] = await Promise.all([
-                Holiday.findOne({
-                    where: { date, is_active: true },
+            const holiday = await Holiday.findOne({
+                where: { date, is_active: true },
+                attributes: ["id", "date", "name", "description", "type", "is_national"],
+                raw: true,
+            });
+
+            if (future) {
+                const futureLeave = await Leave.findOne({
+                    where: {
+                        user_id: userId,
+                        start_date: { [Op.lte]: date },
+                        end_date: { [Op.gte]: date },
+                    },
+                    include: [
+                        {
+                            model: User,
+                            as: "reviewer",
+                            attributes: ["id", "name", "role"],
+                            required: false,
+                        },
+                    ],
                     attributes: [
                         "id",
-                        "date",
-                        "name",
-                        "description",
+                        "start_date",
+                        "end_date",
                         "type",
-                        "is_national",
+                        "reason",
+                        "status",
+                        "reviewed_by",
+                        "reviewed_at",
+                        "review_notes",
+                        "created_at",
                     ],
-                    raw: true,
-                }),
+                    order: [["created_at", "DESC"]],
+                });
+
+                return res.status(200).json({
+                    success: true,
+                    message: "Info tanggal mendatang berhasil dimuat",
+                    data: {
+                        date,
+                        dayOfWeek,
+                        isWorkingDay,
+                        isFuture: true,
+                        holiday,
+                        attendance: null,
+                        logbook: null,
+                        leave: futureLeave,
+                    },
+                });
+            }
+
+            const [attendanceRaw, logbook, leave] = await Promise.all([
                 Attendance.findOne({
-                    where: { user_id: userId, date: date },
+                    where: { user_id: userId, date },
                     attributes: [
                         "id",
                         "date",
@@ -328,14 +340,30 @@ class CalendarController {
                         "created_at",
                         "updated_at",
                     ],
+                    raw: true,
                 }),
                 Logbook.findOne({
-                    where: { user_id: userId, date },
+                    where: {
+                        user_id: userId,
+                        date,
+                        status: { [Op.ne]: "not_filled" },
+                    },
+                    include: [
+                        {
+                            model: User,
+                            as: "reviewer",
+                            attributes: ["id", "name", "role"],
+                            required: false,
+                        },
+                    ],
                     attributes: [
                         "id",
                         "date",
                         "activity",
                         "description",
+                        "status",
+                        "review_notes",
+                        "reviewed_at",
                         "created_at",
                         "updated_at",
                     ],
@@ -350,7 +378,8 @@ class CalendarController {
                         {
                             model: User,
                             as: "reviewer",
-                            attributes: ["id", "name"],
+                            attributes: ["id", "name", "role"],
+                            required: false,
                         },
                     ],
                     attributes: [
@@ -368,6 +397,11 @@ class CalendarController {
                 }),
             ]);
 
+            const attendance =
+                attendanceRaw && attendanceRaw.status === "absent" && holiday
+                    ? null
+                    : attendanceRaw;
+
             return res.status(200).json({
                 success: true,
                 message: "Detail tanggal berhasil dimuat",
@@ -375,6 +409,7 @@ class CalendarController {
                     date,
                     dayOfWeek,
                     isWorkingDay,
+                    isFuture: false,
                     holiday,
                     attendance,
                     logbook,
@@ -386,31 +421,23 @@ class CalendarController {
             return res.status(500).json({
                 success: false,
                 message: "Gagal memuat detail tanggal",
-                error:
-                    process.env.NODE_ENV === "development"
-                        ? error.message
-                        : undefined,
             });
         }
     }
 
     /**
-     * SUPERVISOR ROLE: Get calendar data for team
-     * Optimized dengan parallel queries dan proper grouping
-     *
+     * SUPERVISOR ROLE: Get calendar data for team (or specific member)
      * @route GET /api/supervisor/calendar
-     * @access Private (Supervisor)
      */
     static async getSupervisorCalendar(req, res) {
         try {
             const supervisorId = req.user.id;
             const { year, month, user_id } = req.query;
 
-            // Parse date range
-            const period = CalendarController.getMonthDateRange(year, month);
+            const period = getMonthDateRange(year, month);
             const { firstDay, lastDay } = period;
+            const todayStr = formatDateToString(getTodayJakarta());
 
-            // Get supervisor with assignment date
             const supervisor = await User.findByPk(supervisorId, {
                 attributes: [
                     "id",
@@ -427,76 +454,22 @@ class CalendarController {
                 });
             }
 
-            // Calculate effective first day based on supervisor assignment date
-            let effectiveFirstDay = firstDay;
-            if (supervisor.supervisor_division_assigned_at) {
-                const assignedDate = new Date(
-                    supervisor.supervisor_division_assigned_at,
-                );
-                assignedDate.setHours(0, 0, 0, 0);
-                const firstDayDate = new Date(firstDay);
-                firstDayDate.setHours(0, 0, 0, 0);
-
-                // If supervisor was assigned after the month started, use assigned date
-                if (assignedDate > firstDayDate) {
-                    effectiveFirstDay =
-                        WorkCalendarService.formatLocalDate(assignedDate);
-                }
-
-                // If supervisor was assigned after the month ended, return empty data
-                const lastDayDate = new Date(lastDay);
-                lastDayDate.setHours(0, 0, 0, 0);
-                if (assignedDate > lastDayDate) {
-                    return res.status(200).json({
-                        success: true,
-                        message: "Data kalender tim berhasil dimuat",
-                        data: {
-                            period,
-                            supervisorAssignedAt:
-                                supervisor.supervisor_division_assigned_at,
-                            workingDays:
-                                await CalendarController.getWorkingDaysConfig(),
-                            holidays: [],
-                            teamMembers: [],
-                            attendances: [],
-                            logbooks: [],
-                            leaves: [],
-                            validationHistory: [],
-                            summary: {
-                                totalTeamMembers: 0,
-                                totalAttendances: 0,
-                                totalLogbooks: 0,
-                                totalLeaves: 0,
-                                pendingValidations: 0,
-                            },
-                        },
-                    });
-                }
-            }
-
-            // Apply today constraint (don't show future dates)
-            const today = new Date();
-            today.setHours(0, 0, 0, 0);
-            const lastDayDate = new Date(lastDay);
-            lastDayDate.setHours(0, 0, 0, 0);
-            let effectiveLastDay = lastDay;
-            if (lastDayDate > today) {
-                effectiveLastDay = WorkCalendarService.formatLocalDate(today);
-            }
-
-            // Build user filter
-            const userWhereClause = {
-                division_id: supervisor.division_id,
-                role: "user",
-            };
-            if (user_id) {
-                userWhereClause.id = parseInt(user_id);
-            }
-
-            // Get team members first
-            const teamMembers = await User.findAll({
-                where: userWhereClause,
-                attributes: ["id", "name", "email"],
+            // Always fetch ALL division members for dropdown stability
+            const allTeamMembers = await User.findAll({
+                where: {
+                    division_id: supervisor.division_id,
+                    role: "user",
+                    is_active: true,
+                },
+                attributes: [
+                    "id",
+                    "name",
+                    "email",
+                    "avatar",
+                    "nip",
+                    "created_at",
+                    "division_assigned_at",
+                ],
                 include: [
                     {
                         model: Division,
@@ -504,25 +477,46 @@ class CalendarController {
                         attributes: ["id", "name"],
                     },
                 ],
-                raw: false,
+                order: [["name", "ASC"]],
             });
 
-            const teamMemberIds = teamMembers.map((member) => member.id);
+            const workingDays = await getWorkingDaysConfig();
 
-            // Backfill missing absences for all team members
-            if (teamMemberIds.length > 0) {
-                await Promise.all(
-                    teamMemberIds.map((id) =>
-                        AttendanceService.ensureAttendanceRecords(
-                            id,
-                            effectiveFirstDay,
-                            effectiveLastDay,
-                        ),
-                    ),
+            // Always fetch full-month holidays (including upcoming holidays!)
+            const holidays = await Holiday.findAll({
+                where: {
+                    date: { [Op.between]: [firstDay, lastDay] },
+                    is_active: true,
+                },
+                attributes: [
+                    "id",
+                    "date",
+                    "name",
+                    "description",
+                    "type",
+                    "is_national",
+                ],
+                order: [["date", "ASC"]],
+                raw: true,
+            });
+
+            const targetMemberList = user_id
+                ? allTeamMembers.filter((m) => m.id === parseInt(user_id, 10))
+                : allTeamMembers;
+            const targetMemberIds = targetMemberList.map((m) => m.id);
+
+            const effectiveLastDay = lastDay > todayStr ? todayStr : lastDay;
+            let effectiveFirstDay = firstDay;
+            if (supervisor.supervisor_division_assigned_at) {
+                const assignedStr = formatDateToString(
+                    new Date(supervisor.supervisor_division_assigned_at),
                 );
+                if (assignedStr > effectiveFirstDay) {
+                    effectiveFirstDay = assignedStr;
+                }
             }
 
-            if (teamMemberIds.length === 0) {
+            if (targetMemberIds.length === 0 || effectiveFirstDay > effectiveLastDay) {
                 return res.status(200).json({
                     success: true,
                     message: "Data kalender tim berhasil dimuat",
@@ -530,59 +524,46 @@ class CalendarController {
                         period,
                         supervisorAssignedAt:
                             supervisor.supervisor_division_assigned_at,
-                        workingDays:
-                            await CalendarController.getWorkingDaysConfig(),
-                        holidays: [],
-                        teamMembers: [],
+                        workingDays,
+                        holidays,
+                        teamMembers: allTeamMembers,
                         attendances: [],
                         logbooks: [],
                         leaves: [],
                         validationHistory: [],
+                        memberStats: [],
                         summary: {
-                            totalTeamMembers: 0,
+                            totalTeamMembers: allTeamMembers.length,
+                            attendance: { total: 0, onTime: 0, late: 0 },
+                            logbook: { total: 0, pending: 0, approved: 0, rejected: 0 },
+                            leave: { total: 0, approved: 0, pending: 0, rejected: 0 },
+                            holidays: {
+                                national: holidays.filter((h) => h.is_national).length,
+                                custom: holidays.filter((h) => !h.is_national).length,
+                            },
                             totalAttendances: 0,
                             totalLogbooks: 0,
                             totalLeaves: 0,
-                            pendingValidations: 0,
                         },
                     },
                 });
             }
 
-            // Parallel queries with date restrictions
-            const [
-                workingDays,
-                holidays,
-                attendances,
-                leaves,
-                logbooks,
-                validationHistory,
-            ] = await Promise.all([
-                CalendarController.getWorkingDaysConfig(),
-                Holiday.findAll({
-                    where: {
-                        date: {
-                            [Op.between]: [effectiveFirstDay, effectiveLastDay],
-                        },
-                        is_active: true,
-                    },
-                    attributes: [
-                        "id",
-                        "date",
-                        "name",
-                        "description",
-                        "type",
-                        "is_national",
-                    ],
-                    order: [["date", "ASC"]],
-                    raw: true,
-                }),
+            await Promise.all(
+                targetMemberIds.map((id) =>
+                    AttendanceService.ensureAttendanceRecords(
+                        id,
+                        effectiveFirstDay,
+                        effectiveLastDay,
+                    ),
+                ),
+            );
+
+            const [attendancesRaw, leaves, logbooks] = await Promise.all([
                 Attendance.findAll({
                     where: {
-                        user_id: { [Op.in]: teamMemberIds },
-                        date: {
-                            [Op.between]: [effectiveFirstDay, effectiveLastDay],
-                        },
+                        user_id: { [Op.in]: targetMemberIds },
+                        date: { [Op.between]: [effectiveFirstDay, effectiveLastDay] },
                     },
                     include: [
                         {
@@ -604,39 +585,9 @@ class CalendarController {
                 }),
                 Leave.findAll({
                     where: {
-                        user_id: { [Op.in]: teamMemberIds },
-                        [Op.or]: [
-                            {
-                                start_date: {
-                                    [Op.between]: [
-                                        effectiveFirstDay,
-                                        effectiveLastDay,
-                                    ],
-                                },
-                            },
-                            {
-                                end_date: {
-                                    [Op.between]: [
-                                        effectiveFirstDay,
-                                        effectiveLastDay,
-                                    ],
-                                },
-                            },
-                            {
-                                [Op.and]: [
-                                    {
-                                        start_date: {
-                                            [Op.lte]: effectiveFirstDay,
-                                        },
-                                    },
-                                    {
-                                        end_date: {
-                                            [Op.gte]: effectiveLastDay,
-                                        },
-                                    },
-                                ],
-                            },
-                        ],
+                        user_id: { [Op.in]: targetMemberIds },
+                        start_date: { [Op.lte]: lastDay },
+                        end_date: { [Op.gte]: firstDay },
                     },
                     include: [
                         {
@@ -658,10 +609,9 @@ class CalendarController {
                 }),
                 Logbook.findAll({
                     where: {
-                        user_id: { [Op.in]: teamMemberIds },
-                        date: {
-                            [Op.between]: [effectiveFirstDay, effectiveLastDay],
-                        },
+                        user_id: { [Op.in]: targetMemberIds },
+                        date: { [Op.between]: [effectiveFirstDay, effectiveLastDay] },
+                        status: { [Op.ne]: "not_filled" },
                     },
                     include: [
                         {
@@ -674,104 +624,36 @@ class CalendarController {
                         "id",
                         "user_id",
                         "date",
+                        "activity",
                         "description",
                         "status",
                         "created_at",
                     ],
                     order: [["date", "ASC"]],
                 }),
-                Leave.findAll({
-                    where: {
-                        reviewed_by: supervisorId,
-                        reviewed_at: {
-                            [Op.between]: [effectiveFirstDay, effectiveLastDay],
-                        },
-                    },
-                    include: [
-                        {
-                            model: User,
-                            as: "user",
-                            attributes: ["id", "name"],
-                        },
-                    ],
-                    attributes: [
-                        "id",
-                        "user_id",
-                        "start_date",
-                        "end_date",
-                        "type",
-                        "status",
-                        "reviewed_at",
-                        "review_notes",
-                    ],
-                    order: [["reviewed_at", "DESC"]],
-                }),
             ]);
 
-            // Calculate detailed summary for supervisor view
-            // Attendance breakdown
-            const attendanceStats = {
-                total: attendances.filter((a) => a.status !== "absent").length,
-                onTime: attendances.filter((a) => a.status === "on-time")
-                    .length,
-                late: attendances.filter((a) => a.status === "late").length,
-            };
+            const holidayDates = new Set(holidays.map((h) => String(h.date).slice(0, 10)));
+            const attendances = attendancesRaw.map((a) => {
+                const json = a.toJSON();
+                const dKey = String(json.date).slice(0, 10);
+                if (json.status === "absent" && holidayDates.has(dKey)) {
+                    json.status = "holiday";
+                }
+                return json;
+            });
 
-            // Logbook breakdown
-            const logbookStats = {
-                total: logbooks.length,
-                pending: logbooks.filter((l) => l.status === "pending").length,
-                approved: logbooks.filter((l) => l.status === "approved")
-                    .length,
-                rejected: logbooks.filter((l) => l.status === "rejected")
-                    .length,
-            };
+            const realAttendances = attendances.filter(
+                (a) => a.status !== "absent" && a.status !== "holiday",
+            );
 
-            // Leave breakdown
-            const leaveStats = {
-                total: leaves.length,
-                approved: leaves.filter((l) => l.status === "approved").length,
-                pending: leaves.filter((l) => l.status === "pending").length,
-                rejected: leaves.filter((l) => l.status === "rejected").length,
-            };
-
-            // Calculate summary
-            const summary = {
-                totalTeamMembers: teamMembers.length,
-                attendance: attendanceStats,
-                logbook: logbookStats,
-                leave: leaveStats,
-                holidays: {
-                    national: holidays.filter((h) => h.is_national).length,
-                    custom: holidays.filter((h) => !h.is_national).length,
-                },
-                pendingValidations: validationHistory.filter(
-                    (v) => v.status === "pending",
-                ).length,
-                // Keep backward compatibility
-                totalAttendances: attendanceStats.total,
-                totalLogbooks: logbookStats.total,
-                totalLeaves: leaveStats.total,
-            };
-
-            // If user_id filter is applied, add user-specific summary fields
+            // USER-SPECIFIC VIEW (when user_id filter is selected)
             if (user_id) {
-                const targetUserId = parseInt(user_id);
+                const targetUserId = parseInt(user_id, 10);
+                const selectedUser = targetMemberList[0]?.toJSON
+                    ? targetMemberList[0].toJSON()
+                    : targetMemberList[0];
 
-                // Get selected user info (including created_at for join date validation)
-                const selectedUser = await User.findByPk(targetUserId, {
-                    attributes: ["id", "name", "email", "created_at", "division_id"],
-                    raw: true,
-                });
-
-                const userAttendances = attendances.filter(
-                    (a) => a.user_id === targetUserId,
-                );
-                const lateCount = userAttendances.filter(
-                    (a) => a.status === "late",
-                ).length;
-
-                // Use AlphaCalculationService as SINGLE SOURCE OF TRUTH (same as getUserCalendar)
                 const alphaStats =
                     await AlphaCalculationService.calculateMonthlyAlpha(
                         targetUserId,
@@ -779,90 +661,123 @@ class CalendarController {
                         period.month,
                     );
 
-                // Build user-specific summary identical to getUserCalendar
                 const userSummary = {
-                    totalAttendances: userAttendances.length,
-                    lateCount,
-                    offsiteCount: userAttendances.filter(
-                        (a) => a.work_type === "offsite",
-                    ).length,
-                    totalLogbooks: logbooks.filter(
-                        (l) => l.user_id === targetUserId,
-                    ).length,
-                    totalLeaves: leaves.filter(
-                        (l) => l.user_id === targetUserId,
-                    ).length,
-                    // Alpha stats from centralized service
-                    absentCount: alphaStats.alphaCount,
-                    expectedWorkingDays: alphaStats.expectedWorkingDays,
-                    attendanceDays: alphaStats.attendanceDays,
-                    leaveDays: alphaStats.leaveDays,
-                    // Alias for frontend compatibility
-                    leaveCount: alphaStats.leaveDays,
+                    totalAttendances: realAttendances.length,
+                    onTimeCount: realAttendances.filter((a) => a.status === "present").length,
+                    lateCount: realAttendances.filter((a) => a.status === "late").length,
+                    offsiteCount: realAttendances.filter((a) => a.work_type === "offsite").length,
+                    totalLogbooks: logbooks.length,
+                    totalLeaves: leaves.filter((l) => l.status === "approved").length,
+                    absentCount: alphaStats.alphaCount || 0,
+                    expectedWorkingDays: alphaStats.expectedWorkingDays || 0,
+                    attendanceDays: alphaStats.attendanceDays || 0,
+                    leaveDays: alphaStats.leaveDays || 0,
+                    leaveCount: alphaStats.leaveDays || 0,
                 };
 
-                // Add user field to response for frontend to identify user-specific view
                 return res.status(200).json({
                     success: true,
-                    message: "Data kalender tim berhasil dimuat",
+                    message: "Data kalender anggota berhasil dimuat",
                     data: {
                         period,
-                        user: selectedUser, // Include user info with created_at
+                        user: selectedUser,
                         supervisorAssignedAt:
                             supervisor.supervisor_division_assigned_at,
                         workingDays,
                         holidays,
-                        teamMembers,
-                        attendances: userAttendances,
-                        logbooks: logbooks.filter(
-                            (l) => l.user_id === targetUserId,
-                        ),
+                        teamMembers: allTeamMembers,
+                        attendances,
+                        logbooks,
                         leaves: leaves.filter(
-                            (l) => l.user_id === targetUserId,
+                            (l) => l.status === "approved" || l.status === "pending",
                         ),
-                        validationHistory,
                         summary: userSummary,
                         alphaDetails: alphaStats.details,
                     },
                 });
             }
 
-            // Calculate per-member stats for Member Scorecard (team view only)
-            const memberStatsPromises = teamMembers.map(async (member) => {
-                try {
-                    const alphaStats = await AlphaCalculationService.calculateMonthlyAlpha(
-                        member.id,
-                        period.year,
-                        period.month,
-                    );
-                    const memberAttendances = attendances.filter(a => a.user_id === member.id);
-                    const lateDays = memberAttendances.filter(a => a.status === "late").length;
-                    const totalWorkingDays = alphaStats.expectedWorkingDays || 1;
-                    const attendanceDays = alphaStats.attendanceDays || 0;
-                    const attendanceRate = Math.round((attendanceDays / totalWorkingDays) * 100);
+            // TEAM VIEW summary & member scorecard
+            const attendanceStats = {
+                total: realAttendances.length,
+                onTime: realAttendances.filter((a) => a.status === "present").length,
+                late: realAttendances.filter((a) => a.status === "late").length,
+            };
 
-                    return {
-                        id: member.id,
-                        name: member.name,
-                        attendanceDays,
-                        lateDays,
-                        absentDays: alphaStats.alphaCount || 0,
-                        leaveDays: alphaStats.leaveDays || 0,
-                        attendanceRate: Math.min(100, Math.max(0, attendanceRate)),
-                    };
-                } catch {
-                    return {
-                        id: member.id,
-                        name: member.name,
-                        attendanceDays: 0,
-                        lateDays: 0,
-                        absentDays: 0,
-                        leaveDays: 0,
-                        attendanceRate: 0,
-                    };
-                }
-            });
-            const memberStats = await Promise.all(memberStatsPromises);
+            const logbookStats = {
+                total: logbooks.length,
+                pending: logbooks.filter((l) => l.status === "pending").length,
+                approved: logbooks.filter((l) => l.status === "approved").length,
+                rejected: logbooks.filter((l) => l.status === "rejected").length,
+            };
+
+            const leaveStats = {
+                total: leaves.length,
+                approved: leaves.filter((l) => l.status === "approved").length,
+                pending: leaves.filter((l) => l.status === "pending").length,
+                rejected: leaves.filter((l) => l.status === "rejected").length,
+            };
+
+            const memberStats = await Promise.all(
+                allTeamMembers.map(async (member) => {
+                    try {
+                        const alphaStats =
+                            await AlphaCalculationService.calculateMonthlyAlpha(
+                                member.id,
+                                period.year,
+                                period.month,
+                            );
+                        const memberRealAtts = realAttendances.filter(
+                            (a) => a.user_id === member.id,
+                        );
+                        const lateDays = memberRealAtts.filter(
+                            (a) => a.status === "late",
+                        ).length;
+                        const expected = alphaStats.expectedWorkingDays || 0;
+                        const attendanceDays = alphaStats.attendanceDays || 0;
+                        const rate =
+                            expected > 0
+                                ? Math.min(100, Math.round((attendanceDays / expected) * 100))
+                                : 0;
+
+                        return {
+                            id: member.id,
+                            name: member.name,
+                            attendanceDays,
+                            lateDays,
+                            absentDays: alphaStats.alphaCount || 0,
+                            leaveDays: alphaStats.leaveDays || 0,
+                            logbookDays: logbooks.filter((l) => l.user_id === member.id).length,
+                            attendanceRate: rate,
+                        };
+                    } catch {
+                        return {
+                            id: member.id,
+                            name: member.name,
+                            attendanceDays: 0,
+                            lateDays: 0,
+                            absentDays: 0,
+                            leaveDays: 0,
+                            logbookDays: 0,
+                            attendanceRate: 0,
+                        };
+                    }
+                }),
+            );
+
+            const summary = {
+                totalTeamMembers: allTeamMembers.length,
+                attendance: attendanceStats,
+                logbook: logbookStats,
+                leave: leaveStats,
+                holidays: {
+                    national: holidays.filter((h) => h.is_national).length,
+                    custom: holidays.filter((h) => !h.is_national).length,
+                },
+                totalAttendances: attendanceStats.total,
+                totalLogbooks: logbookStats.total,
+                totalLeaves: leaveStats.approved,
+            };
 
             return res.status(200).json({
                 success: true,
@@ -873,35 +788,26 @@ class CalendarController {
                         supervisor.supervisor_division_assigned_at,
                     workingDays,
                     holidays,
-                    teamMembers,
+                    teamMembers: allTeamMembers,
                     attendances,
                     logbooks,
                     leaves,
-                    validationHistory,
                     summary,
-                    memberStats, // Per-member scorecard data
+                    memberStats,
                 },
             });
-
         } catch (error) {
             console.error("Error in getSupervisorCalendar:", error);
             return res.status(500).json({
                 success: false,
                 message: "Gagal memuat data kalender tim",
-                error:
-                    process.env.NODE_ENV === "development"
-                        ? error.message
-                        : undefined,
             });
         }
     }
 
     /**
-     * SUPERVISOR ROLE: Get date detail for team
-     * Optimized dengan parallel queries
-     *
-     * @route GET /api/supervisor/calendar/:date
-     * @access Private (Supervisor)
+     * SUPERVISOR ROLE: Get date detail for team or specific user
+     * @route GET /api/supervisor/calendar/date/:date
      */
     static async getSupervisorDateDetail(req, res) {
         try {
@@ -909,15 +815,13 @@ class CalendarController {
             const { date } = req.params;
             const { user_id } = req.query;
 
-            // Validate date format
-            if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) {
+            if (!DATE_RE.test(date)) {
                 return res.status(400).json({
                     success: false,
                     message: "Format tanggal tidak valid. Gunakan YYYY-MM-DD",
                 });
             }
 
-            // Get supervisor's division
             const supervisor = await User.findByPk(supervisorId, {
                 attributes: ["division_id"],
                 raw: true,
@@ -930,22 +834,117 @@ class CalendarController {
                 });
             }
 
-            // Get working days config to determine if it's a working day
-            const workingDays = await CalendarController.getWorkingDaysConfig();
-
-            // Calculate day info
-            const targetDate = new Date(date + "T00:00:00");
+            const workingDays = await getWorkingDaysConfig();
+            const targetDate = parseYMD(date);
             const dayOfWeek = targetDate.getDay();
             const isWorkingDay = workingDays.includes(dayOfWeek);
+            const future = isFutureDate(date);
 
-            // ===================================================================
-            // USER-SPECIFIC MODE: When user_id is provided
-            // Returns format identical to getUserDateDetail for consistent UI
-            // ===================================================================
+            const holiday = await Holiday.findOne({
+                where: { date, is_active: true },
+                attributes: ["id", "date", "name", "description", "type", "is_national"],
+                raw: true,
+            });
+
+            if (future) {
+                if (user_id) {
+                    const targetUserId = parseInt(user_id, 10);
+                    const targetUser = await User.findOne({
+                        where: {
+                            id: targetUserId,
+                            division_id: supervisor.division_id,
+                            role: "user",
+                        },
+                        attributes: ["id", "name", "email", "created_at", "division_id"],
+                        raw: true,
+                    });
+                    const futureLeave = targetUser
+                        ? await Leave.findOne({
+                              where: {
+                                  user_id: targetUserId,
+                                  start_date: { [Op.lte]: date },
+                                  end_date: { [Op.gte]: date },
+                              },
+                              include: [
+                                  { model: User, as: "reviewer", attributes: ["id", "name", "role"], required: false },
+                              ],
+                              order: [["created_at", "DESC"]],
+                          })
+                        : null;
+
+                    return res.status(200).json({
+                        success: true,
+                        message: "Info tanggal mendatang berhasil dimuat",
+                        data: {
+                            date,
+                            dayOfWeek,
+                            isWorkingDay,
+                            isFuture: true,
+                            holiday,
+                            viewMode: "user",
+                            user: targetUser,
+                            attendance: null,
+                            logbook: null,
+                            leave: futureLeave,
+                        },
+                    });
+                }
+
+                const teamMembers = await User.findAll({
+                    where: {
+                        division_id: supervisor.division_id,
+                        role: "user",
+                        is_active: true,
+                    },
+                    attributes: ["id", "name", "email"],
+                    raw: true,
+                });
+                const teamIds = teamMembers.map((m) => m.id);
+                const futureLeaves =
+                    teamIds.length > 0
+                        ? await Leave.findAll({
+                              where: {
+                                  user_id: { [Op.in]: teamIds },
+                                  start_date: { [Op.lte]: date },
+                                  end_date: { [Op.gte]: date },
+                              },
+                              include: [
+                                  { model: User, as: "user", attributes: ["id", "name"] },
+                              ],
+                              order: [["created_at", "DESC"]],
+                          })
+                        : [];
+
+                return res.status(200).json({
+                    success: true,
+                    message: "Info tanggal mendatang berhasil dimuat",
+                    data: {
+                        date,
+                        dayOfWeek,
+                        isWorkingDay,
+                        isFuture: true,
+                        holiday,
+                        viewMode: "team",
+                        summary: {
+                            date,
+                            dayOfWeek,
+                            isWorkingDay,
+                            totalTeamMembers: teamMembers.length,
+                            attendance: { total: 0, onTime: 0, late: 0, absent: 0 },
+                            logbook: { total: 0, pending: 0, approved: 0, rejected: 0 },
+                            leave: {
+                                approved: futureLeaves.filter((l) => l.status === "approved").length,
+                                pending: futureLeaves.filter((l) => l.status === "pending").length,
+                                rejected: futureLeaves.filter((l) => l.status === "rejected").length,
+                            },
+                        },
+                        _details: { attendances: [], logbooks: [], leaves: futureLeaves, absentMembers: [] },
+                    },
+                });
+            }
+
             if (user_id) {
-                const targetUserId = parseInt(user_id);
-
-                // Validate user belongs to supervisor's division
+                const targetUserId = parseInt(user_id, 10);
                 const targetUser = await User.findOne({
                     where: {
                         id: targetUserId,
@@ -963,29 +962,28 @@ class CalendarController {
                     });
                 }
 
-                // Parallel queries - identical to getUserDateDetail
-                const [holiday, attendance, logbook, leave] = await Promise.all([
-                    Holiday.findOne({
-                        where: { date, is_active: true },
-                        attributes: [
-                            "id", "date", "name", "description", "type", "is_national",
-                        ],
-                        raw: true,
-                    }),
+                const [attendanceRaw, logbook, leave] = await Promise.all([
                     Attendance.findOne({
                         where: { user_id: targetUserId, date },
                         attributes: [
                             "id", "date", "check_in_time", "check_out_time",
                             "status", "work_type", "check_in_address",
-                            "check_in_photo", "check_out_photo", "notes",
-                            "created_at", "updated_at",
+                            "notes", "created_at", "updated_at",
                         ],
+                        raw: true,
                     }),
                     Logbook.findOne({
-                        where: { user_id: targetUserId, date },
+                        where: {
+                            user_id: targetUserId,
+                            date,
+                            status: { [Op.ne]: "not_filled" },
+                        },
+                        include: [
+                            { model: User, as: "reviewer", attributes: ["id", "name", "role"], required: false },
+                        ],
                         attributes: [
                             "id", "date", "activity", "description",
-                            "status", "created_at", "updated_at",
+                            "status", "review_notes", "reviewed_at", "created_at",
                         ],
                     }),
                     Leave.findOne({
@@ -995,11 +993,7 @@ class CalendarController {
                             end_date: { [Op.gte]: date },
                         },
                         include: [
-                            {
-                                model: User,
-                                as: "reviewer",
-                                attributes: ["id", "name"],
-                            },
+                            { model: User, as: "reviewer", attributes: ["id", "name", "role"], required: false },
                         ],
                         attributes: [
                             "id", "start_date", "end_date", "type",
@@ -1009,6 +1003,11 @@ class CalendarController {
                     }),
                 ]);
 
+                const attendance =
+                    attendanceRaw && attendanceRaw.status === "absent" && holiday
+                        ? null
+                        : attendanceRaw;
+
                 return res.status(200).json({
                     success: true,
                     message: "Detail tanggal user berhasil dimuat",
@@ -1016,145 +1015,107 @@ class CalendarController {
                         date,
                         dayOfWeek,
                         isWorkingDay,
+                        isFuture: false,
                         holiday,
                         attendance,
                         logbook,
                         leave,
-                        // viewMode tells frontend this is user-specific detail
                         viewMode: "user",
                         user: targetUser,
                     },
                 });
             }
 
-            // ===================================================================
-            // TEAM VIEW MODE: No user_id, show aggregated team stats
-            // ===================================================================
-            const userWhereClause = {
-                division_id: supervisor.division_id,
-                role: "user",
-            };
-
-            // Get team members
+            // TEAM VIEW MODE
             const teamMembers = await User.findAll({
-                where: userWhereClause,
-                attributes: ["id", "name", "email"],
+                where: {
+                    division_id: supervisor.division_id,
+                    role: "user",
+                    is_active: true,
+                },
+                attributes: ["id", "name", "email", "created_at", "division_assigned_at"],
                 raw: true,
             });
+            const activeMembers = teamMembers.filter((m) => isMemberActiveOnDate(m, date));
+            const teamMemberIds = activeMembers.map((m) => m.id);
 
-            const teamMemberIds = teamMembers.map((member) => member.id);
+            const [attendancesRaw, logbooks, leaves] =
+                teamMemberIds.length > 0
+                    ? await Promise.all([
+                          Attendance.findAll({
+                              where: {
+                                  user_id: { [Op.in]: teamMemberIds },
+                                  date,
+                              },
+                              include: [
+                                  {
+                                      model: User,
+                                      as: "user",
+                                      attributes: ["id", "name", "email"],
+                                  },
+                              ],
+                              order: [["check_in_time", "ASC"]],
+                          }),
+                          Logbook.findAll({
+                              where: {
+                                  user_id: { [Op.in]: teamMemberIds },
+                                  date,
+                                  status: { [Op.ne]: "not_filled" },
+                              },
+                              include: [
+                                  { model: User, as: "user", attributes: ["id", "name"] },
+                              ],
+                              order: [["created_at", "DESC"]],
+                          }),
+                          Leave.findAll({
+                              where: {
+                                  user_id: { [Op.in]: teamMemberIds },
+                                  start_date: { [Op.lte]: date },
+                                  end_date: { [Op.gte]: date },
+                              },
+                              include: [
+                                  { model: User, as: "user", attributes: ["id", "name"] },
+                              ],
+                          }),
+                      ])
+                    : [[], [], []];
 
-            // Parallel queries
-            const [holiday, attendances, logbooks, leaves, validations] =
-                await Promise.all([
-                    Holiday.findOne({
-                        where: { date, is_active: true },
-                        attributes: [
-                            "id", "date", "name", "description", "type", "is_national",
-                        ],
-                        raw: true,
-                    }),
-                    Attendance.findAll({
-                        where: {
-                            user_id: { [Op.in]: teamMemberIds },
-                            date: date,
-                        },
-                        include: [
-                            {
-                                model: User,
-                                as: "user",
-                                attributes: ["id", "name", "email"],
-                                include: [
-                                    {
-                                        model: Division,
-                                        as: "division",
-                                        attributes: ["id", "name"],
-                                    },
-                                ],
-                            },
-                        ],
-                        order: [["check_in_time", "ASC"]],
-                    }),
-                    Logbook.findAll({
-                        where: {
-                            user_id: { [Op.in]: teamMemberIds },
-                            date,
-                        },
-                        include: [
-                            {
-                                model: User,
-                                as: "user",
-                                attributes: ["id", "name"],
-                            },
-                        ],
-                        order: [["created_at", "DESC"]],
-                    }),
-                    Leave.findAll({
-                        where: {
-                            user_id: { [Op.in]: teamMemberIds },
-                            start_date: { [Op.lte]: date },
-                            end_date: { [Op.gte]: date },
-                        },
-                        include: [
-                            {
-                                model: User,
-                                as: "user",
-                                attributes: ["id", "name"],
-                            },
-                        ],
-                    }),
-                    Leave.findAll({
-                        where: {
-                            reviewed_by: supervisorId,
-                            reviewed_at: {
-                                [Op.gte]: date + " 00:00:00",
-                                [Op.lte]: date + " 23:59:59",
-                            },
-                        },
-                        include: [
-                            {
-                                model: User,
-                                as: "user",
-                                attributes: ["id", "name"],
-                            },
-                        ],
-                        order: [["reviewed_at", "DESC"]],
-                    }),
-                ]);
+            const realAttendances = attendancesRaw.filter(
+                (a) => a.status !== "absent" && a.status !== "holiday",
+            );
+            const presentIds = new Set(realAttendances.map((a) => a.user_id));
+            const approvedLeaves = leaves.filter((l) => l.status === "approved");
+            const leaveIds = new Set(approvedLeaves.map((l) => l.user_id));
 
-            // Calculate comprehensive summary for supervisor view
-            const attendanceStats = {
-                total: attendances.length,
-                onTime: attendances.filter((a) => a.status === "on-time").length,
-                late: attendances.filter((a) => a.status === "late").length,
-                absent:
-                    teamMembers.length -
-                    attendances.length -
-                    leaves.filter((l) => l.status === "approved").length,
-            };
-
-            const logbookStats = {
-                total: logbooks.length,
-                pending: logbooks.filter((l) => l.status === "pending").length,
-                approved: logbooks.filter((l) => l.status === "approved").length,
-                rejected: logbooks.filter((l) => l.status === "rejected").length,
-            };
-
-            const leaveStats = {
-                approved: leaves.filter((l) => l.status === "approved").length,
-                pending: leaves.filter((l) => l.status === "pending").length,
-                rejected: leaves.filter((l) => l.status === "rejected").length,
-            };
+            const absentMembers =
+                isWorkingDay && !holiday
+                    ? activeMembers.filter(
+                          (m) => !presentIds.has(m.id) && !leaveIds.has(m.id),
+                      )
+                    : [];
 
             const summary = {
                 date,
                 dayOfWeek,
                 isWorkingDay,
-                totalTeamMembers: teamMembers.length,
-                attendance: attendanceStats,
-                logbook: logbookStats,
-                leave: leaveStats,
-                validationsToday: validations.length,
+                totalTeamMembers: activeMembers.length,
+                attendance: {
+                    total: realAttendances.length,
+                    onTime: realAttendances.filter((a) => a.status === "present").length,
+                    late: realAttendances.filter((a) => a.status === "late").length,
+                    absent: absentMembers.length,
+                },
+                logbook: {
+                    total: logbooks.length,
+                    pending: logbooks.filter((l) => l.status === "pending").length,
+                    approved: logbooks.filter((l) => l.status === "approved").length,
+                    rejected: logbooks.filter((l) => l.status === "rejected").length,
+                },
+                leave: {
+                    approved: approvedLeaves.length,
+                    pending: leaves.filter((l) => l.status === "pending").length,
+                    rejected: leaves.filter((l) => l.status === "rejected").length,
+                },
             };
 
             return res.status(200).json({
@@ -1164,15 +1125,16 @@ class CalendarController {
                     date,
                     dayOfWeek,
                     isWorkingDay,
+                    isFuture: false,
                     holiday,
                     summary,
                     viewMode: "team",
                     _details: {
-                        teamMembers,
-                        attendances,
+                        teamMembers: activeMembers,
+                        attendances: realAttendances,
                         logbooks,
                         leaves,
-                        validations,
+                        absentMembers,
                     },
                 },
             });
@@ -1181,220 +1143,399 @@ class CalendarController {
             return res.status(500).json({
                 success: false,
                 message: "Gagal memuat detail tanggal tim",
-                error:
-                    process.env.NODE_ENV === "development"
-                        ? error.message
-                        : undefined,
             });
         }
     }
 
     /**
-     * ADMIN ROLE: Get system-wide calendar data
-     * Optimized dengan parallel queries dan statistics
-     *
+     * ADMIN ROLE: Get system-wide calendar data (or division / user scoped)
      * @route GET /api/admin/calendar
-     * @access Private (Admin)
      */
     static async getAdminCalendar(req, res) {
         try {
             const { year, month, division_id, user_id } = req.query;
 
-            // Parse date range
-            const period = CalendarController.getMonthDateRange(year, month);
+            const period = getMonthDateRange(year, month);
             const { firstDay, lastDay } = period;
+            const todayStr = formatDateToString(getTodayJakarta());
 
-            // Build user filter — only role:user (exclude admin and supervisor)
-            const userWhereClause = { role: "user", is_active: true };
-            if (division_id) userWhereClause.division_id = parseInt(division_id);
-            if (user_id) userWhereClause.id = parseInt(user_id);
-
-            // Get all divisions for filter dropdown
-            const allDivisions = await Division.findAll({
-                attributes: ["id", "name"],
-                order: [["name", "ASC"]],
-                raw: true,
-            });
-
-            // Get users
-            const users = await User.findAll({
-                where: userWhereClause,
-                attributes: ["id", "name", "email", "role", "division_id", "created_at"],
-                include: [{
-                    model: Division,
-                    as: "division",
+            const [allDivisions, workingDays, holidays] = await Promise.all([
+                Division.findAll({
                     attributes: ["id", "name"],
-                }],
+                    order: [["name", "ASC"]],
+                    raw: true,
+                }),
+                getWorkingDaysConfig(),
+                Holiday.findAll({
+                    where: { date: { [Op.between]: [firstDay, lastDay] }, is_active: true },
+                    attributes: ["id", "date", "name", "description", "is_national"],
+                    order: [["date", "ASC"]],
+                    raw: true,
+                }),
+            ]);
+
+            // Fetch all active users (optionally by division) so dropdown stays populated even when user_id is selected
+            const scopeUserWhere = { role: "user", is_active: true };
+            if (division_id) scopeUserWhere.division_id = parseInt(division_id, 10);
+
+            const allScopedUsers = await User.findAll({
+                where: scopeUserWhere,
+                attributes: [
+                    "id",
+                    "name",
+                    "email",
+                    "role",
+                    "division_id",
+                    "created_at",
+                    "division_assigned_at",
+                ],
+                include: [
+                    { model: Division, as: "division", attributes: ["id", "name"] },
+                ],
                 order: [["name", "ASC"]],
             });
 
-            const userIds = users.map((u) => u.id);
+            const targetUsers = user_id
+                ? allScopedUsers.filter((u) => u.id === parseInt(user_id, 10))
+                : allScopedUsers;
+            const targetUserIds = targetUsers.map((u) => u.id);
 
-            // Backfill missing absences for all filtered users
-            if (userIds.length > 0) {
-                await Promise.all(
-                    userIds.map((id) =>
-                        AttendanceService.ensureAttendanceRecords(id, firstDay, lastDay),
-                    ),
-                );
-            }
-            if (userIds.length === 0) {
+            const scopedUsersFlat = allScopedUsers.map((u) => ({
+                id: u.id,
+                name: u.name,
+                email: u.email,
+                role: u.role,
+                division_id: u.division_id,
+                created_at: u.created_at,
+                division_assigned_at: u.division_assigned_at,
+                division: u.division?.dataValues || u.division || null,
+            }));
+
+            if (targetUserIds.length === 0) {
                 return res.status(200).json({
                     success: true,
                     message: "Data kalender sistem berhasil dimuat",
                     data: {
-                        period, workingDays: [1,2,3,4,5], holidays: [], users: [],
-                        attendances: [], logbooks: [], leaves: [], allDivisions,
-                        summary: { totalUsers: 0, totalAttendances: 0, lateCount: 0, totalHolidays: 0, leaveStats: { approved: 0, pending: 0, rejected: 0 } },
-                        divisionStats: [], memberStats: [],
+                        period,
+                        workingDays,
+                        holidays,
+                        allDivisions,
+                        users: scopedUsersFlat,
+                        attendances: [],
+                        logbooks: [],
+                        leaves: [],
+                        summary: {
+                            totalUsers: 0,
+                            totalAttendances: 0,
+                            onTimeCount: 0,
+                            lateCount: 0,
+                            totalHolidays: holidays.length,
+                            totalLogbooks: 0,
+                            leaveStats: { approved: 0, pending: 0, rejected: 0 },
+                            workingDaysElapsed: 0,
+                        },
+                        divisionStats: [],
+                        memberStats: [],
                     },
                 });
             }
 
-            // Parallel queries
-            const [workingDays, holidays, attendances, logbooks, leaves] = await Promise.all([
-                CalendarController.getWorkingDaysConfig(),
-                Holiday.findAll({
-                    where: { date: { [Op.between]: [firstDay, lastDay] }, is_active: true },
-                    attributes: ["id", "date", "name", "is_national"],
-                    order: [["date", "ASC"]],
-                    raw: true,
-                }),
+            const effectiveLastDay = lastDay > todayStr ? todayStr : lastDay;
+            if (firstDay <= effectiveLastDay) {
+                await Promise.all(
+                    targetUserIds.map((id) =>
+                        AttendanceService.ensureAttendanceRecords(
+                            id,
+                            firstDay,
+                            effectiveLastDay,
+                        ),
+                    ),
+                );
+            }
+
+            const [attendances, logbooks, leaves] = await Promise.all([
                 Attendance.findAll({
-                    where: { user_id: { [Op.in]: userIds }, date: { [Op.between]: [firstDay, lastDay] } },
-                    include: [{
-                        model: User, as: "user",
-                        attributes: ["id", "name", "division_id"],
-                        include: [{ model: Division, as: "division", attributes: ["id", "name"] }],
-                    }],
-                    attributes: ["id", "user_id", "date", "check_in_time", "check_out_time", "status", "work_type"],
+                    where: {
+                        user_id: { [Op.in]: targetUserIds },
+                        date: { [Op.between]: [firstDay, lastDay] },
+                    },
+                    include: [
+                        {
+                            model: User,
+                            as: "user",
+                            attributes: ["id", "name", "division_id"],
+                            include: [
+                                { model: Division, as: "division", attributes: ["id", "name"] },
+                            ],
+                        },
+                    ],
+                    attributes: [
+                        "id", "user_id", "date", "check_in_time",
+                        "check_out_time", "status", "work_type",
+                    ],
                     order: [["date", "ASC"]],
                 }),
                 Logbook.findAll({
-                    where: { user_id: { [Op.in]: userIds }, date: { [Op.between]: [firstDay, lastDay] } },
-                    include: [{ model: User, as: "user", attributes: ["id", "name", "division_id"] }],
+                    where: {
+                        user_id: { [Op.in]: targetUserIds },
+                        date: { [Op.between]: [firstDay, lastDay] },
+                        status: { [Op.ne]: "not_filled" },
+                    },
+                    include: [
+                        { model: User, as: "user", attributes: ["id", "name", "division_id"] },
+                    ],
                     attributes: ["id", "user_id", "date", "activity", "status", "created_at"],
                     order: [["date", "ASC"]],
                 }),
                 Leave.findAll({
                     where: {
-                        user_id: { [Op.in]: userIds },
-                        [Op.or]: [
-                            { start_date: { [Op.between]: [firstDay, lastDay] } },
-                            { end_date: { [Op.between]: [firstDay, lastDay] } },
-                            { [Op.and]: [{ start_date: { [Op.lte]: firstDay } }, { end_date: { [Op.gte]: lastDay } }] },
-                        ],
+                        user_id: { [Op.in]: targetUserIds },
+                        start_date: { [Op.lte]: lastDay },
+                        end_date: { [Op.gte]: firstDay },
                     },
-                    include: [{ model: User, as: "user", attributes: ["id", "name", "division_id"] }],
-                    attributes: ["id", "user_id", "start_date", "end_date", "type", "status", "reason"],
+                    include: [
+                        { model: User, as: "user", attributes: ["id", "name", "division_id"] },
+                    ],
+                    attributes: [
+                        "id", "user_id", "start_date", "end_date",
+                        "type", "status", "reason",
+                    ],
                     order: [["start_date", "ASC"]],
                 }),
             ]);
 
-            // Flatten to raw for frontend
-            const attendancesRaw = attendances.map(a => ({
-                id: a.id, user_id: a.user_id, date: a.date,
-                check_in_time: a.check_in_time, check_out_time: a.check_out_time,
-                status: a.status, work_type: a.work_type,
-                user: a.user ? { id: a.user.id, name: a.user.name, division_id: a.user.division_id, division: a.user.division?.dataValues } : null,
-            }));
-            const logbooksRaw = logbooks.map(l => ({
-                id: l.id, user_id: l.user_id, date: l.date,
-                activity: l.activity, status: l.status, created_at: l.created_at,
-                user: l.user ? { id: l.user.id, name: l.user.name, division_id: l.user.division_id } : null,
-            }));
-            const leavesRaw = leaves.map(l => ({
-                id: l.id, user_id: l.user_id, start_date: l.start_date, end_date: l.end_date,
-                type: l.type, status: l.status, reason: l.reason,
-                user: l.user ? { id: l.user.id, name: l.user.name, division_id: l.user.division_id } : null,
+            const holidayDates = new Set(holidays.map((h) => String(h.date).slice(0, 10)));
+
+            const attendancesRaw = attendances.map((a) => {
+                const dKey = String(a.date).slice(0, 10);
+                const status = a.status === "absent" && holidayDates.has(dKey) ? "holiday" : a.status;
+                return {
+                    id: a.id,
+                    user_id: a.user_id,
+                    date: dKey,
+                    check_in_time: a.check_in_time,
+                    check_out_time: a.check_out_time,
+                    status,
+                    work_type: a.work_type,
+                    user: a.user
+                        ? {
+                              id: a.user.id,
+                              name: a.user.name,
+                              division_id: a.user.division_id,
+                              division: a.user.division?.dataValues || a.user.division || null,
+                          }
+                        : null,
+                };
+            });
+
+            const logbooksRaw = logbooks.map((l) => ({
+                id: l.id,
+                user_id: l.user_id,
+                date: String(l.date).slice(0, 10),
+                activity: l.activity,
+                status: l.status,
+                created_at: l.created_at,
+                user: l.user
+                    ? { id: l.user.id, name: l.user.name, division_id: l.user.division_id }
+                    : null,
             }));
 
-            // Global summary
-            const approvedLeaves = leavesRaw.filter(l => l.status === "approved");
+            const leavesRaw = leaves.map((l) => ({
+                id: l.id,
+                user_id: l.user_id,
+                start_date: String(l.start_date).slice(0, 10),
+                end_date: String(l.end_date).slice(0, 10),
+                type: l.type,
+                status: l.status,
+                reason: l.reason,
+                user: l.user
+                    ? { id: l.user.id, name: l.user.name, division_id: l.user.division_id }
+                    : null,
+            }));
+
+            const realAttendances = attendancesRaw.filter(
+                (a) => a.status !== "absent" && a.status !== "holiday",
+            );
+
+            // If filtered to a single user, include `user` & user-specific summary
+            if (user_id) {
+                const targetUserId = parseInt(user_id, 10);
+                const selectedUser = scopedUsersFlat.find((u) => u.id === targetUserId) || null;
+                const alphaStats = await AlphaCalculationService.calculateMonthlyAlpha(
+                    targetUserId,
+                    period.year,
+                    period.month,
+                );
+
+                return res.status(200).json({
+                    success: true,
+                    message: "Data kalender user berhasil dimuat",
+                    data: {
+                        period,
+                        user: selectedUser,
+                        workingDays,
+                        holidays,
+                        allDivisions,
+                        users: scopedUsersFlat,
+                        attendances: attendancesRaw,
+                        logbooks: logbooksRaw,
+                        leaves: leavesRaw.filter(
+                            (l) => l.status === "approved" || l.status === "pending",
+                        ),
+                        summary: {
+                            totalUsers: 1,
+                            totalAttendances: realAttendances.length,
+                            onTimeCount: realAttendances.filter((a) => a.status === "present").length,
+                            lateCount: realAttendances.filter((a) => a.status === "late").length,
+                            offsiteCount: realAttendances.filter((a) => a.work_type === "offsite").length,
+                            absentCount: alphaStats.alphaCount || 0,
+                            leaveCount: alphaStats.leaveDays || 0,
+                            leaveDays: alphaStats.leaveDays || 0,
+                            totalLogbooks: logbooksRaw.length,
+                            totalHolidays: holidays.length,
+                            expectedWorkingDays: alphaStats.expectedWorkingDays || 0,
+                            leaveStats: {
+                                approved: leavesRaw.filter((l) => l.status === "approved").length,
+                                pending: leavesRaw.filter((l) => l.status === "pending").length,
+                                rejected: leavesRaw.filter((l) => l.status === "rejected").length,
+                            },
+                        },
+                        divisionStats: [],
+                        memberStats: [],
+                    },
+                });
+            }
+
+            // Working days elapsed (Jakarta local dates — zero UTC bug!)
+            const startObj = parseYMD(firstDay);
+            const endObj = parseYMD(effectiveLastDay);
+            let workingDaysElapsed = 0;
+            if (startObj <= endObj) {
+                for (let d = new Date(startObj); d <= endObj; d.setDate(d.getDate() + 1)) {
+                    const ds = formatLocalYMD(d);
+                    if (workingDays.includes(d.getDay()) && !holidayDates.has(ds)) {
+                        workingDaysElapsed++;
+                    }
+                }
+            }
+
+            const approvedLeaves = leavesRaw.filter((l) => l.status === "approved");
             const summary = {
-                totalUsers: users.length,
-                totalAttendances: attendancesRaw.filter(a => a.status !== "absent").length,
-                lateCount: attendancesRaw.filter(a => a.status === "late").length,
+                totalUsers: targetUsers.length,
+                totalAttendances: realAttendances.length,
+                onTimeCount: realAttendances.filter((a) => a.status === "present").length,
+                lateCount: realAttendances.filter((a) => a.status === "late").length,
                 totalHolidays: holidays.length,
                 totalLogbooks: logbooksRaw.length,
                 leaveStats: {
                     approved: approvedLeaves.length,
-                    pending: leavesRaw.filter(l => l.status === "pending").length,
-                    rejected: leavesRaw.filter(l => l.status === "rejected").length,
+                    pending: leavesRaw.filter((l) => l.status === "pending").length,
+                    rejected: leavesRaw.filter((l) => l.status === "rejected").length,
                 },
-                workingDaysElapsed: (() => {
-                    const today = new Date(); const end = new Date(lastDay);
-                    const cap = today < end ? today : end;
-                    const start = new Date(firstDay); let count = 0;
-                    for (let d = new Date(start); d <= cap; d.setDate(d.getDate() + 1)) {
-                        if (workingDays.includes(d.getDay()) && !holidays.some(h => h.date === d.toISOString().split("T")[0])) count++;
-                    }
-                    return count || 1;
-                })(),
+                workingDaysElapsed,
             };
 
-            // Per-division stats
+            // Per-member stats (accurate via AlphaCalculationService)
+            const memberStats = await Promise.all(
+                targetUsers.map(async (u) => {
+                    try {
+                        const alphaStats =
+                            await AlphaCalculationService.calculateMonthlyAlpha(
+                                u.id,
+                                period.year,
+                                period.month,
+                            );
+                        const userRealAtts = realAttendances.filter(
+                            (a) => a.user_id === u.id,
+                        );
+                        const expected = alphaStats.expectedWorkingDays || 0;
+                        const attendanceDays = alphaStats.attendanceDays || 0;
+                        return {
+                            id: u.id,
+                            name: u.name,
+                            role: u.role,
+                            divisionId: u.division_id,
+                            divisionName:
+                                u.division?.dataValues?.name || u.division?.name || "-",
+                            attendanceDays,
+                            lateDays: userRealAtts.filter((a) => a.status === "late").length,
+                            absentDays: alphaStats.alphaCount || 0,
+                            leaveDays: alphaStats.leaveDays || 0,
+                            logbookDays: logbooksRaw.filter((l) => l.user_id === u.id).length,
+                            expectedWorkingDays: expected,
+                            attendanceRate:
+                                expected > 0
+                                    ? Math.min(100, Math.round((attendanceDays / expected) * 100))
+                                    : 0,
+                        };
+                    } catch {
+                        return {
+                            id: u.id,
+                            name: u.name,
+                            role: u.role,
+                            divisionId: u.division_id,
+                            divisionName: "-",
+                            attendanceDays: 0,
+                            lateDays: 0,
+                            absentDays: 0,
+                            leaveDays: 0,
+                            logbookDays: 0,
+                            expectedWorkingDays: 0,
+                            attendanceRate: 0,
+                        };
+                    }
+                }),
+            );
+
+            // Aggregate division stats cleanly from accurate memberStats (never counts absent as present!)
             const divisionMap = {};
-            allDivisions.forEach(div => {
+            allDivisions.forEach((div) => {
                 divisionMap[div.id] = {
-                    id: div.id, name: div.name,
-                    memberCount: 0, attendanceDays: 0, lateDays: 0, absentDays: 0, leaveDays: 0, logbookCount: 0, attendanceRate: 0,
+                    id: div.id,
+                    name: div.name,
+                    memberCount: 0,
+                    attendanceDays: 0,
+                    lateDays: 0,
+                    absentDays: 0,
+                    leaveDays: 0,
+                    logbookCount: 0,
+                    expectedTotal: 0,
+                    attendanceRate: 0,
                 };
             });
-            users.forEach(u => {
-                const divId = u.division_id;
-                if (divId && divisionMap[divId]) divisionMap[divId].memberCount++;
-            });
-            attendancesRaw.forEach(a => {
-                const divId = a.user?.division_id;
-                if (divId && divisionMap[divId]) {
-                    divisionMap[divId].attendanceDays++;
-                    if (a.status === "late") divisionMap[divId].lateDays++;
-                }
-            });
-            logbooksRaw.forEach(l => {
-                const divId = l.user?.division_id;
-                if (divId && divisionMap[divId]) divisionMap[divId].logbookCount++;
-            });
-            const divisionStats = Object.values(divisionMap)
-                .filter(d => d.memberCount > 0)
-                .map(d => {
-                    const expectedTotal = d.memberCount * summary.workingDaysElapsed;
-                    d.absentDays = Math.max(0, expectedTotal - d.attendanceDays - d.leaveDays);
-                    d.attendanceRate = expectedTotal > 0 ? Math.round((d.attendanceDays / expectedTotal) * 100) : 0;
-                    return d;
-                });
 
-            // Per-member stats (for user-level view or member scorecard)
-            const memberStatsPromises = users.map(async (u) => {
-                try {
-                    const alphaStats = await AlphaCalculationService.calculateMonthlyAlpha(u.id, period.year, period.month);
-                    const userAtts = attendancesRaw.filter(a => a.user_id === u.id);
-                    const expectedWorkingDays = alphaStats.expectedWorkingDays || 1;
-                    const attendanceDays = alphaStats.attendanceDays || 0;
-                    return {
-                        id: u.id, name: u.name, role: u.role,
-                        divisionId: u.division_id,
-                        divisionName: u.division?.dataValues?.name || u.division?.name || "-",
-                        attendanceDays,
-                        lateDays: userAtts.filter(a => a.status === "late").length,
-                        absentDays: alphaStats.alphaCount || 0,
-                        leaveDays: alphaStats.leaveDays || 0,
-                        logbookDays: logbooksRaw.filter(l => l.user_id === u.id).length,
-                        attendanceRate: Math.min(100, Math.round((attendanceDays / expectedWorkingDays) * 100)),
-                    };
-                } catch {
-                    return { id: u.id, name: u.name, role: u.role, divisionId: u.division_id, divisionName: "-", attendanceDays: 0, lateDays: 0, absentDays: 0, leaveDays: 0, logbookDays: 0, attendanceRate: 0 };
+            memberStats.forEach((m) => {
+                if (m.divisionId && divisionMap[m.divisionId]) {
+                    const div = divisionMap[m.divisionId];
+                    div.memberCount++;
+                    div.attendanceDays += m.attendanceDays;
+                    div.lateDays += m.lateDays;
+                    div.absentDays += m.absentDays;
+                    div.leaveDays += m.leaveDays;
+                    div.logbookCount += m.logbookDays;
+                    div.expectedTotal += m.expectedWorkingDays;
                 }
             });
-            const memberStats = await Promise.all(memberStatsPromises);
+
+            const divisionStats = Object.values(divisionMap)
+                .filter((d) => d.memberCount > 0)
+                .map((d) => ({
+                    ...d,
+                    attendanceRate:
+                        d.expectedTotal > 0
+                            ? Math.min(100, Math.round((d.attendanceDays / d.expectedTotal) * 100))
+                            : 0,
+                }));
 
             return res.status(200).json({
                 success: true,
                 message: "Data kalender sistem berhasil dimuat",
                 data: {
-                    period, workingDays, holidays, allDivisions,
-                    users: users.map(u => ({ id: u.id, name: u.name, role: u.role, division_id: u.division_id, created_at: u.created_at, division: u.division?.dataValues })),
+                    period,
+                    workingDays,
+                    holidays,
+                    allDivisions,
+                    users: scopedUsersFlat,
                     attendances: attendancesRaw,
                     logbooks: logbooksRaw,
                     leaves: leavesRaw,
@@ -1408,145 +1549,284 @@ class CalendarController {
             return res.status(500).json({
                 success: false,
                 message: "Gagal memuat data kalender sistem",
-                error: process.env.NODE_ENV === "development" ? error.message : undefined,
             });
         }
     }
 
     /**
-
-     * ADMIN ROLE: Get comprehensive date detail for all users
-     * Optimized dengan parallel queries
-     *
-     * @route GET /api/admin/calendar/:date
-     * @access Private (Admin)
+     * ADMIN ROLE: Get comprehensive date detail (org/division or specific user)
+     * @route GET /api/admin/calendar/date/:date
      */
     static async getAdminDateDetail(req, res) {
         try {
             const { date } = req.params;
-            const { division_id } = req.query;
+            const { division_id, user_id } = req.query;
 
-            // Validate date format and check if future date
-            const validation = validateDateInput(date);
-            if (!validation.isValid) {
+            if (!DATE_RE.test(date)) {
                 return res.status(400).json({
                     success: false,
-                    message: validation.error,
+                    message: "Format tanggal tidak valid. Gunakan YYYY-MM-DD",
                 });
             }
 
-            // Additional check for future dates (security layer)
-            if (isFutureDate(date)) {
-                return res.status(403).json({
-                    success: false,
-                    message: "Tidak dapat mengakses data tanggal di masa depan",
-                });
-            }
-
-            // Calculate day info
-            const targetDate = new Date(date + "T00:00:00");
+            const workingDays = await getWorkingDaysConfig();
+            const targetDate = parseYMD(date);
             const dayOfWeek = targetDate.getDay();
+            const isWorkingDay = workingDays.includes(dayOfWeek);
+            const future = isFutureDate(date);
 
-            // Build user filter — only role:user (exclude admin and supervisor)
-            const userWhereClause = { role: "user", is_active: true };
-            if (division_id) {
-                userWhereClause.division_id = parseInt(division_id);
-            }
-
-            // Get users
-            const users = await User.findAll({
-                where: userWhereClause,
-                attributes: ["id", "name", "email", "role"],
-                include: [
-                    {
-                        model: Division,
-                        as: "division",
-                        attributes: ["id", "name"],
-                    },
-                ],
-                raw: false,
+            const holiday = await Holiday.findOne({
+                where: { date, is_active: true },
+                attributes: ["id", "date", "name", "description", "type", "is_national"],
+                raw: true,
             });
 
-            const userIds = users.map((user) => user.id);
+            if (future) {
+                if (user_id) {
+                    const targetUserId = parseInt(user_id, 10);
+                    const targetUser = await User.findByPk(targetUserId, {
+                        attributes: ["id", "name", "email", "division_id", "created_at"],
+                        include: [{ model: Division, as: "division", attributes: ["id", "name"] }],
+                    });
+                    const futureLeave = targetUser
+                        ? await Leave.findOne({
+                              where: {
+                                  user_id: targetUserId,
+                                  start_date: { [Op.lte]: date },
+                                  end_date: { [Op.gte]: date },
+                              },
+                              include: [
+                                  { model: User, as: "reviewer", attributes: ["id", "name", "role"], required: false },
+                              ],
+                              order: [["created_at", "DESC"]],
+                          })
+                        : null;
 
-            // Parallel queries
-            const [holiday, attendances, logbooks, leaves] = await Promise.all([
-                Holiday.findOne({
-                    where: { date, is_active: true },
-                    include: [
-                        {
-                            model: User,
-                            as: "creator",
-                            attributes: ["id", "name"],
+                    return res.status(200).json({
+                        success: true,
+                        message: "Info tanggal mendatang berhasil dimuat",
+                        data: {
+                            date,
+                            dayOfWeek,
+                            isWorkingDay,
+                            isFuture: true,
+                            holiday,
+                            viewMode: "user",
+                            user: targetUser,
+                            attendance: null,
+                            logbook: null,
+                            leave: futureLeave,
                         },
-                    ],
-                }),
-                Attendance.findAll({
-                    where: {
-                        user_id: { [Op.in]: userIds },
-                        date: date,
-                    },
-                    include: [
-                        {
-                            model: User,
-                            as: "user",
-                            attributes: ["id", "name", "email"],
-                            include: [
-                                {
-                                    model: Division,
-                                    as: "division",
-                                    attributes: ["id", "name"],
-                                },
-                            ],
-                        },
-                    ],
-                    order: [["check_in_time", "ASC"]],
-                }),
-                Logbook.findAll({
-                    where: {
-                        user_id: { [Op.in]: userIds },
+                    });
+                }
+
+                const userWhereClause = { role: "user", is_active: true };
+                if (division_id) userWhereClause.division_id = parseInt(division_id, 10);
+                const scopedUsers = await User.findAll({
+                    where: userWhereClause,
+                    attributes: ["id", "name"],
+                    raw: true,
+                });
+                const scopedIds = scopedUsers.map((u) => u.id);
+                const futureLeaves =
+                    scopedIds.length > 0
+                        ? await Leave.findAll({
+                              where: {
+                                  user_id: { [Op.in]: scopedIds },
+                                  start_date: { [Op.lte]: date },
+                                  end_date: { [Op.gte]: date },
+                              },
+                              include: [
+                                  { model: User, as: "user", attributes: ["id", "name"] },
+                                  { model: User, as: "reviewer", attributes: ["id", "name", "role"], required: false },
+                              ],
+                              order: [["created_at", "DESC"]],
+                          })
+                        : [];
+
+                return res.status(200).json({
+                    success: true,
+                    message: "Info tanggal mendatang berhasil dimuat",
+                    data: {
                         date,
+                        dayOfWeek,
+                        isWorkingDay,
+                        isFuture: true,
+                        holiday,
+                        viewMode: "org",
+                        users: scopedUsers,
+                        attendances: [],
+                        logbooks: [],
+                        leaves: futureLeaves,
+                        absentUsers: [],
+                        summary: {
+                            totalUsers: scopedUsers.length,
+                            presentCount: 0,
+                            onTimeCount: 0,
+                            lateCount: 0,
+                            leaveCount: futureLeaves.filter((l) => l.status === "approved").length,
+                            absentCount: 0,
+                            logbookCount: 0,
+                        },
                     },
-                    include: [
-                        {
-                            model: User,
-                            as: "user",
-                            attributes: ["id", "name"],
-                        },
-                    ],
-                    order: [["created_at", "DESC"]],
-                }),
-                Leave.findAll({
-                    where: {
-                        user_id: { [Op.in]: userIds },
-                        start_date: { [Op.lte]: date },
-                        end_date: { [Op.gte]: date },
-                    },
-                    include: [
-                        {
-                            model: User,
-                            as: "user",
-                            attributes: ["id", "name"],
-                        },
-                        {
-                            model: User,
-                            as: "reviewer",
-                            attributes: ["id", "name"],
-                        },
-                    ],
-                }),
-            ]);
+                });
+            }
 
-            // Calculate statistics
-            const approvedLeaves = leaves.filter(
-                (l) => l.status === "approved",
+            // Single user detail mode for Admin
+            if (user_id) {
+                const targetUserId = parseInt(user_id, 10);
+                const targetUser = await User.findByPk(targetUserId, {
+                    attributes: ["id", "name", "email", "division_id", "created_at"],
+                    include: [
+                        { model: Division, as: "division", attributes: ["id", "name"] },
+                    ],
+                });
+
+                if (!targetUser) {
+                    return res.status(404).json({
+                        success: false,
+                        message: "User tidak ditemukan",
+                    });
+                }
+
+                const [attendanceRaw, logbook, leave] = await Promise.all([
+                    Attendance.findOne({
+                        where: { user_id: targetUserId, date },
+                        attributes: [
+                            "id", "date", "check_in_time", "check_out_time",
+                            "status", "work_type", "check_in_address", "notes",
+                        ],
+                        raw: true,
+                    }),
+                    Logbook.findOne({
+                        where: {
+                            user_id: targetUserId,
+                            date,
+                            status: { [Op.ne]: "not_filled" },
+                        },
+                        include: [
+                            { model: User, as: "reviewer", attributes: ["id", "name", "role"], required: false },
+                        ],
+                    }),
+                    Leave.findOne({
+                        where: {
+                            user_id: targetUserId,
+                            start_date: { [Op.lte]: date },
+                            end_date: { [Op.gte]: date },
+                        },
+                        include: [
+                            { model: User, as: "reviewer", attributes: ["id", "name", "role"], required: false },
+                        ],
+                    }),
+                ]);
+
+                const attendance =
+                    attendanceRaw && attendanceRaw.status === "absent" && holiday
+                        ? null
+                        : attendanceRaw;
+
+                return res.status(200).json({
+                    success: true,
+                    message: "Detail tanggal user berhasil dimuat",
+                    data: {
+                        date,
+                        dayOfWeek,
+                        isWorkingDay,
+                        isFuture: false,
+                        holiday,
+                        viewMode: "user",
+                        user: targetUser,
+                        attendance,
+                        logbook,
+                        leave,
+                    },
+                });
+            }
+
+            // Org / Division mode
+            const userWhereClause = { role: "user", is_active: true };
+            if (division_id) {
+                userWhereClause.division_id = parseInt(division_id, 10);
+            }
+
+            const users = await User.findAll({
+                where: userWhereClause,
+                attributes: ["id", "name", "email", "role", "created_at", "division_assigned_at"],
+                include: [
+                    { model: Division, as: "division", attributes: ["id", "name"] },
+                ],
+            });
+
+            const activeUsers = users.filter((u) => isMemberActiveOnDate(u, date));
+            const userIds = activeUsers.map((u) => u.id);
+
+            const [attendancesRaw, logbooks, leaves] =
+                userIds.length > 0
+                    ? await Promise.all([
+                          Attendance.findAll({
+                              where: { user_id: { [Op.in]: userIds }, date },
+                              include: [
+                                  {
+                                      model: User,
+                                      as: "user",
+                                      attributes: ["id", "name", "email"],
+                                      include: [
+                                          { model: Division, as: "division", attributes: ["id", "name"] },
+                                      ],
+                                  },
+                              ],
+                              order: [["check_in_time", "ASC"]],
+                          }),
+                          Logbook.findAll({
+                              where: {
+                                  user_id: { [Op.in]: userIds },
+                                  date,
+                                  status: { [Op.ne]: "not_filled" },
+                              },
+                              include: [
+                                  { model: User, as: "user", attributes: ["id", "name"] },
+                              ],
+                              order: [["created_at", "DESC"]],
+                          }),
+                          Leave.findAll({
+                              where: {
+                                  user_id: { [Op.in]: userIds },
+                                  start_date: { [Op.lte]: date },
+                                  end_date: { [Op.gte]: date },
+                              },
+                              include: [
+                                  { model: User, as: "user", attributes: ["id", "name"] },
+                                  { model: User, as: "reviewer", attributes: ["id", "name", "role"], required: false },
+                              ],
+                          }),
+                      ])
+                    : [[], [], []];
+
+            const realAttendances = attendancesRaw.filter(
+                (a) => a.status !== "absent" && a.status !== "holiday",
             );
+            const presentIds = new Set(realAttendances.map((a) => a.user_id));
+            const approvedLeaves = leaves.filter((l) => l.status === "approved");
+            const leaveIds = new Set(approvedLeaves.map((l) => l.user_id));
+
+            const absentUsers =
+                isWorkingDay && !holiday
+                    ? activeUsers
+                          .filter((u) => !presentIds.has(u.id) && !leaveIds.has(u.id))
+                          .map((u) => ({
+                              id: u.id,
+                              name: u.name,
+                              division: u.division?.name || "-",
+                          }))
+                    : [];
+
             const summary = {
-                totalUsers: users.length,
-                presentCount: attendances.length,
+                totalUsers: activeUsers.length,
+                presentCount: realAttendances.length,
+                onTimeCount: realAttendances.filter((a) => a.status === "present").length,
+                lateCount: realAttendances.filter((a) => a.status === "late").length,
                 leaveCount: approvedLeaves.length,
-                absentCount:
-                    users.length - attendances.length - approvedLeaves.length,
+                absentCount: absentUsers.length,
                 logbookCount: logbooks.length,
             };
 
@@ -1556,11 +1836,15 @@ class CalendarController {
                 data: {
                     date,
                     dayOfWeek,
+                    isWorkingDay,
+                    isFuture: false,
                     holiday,
-                    users,
-                    attendances,
+                    viewMode: "org",
+                    users: activeUsers,
+                    attendances: realAttendances,
                     logbooks,
                     leaves,
+                    absentUsers,
                     summary,
                 },
             });
@@ -1569,10 +1853,6 @@ class CalendarController {
             return res.status(500).json({
                 success: false,
                 message: "Gagal memuat detail tanggal sistem",
-                error:
-                    process.env.NODE_ENV === "development"
-                        ? error.message
-                        : undefined,
             });
         }
     }

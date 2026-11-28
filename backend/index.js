@@ -6,12 +6,25 @@ import { testConnection } from "./database/db.js";
 import router from "./routes/index.js";
 import { startAutoCheckoutScheduler } from "./utils/autoCheckoutScheduler.js";
 import HolidaySyncService from "./services/HolidaySyncService.js";
+import NotificationService from "./services/NotificationService.js";
+import DatabaseBackupService from "./services/DatabaseBackupService.js";
 import { sanitizeBody } from "./middlewares/inputValidator.js";
 
 dotenv.config();
 
 const app = express();
 const PORT = process.env.APP_PORT || 3001;
+const isProduction = process.env.NODE_ENV === "production";
+
+app.disable("x-powered-by");
+
+// Basic security headers
+app.use((req, res, next) => {
+    res.setHeader("X-Content-Type-Options", "nosniff");
+    res.setHeader("X-Frame-Options", "SAMEORIGIN");
+    res.setHeader("Referrer-Policy", "strict-origin-when-cross-origin");
+    next();
+});
 
 // CORS configuration
 const corsOptions = {
@@ -19,15 +32,15 @@ const corsOptions = {
         // Allow requests with no origin (like mobile apps, curl, Postman)
         if (!origin) return callback(null, true);
 
-        // Allow localhost on any port for development
-        if (origin.startsWith("http://localhost:")) {
+        // Allow localhost on any port ONLY in non-production environments
+        if (!isProduction && origin.startsWith("http://localhost:")) {
             return callback(null, true);
         }
 
         // Check against allowed origins
         const allowedOrigins = [
-            "http://localhost:5173",
-            "http://localhost:3000",
+            !isProduction && "http://localhost:5173",
+            !isProduction && "http://localhost:3000",
             process.env.CLIENT_URL,
         ].filter(Boolean);
 
@@ -37,7 +50,7 @@ const corsOptions = {
             callback(new Error("Not allowed by CORS"));
         }
     },
-    methods: ["GET", "POST", "PUT", "DELETE", "OPTIONS"],
+    methods: ["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
     allowedHeaders: ["Content-Type", "Authorization"],
     credentials: true,
 };
@@ -61,18 +74,21 @@ app.get("/health", (req, res) => {
     res.json({ status: "OK", message: "Attendance API is running" });
 });
 
-// Error handling
+// Error handling (never expose internal error details in production)
 app.use((err, req, res, next) => {
     console.error(err.stack);
     res.status(500).json({
+        success: false,
         message: "Internal Server Error",
-        error: err.message,
+        ...(isProduction ? {} : { error: err.message }),
     });
 });
 
 app.listen(PORT, async () => {
     testConnection();
+    await NotificationService.ensureTable();
     await startAutoCheckoutScheduler(); // Initialize auto checkout scheduler
     HolidaySyncService.startCron(); // Initialize auto holiday sync
+    await DatabaseBackupService.startScheduler(); // Initialize auto DB backup scheduler
     console.log(`Server running on port ${PORT}`);
 });

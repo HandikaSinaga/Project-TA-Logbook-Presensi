@@ -3,6 +3,8 @@ import axiosInstance from "../../utils/axiosInstance";
 import { API_URL, getAvatarUrl } from "../../utils/Constant";
 import toast from "react-hot-toast";
 import AdvancedFilters from "../../components/common/AdvancedFilters";
+import AppModal from "../../components/common/AppModal";
+import ConfirmModal from "../../components/common/ConfirmModal";
 
 const AdminUsers = () => {
     const [loading, setLoading] = useState(true);
@@ -1108,104 +1110,81 @@ const AdminUsers = () => {
                 </div>
             </div>
 
-            {/* Add/Edit Modal */}
-            {showModal && (
-                <div
-                    className="modal fade show d-block"
-                    style={{ backgroundColor: "rgba(0,0,0,0.5)" }}
-                    onClick={(e) => {
-                        if (e.target === e.currentTarget) {
-                            setShowModal(false);
-                            setEditingId(null);
-                            setDivisionSearch("");
-                            setShowPassword(false);
-                            setFormData({
-                                name: "",
-                                email: "",
-                                nip: "",
-                                phone: "",
-                                address: "",
-                                role: "user",
-                                division_id: "",
-                                periode: "",
-                                sumber_magang: "kampus",
-                                supervisor_id: "",
-                                password: "",
-                                is_active: true,
-                                position: "",
-                                bio: "",
-                                linkedin: "",
-                                instagram: "",
-                                telegram: "",
-                                github: "",
-                                twitter: "",
-                                facebook: "",
-                            });
-                        }
-                    }}
-                >
-                    <div className="modal-dialog modal-xl modal-dialog-centered">
-                        <div className="modal-content shadow-lg border-0">
-                            <div className="modal-header bg-primary text-white border-0">
-                                <h5 className="modal-title d-flex align-items-center">
-                                    <i
-                                        className={`bi ${
-                                            editingId
-                                                ? "bi-pencil-square"
-                                                : "bi-person-plus-fill"
-                                        } me-2`}
-                                    ></i>
-                                    {editingId ? "Edit User" : "Tambah User"}
-                                </h5>
-                                <button
-                                    type="button"
-                                    className="btn-close btn-close-white"
-                                    onClick={() => {
-                                        setShowModal(false);
-                                        setEditingId(null);
-                                        setDivisionSearch("");
-                                        setShowPassword(false);
-                                        setFormData({
-                                            name: "",
-                                            email: "",
-                                            nip: "",
-                                            phone: "",
-                                            address: "",
-                                            role: "user",
-                                            division_id: "",
-                                            periode: "",
-                                            sumber_magang: "kampus",
-                                            supervisor_id: "",
-                                            password: "",
-                                            is_active: true,
-                                            position: "",
-                                            bio: "",
-                                            linkedin: "",
-                                            instagram: "",
-                                            telegram: "",
-                                            github: "",
-                                            twitter: "",
-                                            facebook: "",
-                                        });
-                                    }}
-                                ></button>
-                            </div>
-                            <form onSubmit={handleSubmit}>
-                                <div
-                                    className="modal-body"
-                                    ref={modalBodyRef}
-                                    style={{
-                                        maxHeight: "70vh",
-                                        overflowY: "auto",
-                                    }}
-                                >
-                                    {/* Info Dasar Section */}
-                                    <div className="mb-4">
-                                        <h6 className="text-primary mb-3 pb-2 border-bottom">
-                                            <i className="bi bi-person-badge me-2"></i>
-                                            Informasi Dasar
-                                        </h6>
-                                        <div className="row g-3">
+            {/* Add/Edit User Modal */}
+            <AppModal
+                show={showModal}
+                onClose={() => {
+                    setShowModal(false);
+                    setEditingId(null);
+                    setDivisionSearch("");
+                    setShowPassword(false);
+                    setFormData({
+                        name: "",
+                        email: "",
+                        nip: "",
+                        phone: "",
+                        address: "",
+                        role: "user",
+                        division_id: "",
+                        periode: "",
+                        sumber_magang: "kampus",
+                        supervisor_id: "",
+                        password: "",
+                        is_active: true,
+                        position: "",
+                        bio: "",
+                        linkedin: "",
+                        instagram: "",
+                        telegram: "",
+                        github: "",
+                        twitter: "",
+                        facebook: "",
+                    });
+                }}
+                title={editingId ? "Edit User" : "Tambah User"}
+                subtitle={
+                    editingId
+                        ? "Perbarui data profil, role, dan penempatan pengguna"
+                        : "Lengkapi data akun pengguna baru sistem presensi"
+                }
+                icon={editingId ? "bi-pencil-square" : "bi-person-plus-fill"}
+                tone={editingId ? "warning" : "primary"}
+                size="xl"
+                staticBackdrop
+                footer={
+                    <>
+                        <button
+                            type="button"
+                            className="btn btn-outline-secondary btn-compact-mobile"
+                            onClick={() => {
+                                setShowModal(false);
+                                setEditingId(null);
+                                setDivisionSearch("");
+                                setShowPassword(false);
+                            }}
+                        >
+                            Batal
+                        </button>
+                        <button
+                            type="submit"
+                            form="admin-user-form"
+                            className="btn btn-primary btn-compact-mobile"
+                        >
+                            <i className="bi bi-check-lg" aria-hidden="true" />
+                            {editingId ? "Simpan Perubahan" : "Simpan User"}
+                        </button>
+                    </>
+                }
+            >
+                <form id="admin-user-form" onSubmit={handleSubmit}>
+                    <div ref={modalBodyRef}>
+                        {/* Info Dasar Section */}
+                        <div className="mb-4">
+                            <h6 className="text-primary mb-3 pb-2 border-bottom">
+                                <i className="bi bi-person-badge me-2"></i>
+                                Informasi Dasar
+                            </h6>
+                            <div className="row g-3">
                                             {/* Nama */}
                                             <div className="col-md-6">
                                                 <label className="form-label fw-semibold">
@@ -1842,82 +1821,75 @@ const AdminUsers = () => {
                                             </div>
                                         </div>
                                     )}
-                                </div>
-                                <div className="modal-footer border-top">
-                                    <button
-                                        type="button"
-                                        className="btn btn-secondary px-4"
-                                        onClick={() => {
-                                            setShowModal(false);
-                                            setEditingId(null);
-                                            setDivisionSearch("");
-                                            setShowPassword(false);
-                                        }}
-                                    >
-                                        <i className="bi bi-x-circle me-2"></i>
-                                        Batal
-                                    </button>
-                                    <button
-                                        type="submit"
-                                        className="btn btn-primary px-4"
-                                    >
-                                        <i className="bi bi-check-circle me-2"></i>
-                                        Simpan
-                                    </button>
-                                </div>
-                            </form>
-                        </div>
                     </div>
-                </div>
-            )}
+                </form>
+            </AppModal>
 
             {/* Import Modal */}
-            {showImportModal && (
-                <div
-                    className="modal fade show d-block"
-                    style={{ backgroundColor: "rgba(0,0,0,0.5)" }}
-                    onClick={(e) => {
-                        if (e.target === e.currentTarget) {
-                            setShowImportModal(false);
-                            setImportFile(null);
-                        }
-                    }}
-                >
-                    <div className="modal-dialog modal-lg modal-dialog-centered">
-                        <div className="modal-content shadow-lg border-0">
-                            <div className="modal-header bg-success text-white border-0">
-                                <h5 className="modal-title d-flex align-items-center">
-                                    <i className="bi bi-file-earmark-arrow-up me-2"></i>
-                                    Import User dari Excel
-                                </h5>
-                                <button
-                                    type="button"
-                                    className="btn-close btn-close-white"
-                                    onClick={() => {
-                                        setShowImportModal(false);
-                                        setImportFile(null);
-                                    }}
-                                ></button>
-                            </div>
-                            <div
-                                className="modal-body"
-                                ref={importModalRef}
-                                style={{ maxHeight: "70vh", overflowY: "auto" }}
-                            >
-                                {/* Drag & Drop Area */}
-                                <div
-                                    className={`border-3 border-dashed rounded-3 p-5 text-center transition-all ${
-                                        isDragging
-                                            ? "border-success bg-success bg-opacity-10 shadow-sm"
-                                            : "border-secondary"
-                                    }`}
-                                    onDragOver={handleDragOver}
-                                    onDragLeave={handleDragLeave}
-                                    onDrop={handleDrop}
-                                    onClick={() =>
-                                        fileInputRef.current?.click()
-                                    }
-                                    style={{
+            <AppModal
+                show={showImportModal}
+                onClose={() => {
+                    setShowImportModal(false);
+                    setImportFile(null);
+                }}
+                title="Import User dari Excel"
+                subtitle="Unggah file .xlsx atau .xls sesuai template"
+                icon="bi-file-earmark-arrow-up"
+                tone="success"
+                size="lg"
+                staticBackdrop
+                preventClose={importing}
+                footer={
+                    <>
+                        <button
+                            type="button"
+                            className="btn btn-outline-secondary btn-compact-mobile"
+                            onClick={() => {
+                                setShowImportModal(false);
+                                setImportFile(null);
+                            }}
+                            disabled={importing}
+                        >
+                            Batal
+                        </button>
+                        <button
+                            type="button"
+                            className="btn btn-success btn-compact-mobile"
+                            onClick={handleImportSubmit}
+                            disabled={!importFile || importing}
+                        >
+                            {importing ? (
+                                <>
+                                    <span
+                                        className="spinner-border spinner-border-sm"
+                                        role="status"
+                                        aria-hidden="true"
+                                    ></span>
+                                    Mengimpor...
+                                </>
+                            ) : (
+                                <>
+                                    <i className="bi bi-check-lg" aria-hidden="true" />
+                                    Import Sekarang
+                                </>
+                            )}
+                        </button>
+                    </>
+                }
+            >
+                <div ref={importModalRef}>
+                    {/* Drag & Drop Area */}
+                    <div
+                        className={`border-3 border-dashed rounded-3 p-4 p-md-5 text-center transition-all ${
+                            isDragging
+                                ? "border-success bg-success bg-opacity-10 shadow-sm"
+                                : "border-secondary"
+                        }`}
+                        onDragOver={handleDragOver}
+                        onDragLeave={handleDragLeave}
+                        onDrop={handleDrop}
+                        onClick={() => fileInputRef.current?.click()}
+                        style={{
                                         cursor: "pointer",
                                         transition: "all 0.3s ease",
                                     }}
@@ -2013,96 +1985,65 @@ const AdminUsers = () => {
                                     <i className="bi bi-download me-2"></i>
                                     Download Template Excel
                                 </button>
-                            </div>
-                            <div className="modal-footer border-top">
-                                <button
-                                    type="button"
-                                    className="btn btn-secondary px-4"
-                                    onClick={() => {
-                                        setShowImportModal(false);
-                                        setImportFile(null);
-                                    }}
-                                    disabled={importing}
-                                >
-                                    <i className="bi bi-x-circle me-2"></i>
-                                    Batal
-                                </button>
-                                <button
-                                    type="button"
-                                    className="btn btn-success px-4"
-                                    onClick={handleImportSubmit}
-                                    disabled={!importFile || importing}
-                                >
-                                    {importing ? (
-                                        <>
-                                            <span
-                                                className="spinner-border spinner-border-sm me-2"
-                                                role="status"
-                                            ></span>
-                                            Importing...
-                                        </>
-                                    ) : (
-                                        <>
-                                            <i className="bi bi-check-circle me-2"></i>
-                                            Import Sekarang
-                                        </>
-                                    )}
-                                </button>
-                            </div>
-                        </div>
-                    </div>
                 </div>
-            )}
+            </AppModal>
 
             {/* Reset Password Modal */}
-            {showResetPasswordModal && (
-                <div
-                    className="modal fade show d-block"
-                    style={{ backgroundColor: "rgba(0,0,0,0.5)" }}
-                    onClick={(e) => {
-                        if (e.target === e.currentTarget) {
-                            setShowResetPasswordModal(false);
-                            setResetPasswordUserId(null);
-                            setResetPasswordData({
-                                newPassword: "",
-                                confirmPassword: "",
-                            });
-                        }
-                    }}
-                >
-                    <div className="modal-dialog modal-dialog-centered">
-                        <div className="modal-content shadow-lg border-0">
-                            <div className="modal-header bg-warning text-dark border-0">
-                                <h5 className="modal-title d-flex align-items-center">
-                                    <i className="bi bi-key-fill me-2"></i>
-                                    Reset Password User
-                                </h5>
-                                <button
-                                    type="button"
-                                    className="btn-close"
-                                    onClick={() => {
-                                        setShowResetPasswordModal(false);
-                                        setResetPasswordUserId(null);
-                                        setResetPasswordData({
-                                            newPassword: "",
-                                            confirmPassword: "",
-                                        });
-                                    }}
-                                ></button>
-                            </div>
-                            <form onSubmit={handleResetPassword}>
-                                <div
-                                    className="modal-body"
-                                    ref={resetPasswordModalRef}
-                                    style={{
-                                        maxHeight: "70vh",
-                                        overflowY: "auto",
-                                    }}
-                                >
-                                    <div className="alert alert-warning border-warning d-flex align-items-start">
-                                        <i className="bi bi-exclamation-triangle-fill me-2 fs-5 flex-shrink-0 mt-1"></i>
-                                        <div>
-                                            <strong>Perhatian:</strong> Password
+            <AppModal
+                show={showResetPasswordModal}
+                onClose={() => {
+                    setShowResetPasswordModal(false);
+                    setResetPasswordUserId(null);
+                    setResetPasswordData({
+                        newPassword: "",
+                        confirmPassword: "",
+                    });
+                }}
+                title="Reset Password User"
+                subtitle="Tetapkan kata sandi baru untuk akun pengguna"
+                icon="bi-key-fill"
+                tone="warning"
+                size="md"
+                staticBackdrop
+                footer={
+                    <>
+                        <button
+                            type="button"
+                            className="btn btn-outline-secondary btn-compact-mobile"
+                            onClick={() => {
+                                setShowResetPasswordModal(false);
+                                setResetPasswordUserId(null);
+                                setResetPasswordData({
+                                    newPassword: "",
+                                    confirmPassword: "",
+                                });
+                            }}
+                        >
+                            Batal
+                        </button>
+                        <button
+                            type="submit"
+                            form="admin-reset-password-form"
+                            className="btn btn-warning btn-compact-mobile"
+                            disabled={
+                                !resetPasswordData.newPassword ||
+                                !resetPasswordData.confirmPassword ||
+                                resetPasswordData.newPassword !==
+                                    resetPasswordData.confirmPassword
+                            }
+                        >
+                            <i className="bi bi-check-lg" aria-hidden="true" />
+                            Reset Password
+                        </button>
+                    </>
+                }
+            >
+                <form id="admin-reset-password-form" onSubmit={handleResetPassword}>
+                    <div ref={resetPasswordModalRef}>
+                        <div className="alert alert-warning border-warning d-flex align-items-start">
+                            <i className="bi bi-exclamation-triangle-fill me-2 fs-5 flex-shrink-0 mt-1"></i>
+                            <div>
+                                <strong>Perhatian:</strong> Password
                                             user akan diganti dengan password
                                             baru yang Anda tentukan.
                                         </div>
@@ -2215,94 +2156,52 @@ const AdminUsers = () => {
                                             </div>
                                         </div>
                                     </div>
-                                </div>
-                                <div className="modal-footer border-top">
-                                    <button
-                                        type="button"
-                                        className="btn btn-secondary px-4"
-                                        onClick={() => {
-                                            setShowResetPasswordModal(false);
-                                            setResetPasswordUserId(null);
-                                            setResetPasswordData({
-                                                newPassword: "",
-                                                confirmPassword: "",
-                                            });
-                                        }}
-                                    >
-                                        <i className="bi bi-x-circle me-2"></i>
-                                        Batal
-                                    </button>
-                                    <button
-                                        type="submit"
-                                        className="btn btn-warning px-4"
-                                        disabled={
-                                            !resetPasswordData.newPassword ||
-                                            !resetPasswordData.confirmPassword ||
-                                            resetPasswordData.newPassword !==
-                                                resetPasswordData.confirmPassword
-                                        }
-                                    >
-                                        <i className="bi bi-check-circle me-2"></i>
-                                        Reset Password
-                                    </button>
-                                </div>
-                            </form>
-                        </div>
                     </div>
-                </div>
-            )}
+                </form>
+            </AppModal>
 
             {/* Export Confirmation Modal */}
-            {showExportModal && (
-                <div
-                    className="modal fade show d-block"
-                    style={{
-                        backgroundColor: "rgba(0,0,0,0.5)",
-                    }}
-                    onClick={(e) => {
-                        if (e.target === e.currentTarget) {
-                            setShowExportModal(false);
-                        }
-                    }}
-                >
-                    <div className="modal-dialog modal-lg modal-dialog-centered">
-                        <div className="modal-content shadow-lg border-0">
-                            <div className="modal-header bg-info text-white border-0">
-                                <h5 className="modal-title d-flex align-items-center">
-                                    <i className="bi bi-file-earmark-arrow-down me-2"></i>
-                                    Konfirmasi Export Data
-                                </h5>
-                                <button
-                                    type="button"
-                                    className="btn-close btn-close-white"
-                                    onClick={() => setShowExportModal(false)}
-                                ></button>
+            <AppModal
+                show={showExportModal}
+                onClose={() => setShowExportModal(false)}
+                title="Konfirmasi Export Data"
+                subtitle="Unduh daftar pengguna dalam format Excel (.xlsx)"
+                icon="bi-file-earmark-excel-fill"
+                tone="success"
+                size="lg"
+                footer={
+                    <>
+                        <button
+                            type="button"
+                            className="btn btn-outline-secondary btn-compact-mobile"
+                            onClick={() => setShowExportModal(false)}
+                        >
+                            Batal
+                        </button>
+                        <button
+                            type="button"
+                            className="btn btn-primary btn-compact-mobile"
+                            onClick={handleExportUsers}
+                        >
+                            <i className="bi bi-download" aria-hidden="true" />
+                            Lanjutkan Export
+                        </button>
+                    </>
+                }
+            >
+                <div ref={exportModalRef}>
+                    <h6 className="mb-3 fw-semibold">
+                        Apakah Anda ingin mengekspor data user ke Excel?
+                    </h6>
+
+                    {Object.values(filters).some((v) => v) ? (
+                        <div className="alert alert-warning border-warning">
+                            <div className="d-flex align-items-center mb-3">
+                                <i className="bi bi-funnel-fill me-2 fs-5"></i>
+                                <strong className="fs-6">
+                                    Export dengan Filter Aktif
+                                </strong>
                             </div>
-                            <div
-                                className="modal-body"
-                                ref={exportModalRef}
-                                style={{ maxHeight: "70vh", overflowY: "auto" }}
-                            >
-                                <div className="text-center mb-4">
-                                    <i
-                                        className="bi bi-file-earmark-excel-fill text-success"
-                                        style={{ fontSize: "4rem" }}
-                                    ></i>
-                                </div>
-
-                                <h6 className="text-center mb-4">
-                                    Apakah Anda ingin mengeksport data user ke
-                                    Excel?
-                                </h6>
-
-                                {Object.values(filters).some((v) => v) ? (
-                                    <div className="alert alert-warning border-warning">
-                                        <div className="d-flex align-items-center mb-3">
-                                            <i className="bi bi-funnel-fill me-2 fs-5"></i>
-                                            <strong className="fs-6">
-                                                Export dengan Filter Aktif
-                                            </strong>
-                                        </div>
                                         <ul className="mb-0 ps-4">
                                             {filters.periode && (
                                                 <li className="mb-2">
@@ -2392,145 +2291,83 @@ const AdminUsers = () => {
                                         (.xlsx)
                                     </span>
                                 </div>
-                            </div>
-                            <div className="modal-footer border-top">
-                                <button
-                                    type="button"
-                                    className="btn btn-secondary px-4"
-                                    onClick={() => setShowExportModal(false)}
-                                >
-                                    <i className="bi bi-x-circle me-2"></i>
-                                    Batal
-                                </button>
-                                <button
-                                    type="button"
-                                    className="btn btn-info text-white px-4"
-                                    onClick={handleExportUsers}
-                                >
-                                    <i className="bi bi-check-circle me-2"></i>
-                                    Lanjutkan Export
-                                </button>
-                            </div>
-                        </div>
-                    </div>
                 </div>
-            )}
+            </AppModal>
 
-            {/* ── Delete Confirmation Modal ── */}
-            {showDeleteModal && (
-                <div
-                    className="modal fade show d-block"
-                    style={{ backgroundColor: "rgba(0,0,0,0.55)" }}
-                    onClick={(e) => {
-                        if (e.target === e.currentTarget) {
-                            setShowDeleteModal(false);
-                            setUserToDelete(null);
-                        }
-                    }}
-                >
-                    <div className="modal-dialog modal-dialog-centered">
-                        <div className="modal-content shadow-lg border-0">
-                            {/* Header */}
-                            <div className="modal-header bg-danger text-white border-0">
-                                <h5 className="modal-title d-flex align-items-center gap-2">
-                                    <i className="bi bi-exclamation-triangle-fill"></i>
-                                    Konfirmasi Hapus User
-                                </h5>
-                                <button
-                                    type="button"
-                                    className="btn-close btn-close-white"
-                                    onClick={() => {
-                                        setShowDeleteModal(false);
-                                        setUserToDelete(null);
-                                    }}
-                                    disabled={deleting}
-                                />
-                            </div>
-
-                            {/* Body */}
-                            <div className="modal-body py-4">
-                                {/* User info card */}
-                                {userToDelete && (
-                                    <div className="d-flex align-items-center gap-3 p-3 rounded border mb-4">
-                                        <img
-                                            src={getAvatarUrl(userToDelete)}
-                                            alt={userToDelete.name}
-                                            className="rounded-circle"
-                                            style={{ width: 48, height: 48, objectFit: "cover" }}
-                                        />
-                                        <div>
-                                            <div className="fw-bold">{userToDelete.name}</div>
-                                            <small className="text-muted">{userToDelete.email}</small>
-                                            <div className="mt-1">
-                                                <span className={`badge me-1 ${
-                                                    userToDelete.role === "admin"
-                                                        ? "bg-danger"
-                                                        : userToDelete.role === "supervisor"
-                                                        ? "bg-warning text-dark"
-                                                        : "bg-primary"
-                                                }`}>
-                                                    {userToDelete.role}
-                                                </span>
-                                                {userToDelete.division?.name && (
-                                                    <span className="badge bg-secondary bg-opacity-25 text-secondary">
-                                                        {userToDelete.division.name}
-                                                    </span>
-                                                )}
-                                            </div>
-                                        </div>
-                                    </div>
-                                )}
-
-                                {/* Warning */}
-                                <div className="alert alert-danger border-0 d-flex gap-2 mb-0" role="alert">
-                                    <i className="bi bi-exclamation-octagon-fill fs-5 flex-shrink-0"></i>
-                                    <div>
-                                        <div className="fw-semibold">Tindakan ini tidak dapat dibatalkan!</div>
-                                        <small>
-                                            Menghapus user akan menghapus semua data yang terkait.
-                                            Pertimbangkan untuk <strong>menonaktifkan</strong> user jika ingin mempertahankan datanya.
-                                        </small>
-                                    </div>
+            {/* Delete Confirmation Modal */}
+            <ConfirmModal
+                show={Boolean(showDeleteModal && userToDelete)}
+                onClose={() => {
+                    setShowDeleteModal(false);
+                    setUserToDelete(null);
+                }}
+                onConfirm={handleDelete}
+                title="Hapus User"
+                subtitle="Tindakan ini bersifat permanen"
+                confirmText="Ya, Hapus User"
+                confirmIcon="bi-trash"
+                variant="danger"
+                loading={deleting}
+                loadingText="Menghapus..."
+                size="md"
+            >
+                {userToDelete && (
+                    <div className="d-flex flex-column gap-3">
+                        <div className="modal-target-box d-flex align-items-center gap-3">
+                            <img
+                                src={getAvatarUrl(userToDelete)}
+                                alt={userToDelete.name}
+                                width={48}
+                                height={48}
+                                className="rounded-circle flex-shrink-0 border"
+                                style={{ objectFit: "cover" }}
+                            />
+                            <div className="min-w-0">
+                                <div className="fw-bold text-truncate">
+                                    {userToDelete.name}
+                                </div>
+                                <div className="small text-secondary text-truncate">
+                                    {userToDelete.email}
+                                </div>
+                                <div className="d-flex flex-wrap gap-1 mt-1">
+                                    <span
+                                        className={`badge ${
+                                            userToDelete.role === "admin"
+                                                ? "bg-danger"
+                                                : userToDelete.role === "supervisor"
+                                                  ? "bg-warning"
+                                                  : "bg-primary"
+                                        }`}
+                                    >
+                                        {userToDelete.role}
+                                    </span>
+                                    {userToDelete.division?.name && (
+                                        <span className="badge bg-secondary bg-opacity-10 text-secondary">
+                                            {userToDelete.division.name}
+                                        </span>
+                                    )}
                                 </div>
                             </div>
+                        </div>
 
-                            {/* Footer */}
-                            <div className="modal-footer border-top">
-                                <button
-                                    type="button"
-                                    className="btn btn-secondary px-4"
-                                    onClick={() => {
-                                        setShowDeleteModal(false);
-                                        setUserToDelete(null);
-                                    }}
-                                    disabled={deleting}
-                                >
-                                    <i className="bi bi-x-circle me-2"></i>
-                                    Batal
-                                </button>
-                                <button
-                                    type="button"
-                                    className="btn btn-danger px-4"
-                                    onClick={handleDelete}
-                                    disabled={deleting}
-                                >
-                                    {deleting ? (
-                                        <>
-                                            <span className="spinner-border spinner-border-sm me-2" />
-                                            Menghapus...
-                                        </>
-                                    ) : (
-                                        <>
-                                            <i className="bi bi-trash me-2"></i>
-                                            Ya, Hapus User
-                                        </>
-                                    )}
-                                </button>
+                        <div className="modal-target-box target-danger small d-flex align-items-start gap-2">
+                            <i
+                                className="bi bi-exclamation-octagon-fill fs-5 flex-shrink-0"
+                                aria-hidden="true"
+                            />
+                            <div>
+                                <div className="fw-semibold">
+                                    Tindakan ini tidak dapat dibatalkan!
+                                </div>
+                                <div>
+                                    Menghapus user akan menghapus semua data terkait. Pertimbangkan untuk{" "}
+                                    <strong>menonaktifkan</strong> user jika ingin mempertahankan riwayatnya.
+                                </div>
                             </div>
                         </div>
                     </div>
-                </div>
-            )}
+                )}
+            </ConfirmModal>
         </div>
     );
 };

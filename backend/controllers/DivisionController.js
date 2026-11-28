@@ -1,11 +1,303 @@
 import models from "../models/index.js";
-import { Op } from "sequelize";
+import { Op, fn, col } from "sequelize";
+import { getTodayJakarta, formatDateToString } from "../utils/dateHelper.js";
+import WorkCalendarService from "../services/WorkCalendarService.js";
 
-const { Division, User } = models;
+const { Division, User, Attendance, Logbook, Leave } = models;
+
+const USER_PROFILE_ATTRS = [
+    "id",
+    "name",
+    "email",
+    "role",
+    "avatar",
+    "bio",
+    "phone",
+    "nip",
+    "position",
+    "instagram",
+    "linkedin",
+    "twitter",
+    "facebook",
+    "telegram",
+    "github",
+    "address",
+    "sumber_magang",
+    "periode",
+    "is_active",
+    "division_id",
+    "supervisor_id",
+    "division_assigned_at",
+    "created_at",
+];
+
+// Public directory attributes for peer User view (excludes private address, attendance, logbook & leave details)
+const USER_PUBLIC_DIRECTORY_ATTRS = [
+    "id",
+    "name",
+    "email",
+    "role",
+    "avatar",
+    "bio",
+    "phone",
+    "nip",
+    "position",
+    "instagram",
+    "linkedin",
+    "twitter",
+    "facebook",
+    "telegram",
+    "github",
+    "sumber_magang",
+    "periode",
+    "division_assigned_at",
+];
+
+/**
+ * Enrich an array of user objects (plain or Sequelize instances) with real
+ * attendance, logbook, leave, and holiday/weekend-aware daily status in a single DB batch.
+ */
+async function enrichUsersWithStats(usersList, preloadedDayCtx = null) {
+    if (!Array.isArray(usersList) || usersList.length === 0) return [];
+
+    const plainUsers = usersList.map((u) => (u?.toJSON ? u.toJSON() : { ...u }));
+    const userIds = [...new Set(plainUsers.map((u) => u.id).filter(Boolean))];
+    if (userIds.length === 0) return plainUsers;
+
+    const todayStr = formatDateToString(getTodayJakarta());
+
+    const [dayCtx, attCounts, lbCounts, todayAtts, todayLeaves, todayLogbooks] =
+        await Promise.all([
+            preloadedDayCtx
+                ? Promise.resolve(preloadedDayCtx)
+                : WorkCalendarService.getDayContext(todayStr),
+            Attendance.findAll({
+                where: {
+                    user_id: { [Op.in]: userIds },
+                    status: { [Op.in]: ["present", "late"] },
+                },
+                attributes: [
+                    "user_id",
+                    "status",
+                    [fn("COUNT", col("id")), "cnt"],
+                ],
+                group: ["user_id", "status"],
+                raw: true,
+            }),
+            Logbook.findAll({
+                where: {
+                    user_id: { [Op.in]: userIds },
+                    status: { [Op.ne]: "not_filled" },
+                },
+                attributes: [
+                    "user_id",
+                    "status",
+                    [fn("COUNT", col("id")), "cnt"],
+                ],
+                group: ["user_id", "status"],
+                raw: true,
+            }),
+            Attendance.findAll({
+                where: {
+                    user_id: { [Op.in]: userIds },
+                    date: todayStr,
+                    status: { [Op.in]: ["present", "late"] },
+                },
+                attributes: [
+                    "user_id",
+                    "status",
+                    "check_in_time",
+                    "check_out_time",
+                    "work_type",
+                ],
+                raw: true,
+            }),
+            Leave.findAll({
+                where: {
+                    user_id: { [Op.in]: userIds },
+                    status: "approved",
+                    start_date: { [Op.lte]: todayStr },
+                    end_date: { [Op.gte]: todayStr },
+                },
+                attributes: [
+                    "id",
+                    "user_id",
+                    "type",
+                    "start_date",
+                    "end_date",
+                    "reason",
+                ],
+                raw: true,
+            }),
+            Logbook.findAll({
+                where: {
+                    user_id: { [Op.in]: userIds },
+                    date: todayStr,
+                    status: { [Op.ne]: "not_filled" },
+                },
+                attributes: ["id", "user_id", "activity", "status", "review_notes"],
+                order: [["created_at", "DESC"]],
+                raw: true,
+            }),
+        ]);
+
+    const attMap = new Map();
+    for (const row of attCounts) {
+        const cur = attMap.get(row.user_id) || { total: 0, onTime: 0, late: 0 };
+        const n = Number(row.cnt) || 0;
+        cur.total += n;
+        if (row.status === "late") cur.late += n;
+        else cur.onTime += n;
+        attMap.set(row.user_id, cur);
+    }
+
+    const lbMap = new Map();
+    for (const row of lbCounts) {
+        const cur = lbMap.get(row.user_id) || {
+            total: 0,
+            approved: 0,
+            pending: 0,
+            rejected: 0,
+        };
+        const n = Number(row.cnt) || 0;
+        cur.total += n;
+        if (row.status === "approved") cur.approved += n;
+        else if (row.status === "pending") cur.pending += n;
+        else if (row.status === "rejected") cur.rejected += n;
+        lbMap.set(row.user_id, cur);
+    }
+
+    const todayAttMap = new Map();
+    for (const row of todayAtts) {
+        todayAttMap.set(row.user_id, row);
+    }
+
+    const todayLeaveMap = new Map();
+    for (const row of todayLeaves) {
+        todayLeaveMap.set(row.user_id, row);
+    }
+
+    const todayLbMap = new Map();
+    for (const row of todayLogbooks) {
+        if (!todayLbMap.has(row.user_id)) {
+            todayLbMap.set(row.user_id, row);
+        }
+    }
+
+    return plainUsers.map((u) => {
+        const att = attMap.get(u.id) || { total: 0, onTime: 0, late: 0 };
+        const lb = lbMap.get(u.id) || {
+            total: 0,
+            approved: 0,
+            pending: 0,
+            rejected: 0,
+        };
+        const tAtt = todayAttMap.get(u.id) || null;
+        const tLeave = todayLeaveMap.get(u.id) || null;
+        const tLb = todayLbMap.get(u.id) || null;
+
+        // Holiday / Weekend / Leave-aware today attendance status
+        let todayStatus = "none";
+        if (tAtt) {
+            todayStatus = tAtt.status === "late" ? "late" : "present";
+        } else if (tLeave) {
+            todayStatus = "leave";
+        } else if (dayCtx.isHoliday) {
+            todayStatus = "holiday";
+        } else if (!dayCtx.isWorkday) {
+            todayStatus = "weekend";
+        }
+
+        // Holiday / Weekend / Leave-aware today logbook status
+        let todayLogbookStatus = "none";
+        if (tLb) {
+            todayLogbookStatus = tLb.status; // approved | pending | rejected
+        } else if (tLeave) {
+            todayLogbookStatus = "leave";
+        } else if (dayCtx.isHoliday) {
+            todayLogbookStatus = "holiday";
+        } else if (!dayCtx.isWorkday) {
+            todayLogbookStatus = "weekend";
+        }
+
+        return {
+            ...u,
+            attendance_count: att.total,
+            on_time_count: att.onTime,
+            late_count: att.late,
+            logbook_count: lb.total,
+            approved_logbook_count: lb.approved,
+            pending_logbook_count: lb.pending,
+            rejected_logbook_count: lb.rejected,
+            today_status: todayStatus,
+            today_check_in: tAtt?.check_in_time || null,
+            today_check_out: tAtt?.check_out_time || null,
+            today_work_type: tAtt?.work_type || null,
+            today_leave: tLeave
+                ? {
+                      id: tLeave.id,
+                      type: tLeave.type,
+                      start_date: tLeave.start_date,
+                      end_date: tLeave.end_date,
+                      reason: tLeave.reason,
+                  }
+                : null,
+            today_holiday: dayCtx.isHoliday ? dayCtx.holiday : null,
+            today_logbook_status: todayLogbookStatus,
+            today_logbook: tLb
+                ? {
+                      id: tLb.id,
+                      activity: tLb.activity,
+                      status: tLb.status,
+                      review_notes: tLb.review_notes,
+                  }
+                : null,
+        };
+    });
+}
+
+function summarizeTeamToday(enrichedMembers, dayCtx = null) {
+    const regularMembers = enrichedMembers.filter((m) => m.role === "user");
+    const presentToday = regularMembers.filter(
+        (m) => m.today_status === "present" || m.today_status === "late",
+    ).length;
+    const lateToday = regularMembers.filter(
+        (m) => m.today_status === "late",
+    ).length;
+    const leaveToday = regularMembers.filter(
+        (m) => m.today_status === "leave",
+    ).length;
+    const logbookFilledToday = regularMembers.filter((m) =>
+        ["approved", "pending", "rejected"].includes(m.today_logbook_status),
+    ).length;
+    const totalAttendances = regularMembers.reduce(
+        (sum, m) => sum + (m.attendance_count || 0),
+        0,
+    );
+    const totalLogbooks = regularMembers.reduce(
+        (sum, m) => sum + (m.logbook_count || 0),
+        0,
+    );
+    const isWorkday = dayCtx ? Boolean(dayCtx.isWorkday) : true;
+
+    return {
+        totalMembers: regularMembers.length,
+        presentToday,
+        lateToday,
+        leaveToday,
+        logbookFilledToday,
+        notCheckedInToday: isWorkday
+            ? Math.max(0, regularMembers.length - presentToday - leaveToday)
+            : 0,
+        totalAttendances,
+        totalLogbooks,
+        todayContext: dayCtx || null,
+    };
+}
 
 class DivisionController {
-    // Get user's division
-    async getUserDivision(req, res) {
+    // USER: Get user's division summary
+    static async getUserDivision(req, res) {
         try {
             const userId = req.user.id;
 
@@ -18,14 +310,14 @@ class DivisionController {
                             {
                                 model: User,
                                 as: "supervisor",
-                                attributes: ["id", "name", "email", "avatar"],
+                                attributes: ["id", "name", "email", "avatar", "role", "phone", "position"],
                             },
                         ],
                     },
                 ],
             });
 
-            if (!user.division) {
+            if (!user?.division) {
                 return res.status(200).json({
                     success: true,
                     data: null,
@@ -33,114 +325,100 @@ class DivisionController {
                 });
             }
 
-            // Get division members count
             const membersCount = await User.count({
                 where: {
                     division_id: user.division.id,
                     is_active: true,
+                    role: "user",
                 },
             });
 
-            const divisionData = {
-                ...user.division.toJSON(),
-                members_count: membersCount,
-            };
-
-            res.json({
+            return res.json({
                 success: true,
-                data: divisionData,
+                data: {
+                    ...user.division.toJSON(),
+                    members_count: membersCount,
+                },
             });
         } catch (error) {
             console.error("Get user division error:", error);
-            res.status(500).json({
+            return res.status(500).json({
                 success: false,
-                message: "Failed to get division",
+                message: "Gagal memuat data divisi",
             });
         }
     }
 
-    // Get my division with members
-    async getMyDivisionWithMembers(req, res) {
+    // USER: Get my division with public directory profiles only (no coworker performance/attendance/leave leak)
+    static async getMyDivisionWithMembers(req, res) {
         try {
             const userId = req.user.id;
-
             const user = await User.findByPk(userId);
 
-            if (!user.division_id) {
+            if (!user?.division_id) {
                 return res.status(200).json({
                     success: true,
                     data: null,
-                    message: "No division assigned",
+                    message: "Belum ditempatkan ke divisi",
                 });
             }
 
-            const division = await Division.findByPk(user.division_id, {
-                include: [
-                    {
-                        model: User,
-                        as: "members",
-                        attributes: [
-                            "id",
-                            "name",
-                            "email",
-                            "role",
-                            "avatar",
-                            "bio",
-                            "phone",
-                            "nip",
-                            "position",
-                            "instagram",
-                            "linkedin",
-                            "twitter",
-                            "facebook",
-                            "telegram",
-                            "github",
-                            "address",
-                            "sumber_magang",
-                            "periode",
-                        ],
-                        where: { is_active: true },
-                    },
-                    {
-                        model: User,
-                        as: "supervisor",
-                        attributes: [
-                            "id",
-                            "name",
-                            "email",
-                            "avatar",
-                            "bio",
-                            "phone",
-                            "position",
-                            "instagram",
-                            "linkedin",
-                            "twitter",
-                            "facebook",
-                            "telegram",
-                            "github",
-                            "address",
-                            "sumber_magang",
-                            "periode",
-                        ],
-                    },
-                ],
-            });
+            const [division, dayCtx] = await Promise.all([
+                Division.findByPk(user.division_id, {
+                    include: [
+                        {
+                            model: User,
+                            as: "members",
+                            attributes: USER_PUBLIC_DIRECTORY_ATTRS,
+                            where: { is_active: true },
+                            required: false,
+                        },
+                        {
+                            model: User,
+                            as: "supervisor",
+                            attributes: USER_PUBLIC_DIRECTORY_ATTRS,
+                        },
+                    ],
+                }),
+                WorkCalendarService.getDayContext(),
+            ]);
 
-            res.json({
+            if (!division) {
+                return res.status(200).json({
+                    success: true,
+                    data: null,
+                    message: "Divisi tidak ditemukan",
+                });
+            }
+
+            const divJson = division.toJSON();
+            const supId = divJson.supervisor?.id || divJson.supervisor_id;
+            const regularMemberCount = (divJson.members || []).filter(
+                (m) => m.role !== "supervisor" && m.id !== supId,
+            ).length;
+
+            return res.json({
                 success: true,
-                data: division,
+                data: {
+                    ...divJson,
+                    stats: {
+                        totalMembers: regularMemberCount,
+                        supervisorCount: divJson.supervisor ? 1 : 0,
+                        todayContext: dayCtx,
+                    },
+                },
             });
         } catch (error) {
             console.error("Get my division with members error:", error);
-            res.status(500).json({
+            return res.status(500).json({
                 success: false,
-                message: "Failed to get division with members",
+                message: "Gagal memuat data kelompok divisi",
             });
         }
     }
 
-    // Get supervisor's division
-    async getSupervisorDivision(req, res) {
+    // SUPERVISOR: Get supervisor's division with enriched active members & live stats
+    static async getSupervisorDivision(req, res) {
         try {
             const supervisorId = req.user.id;
 
@@ -153,88 +431,79 @@ class DivisionController {
                             {
                                 model: User,
                                 as: "members",
-                                attributes: [
-                                    "id",
-                                    "name",
-                                    "email",
-                                    "role",
-                                    "avatar",
-                                    "bio",
-                                    "phone",
-                                    "nip",
-                                    "position",
-                                    "instagram",
-                                    "linkedin",
-                                    "twitter",
-                                    "facebook",
-                                    "telegram",
-                                    "github",
-                                    "address",
-                                    "sumber_magang",
-                                    "periode",
-                                ],
+                                attributes: USER_PROFILE_ATTRS,
+                                where: { is_active: true },
+                                required: false,
                             },
                             {
                                 model: User,
                                 as: "supervisor",
-                                attributes: [
-                                    "id",
-                                    "name",
-                                    "email",
-                                    "role",
-                                    "avatar",
-                                    "bio",
-                                    "phone",
-                                    "nip",
-                                    "position",
-                                    "instagram",
-                                    "linkedin",
-                                    "twitter",
-                                    "facebook",
-                                    "telegram",
-                                    "github",
-                                    "address",
-                                    "sumber_magang",
-                                    "periode",
-                                ],
+                                attributes: USER_PROFILE_ATTRS,
                             },
                         ],
                     },
                 ],
             });
 
-            if (!user.division) {
-                return res.status(404).json({
-                    success: false,
-                    message: "No division assigned",
+            if (!user?.division) {
+                return res.status(200).json({
+                    success: true,
+                    division: null,
+                    members: [],
+                    stats: null,
+                    message: "Belum ditugaskan ke divisi",
                 });
             }
 
-            res.json({
+            const divJson = user.division.toJSON();
+            const dayCtx = await WorkCalendarService.getDayContext();
+            const enrichedMembers = await enrichUsersWithStats(
+                divJson.members || [],
+                dayCtx,
+            );
+            const enrichedSupervisor = divJson.supervisor
+                ? (await enrichUsersWithStats([divJson.supervisor], dayCtx))[0]
+                : null;
+            const stats = summarizeTeamToday(enrichedMembers, dayCtx);
+
+            return res.json({
                 success: true,
-                division: user.division,
-                members: user.division.members || [],
+                division: {
+                    ...divJson,
+                    supervisor: enrichedSupervisor,
+                    members: enrichedMembers,
+                    stats,
+                },
+                members: enrichedMembers,
+                stats,
             });
         } catch (error) {
             console.error("Get supervisor division error:", error);
-            res.status(500).json({
+            return res.status(500).json({
                 success: false,
-                message: "Failed to get division",
+                message: "Gagal memuat data divisi supervisor",
             });
         }
     }
 
-    // Get division members
-    async getDivisionMembers(req, res) {
+    // SUPERVISOR: Get active division members (excluding supervisor) with real today_status & stats
+    static async getDivisionMembers(req, res) {
         try {
             const supervisorId = req.user.id;
-
             const supervisor = await User.findByPk(supervisorId);
 
-            if (!supervisor.division_id) {
-                return res.status(400).json({
-                    success: false,
-                    message: "No division assigned",
+            if (!supervisor?.division_id) {
+                return res.status(200).json({
+                    success: true,
+                    data: [],
+                    stats: {
+                        totalMembers: 0,
+                        presentToday: 0,
+                        lateToday: 0,
+                        leaveToday: 0,
+                        notCheckedInToday: 0,
+                    },
+                    message: "Belum ditugaskan ke divisi",
                 });
             }
 
@@ -242,56 +511,40 @@ class DivisionController {
                 where: {
                     division_id: supervisor.division_id,
                     is_active: true,
-                    id: { [Op.ne]: supervisorId }, // Exclude supervisor themselves
+                    role: "user",
+                    id: { [Op.ne]: supervisorId },
                 },
-                attributes: [
-                    "id",
-                    "name",
-                    "email",
-                    "role",
-                    "avatar",
-                    "bio",
-                    "phone",
-                    "nip",
-                    "position",
-                    "instagram",
-                    "linkedin",
-                    "twitter",
-                    "facebook",
-                    "telegram",
-                    "github",
-                    "address",
-                    "sumber_magang",
-                    "periode",
-                    "created_at",
-                ],
+                attributes: USER_PROFILE_ATTRS,
                 order: [["name", "ASC"]],
             });
 
-            res.json({
+            const dayCtx = await WorkCalendarService.getDayContext();
+            const enriched = await enrichUsersWithStats(members, dayCtx);
+            const stats = summarizeTeamToday(enriched, dayCtx);
+
+            return res.json({
                 success: true,
-                data: members,
+                data: enriched,
+                stats,
             });
         } catch (error) {
             console.error("Get division members error:", error);
-            res.status(500).json({
+            return res.status(500).json({
                 success: false,
-                message: "Failed to get division members",
+                message: "Gagal memuat anggota divisi",
             });
         }
     }
 
-    // Get all divisions (Admin)
-    async getAll(req, res) {
+    // ADMIN: Get all divisions with enriched supervisor, members, and real stats
+    static async getAll(req, res) {
         try {
             const { periode, is_active_periode } = req.query;
-
             const whereClause = {};
 
             if (periode !== undefined) {
                 whereClause.periode = periode;
             }
-
             if (is_active_periode !== undefined) {
                 whereClause.is_active_periode = is_active_periode === "true";
             }
@@ -302,50 +555,12 @@ class DivisionController {
                     {
                         model: User,
                         as: "supervisor",
-                        attributes: [
-                            "id",
-                            "name",
-                            "email",
-                            "role",
-                            "avatar",
-                            "bio",
-                            "phone",
-                            "nip",
-                            "position",
-                            "instagram",
-                            "linkedin",
-                            "twitter",
-                            "facebook",
-                            "telegram",
-                            "github",
-                            "address",
-                            "sumber_magang",
-                            "periode",
-                        ],
+                        attributes: USER_PROFILE_ATTRS,
                     },
                     {
                         model: User,
                         as: "members",
-                        attributes: [
-                            "id",
-                            "name",
-                            "email",
-                            "role",
-                            "avatar",
-                            "bio",
-                            "phone",
-                            "nip",
-                            "position",
-                            "instagram",
-                            "linkedin",
-                            "twitter",
-                            "facebook",
-                            "telegram",
-                            "github",
-                            "address",
-                            "sumber_magang",
-                            "periode",
-                        ],
+                        attributes: USER_PROFILE_ATTRS,
                         where: { is_active: true },
                         required: false,
                     },
@@ -353,79 +568,111 @@ class DivisionController {
                 order: [["name", "ASC"]],
             });
 
-            res.json(divisions);
+            // Collect all unique users across all divisions to enrich in a single DB batch
+            const allUsersMap = new Map();
+            for (const div of divisions) {
+                if (div.supervisor) allUsersMap.set(div.supervisor.id, div.supervisor);
+                for (const m of div.members || []) {
+                    allUsersMap.set(m.id, m);
+                }
+            }
+
+            const dayCtx = await WorkCalendarService.getDayContext();
+            const enrichedList = await enrichUsersWithStats(
+                [...allUsersMap.values()],
+                dayCtx,
+            );
+            const enrichedById = new Map(enrichedList.map((u) => [u.id, u]));
+
+            const payload = divisions.map((div) => {
+                const json = div.toJSON();
+                const enrichedSup = json.supervisor
+                    ? enrichedById.get(json.supervisor.id) || json.supervisor
+                    : null;
+                const enrichedMembers = (json.members || []).map(
+                    (m) => enrichedById.get(m.id) || m,
+                );
+                return {
+                    ...json,
+                    supervisor: enrichedSup,
+                    members: enrichedMembers,
+                    stats: summarizeTeamToday(enrichedMembers, dayCtx),
+                };
+            });
+
+            return res.json(payload);
         } catch (error) {
             console.error("Get all divisions error:", error);
-            res.status(500).json({
+            return res.status(500).json({
                 success: false,
-                message: "Failed to get divisions",
+                message: "Gagal memuat daftar divisi",
             });
         }
     }
 
-    // Create division (Admin)
-    async create(req, res) {
+    // ADMIN: Create division
+    static async create(req, res) {
         try {
             const { name, description, supervisor_id, periode, is_active } =
                 req.body;
 
-            if (!name) {
+            if (!name || !String(name).trim()) {
                 return res.status(400).json({
                     success: false,
-                    message: "Division name is required",
+                    message: "Nama divisi wajib diisi",
                 });
             }
 
-            // Convert empty string to null
             const resolvedSupervisorId =
                 supervisor_id && supervisor_id !== ""
-                    ? parseInt(supervisor_id)
+                    ? parseInt(supervisor_id, 10)
                     : null;
 
-            // Check if supervisor exists
             if (resolvedSupervisorId) {
                 const supervisor = await User.findByPk(resolvedSupervisorId);
                 if (!supervisor) {
                     return res.status(404).json({
                         success: false,
-                        message: "Supervisor not found",
+                        message: "Supervisor tidak ditemukan",
                     });
                 }
             }
 
             const division = await Division.create({
-                name,
-                description,
+                name: String(name).trim(),
+                description: description ? String(description).trim() : null,
                 supervisor_id: resolvedSupervisorId,
-                periode: periode || null,
+                periode: periode ? String(periode).trim() : null,
                 is_active_periode: true,
-                is_active: is_active !== undefined ? is_active : true,
+                is_active: is_active !== undefined ? Boolean(is_active) : true,
             });
 
-            // Sync supervisor's division_id
             if (resolvedSupervisorId) {
                 await User.update(
-                    { division_id: division.id },
-                    { where: { id: resolvedSupervisorId } }
+                    {
+                        division_id: division.id,
+                        supervisor_division_assigned_at: new Date(),
+                    },
+                    { where: { id: resolvedSupervisorId } },
                 );
             }
 
-            res.status(201).json({
+            return res.status(201).json({
                 success: true,
-                message: "Division created successfully",
+                message: "Divisi berhasil ditambahkan",
                 data: division,
             });
         } catch (error) {
             console.error("Create division error:", error);
-            res.status(500).json({
+            return res.status(500).json({
                 success: false,
-                message: "Failed to create division",
+                message: "Gagal membuat divisi",
             });
         }
     }
 
-    // Get division by ID (Admin)
-    async getById(req, res) {
+    // ADMIN: Get division by ID
+    static async getById(req, res) {
         try {
             const { id } = req.params;
 
@@ -434,12 +681,14 @@ class DivisionController {
                     {
                         model: User,
                         as: "supervisor",
-                        attributes: ["id", "name", "email"],
+                        attributes: USER_PROFILE_ATTRS,
                     },
                     {
                         model: User,
                         as: "members",
-                        attributes: ["id", "name", "email", "role"],
+                        attributes: USER_PROFILE_ATTRS,
+                        where: { is_active: true },
+                        required: false,
                     },
                 ],
             });
@@ -447,27 +696,39 @@ class DivisionController {
             if (!division) {
                 return res.status(404).json({
                     success: false,
-                    message: "Division not found",
+                    message: "Divisi tidak ditemukan",
                 });
             }
 
-            res.json({
+            const json = division.toJSON();
+            const enrichedMembers = await enrichUsersWithStats(json.members || []);
+            const enrichedSup = json.supervisor
+                ? (await enrichUsersWithStats([json.supervisor]))[0]
+                : null;
+
+            return res.json({
                 success: true,
-                data: division,
+                data: {
+                    ...json,
+                    supervisor: enrichedSup,
+                    members: enrichedMembers,
+                    stats: summarizeTeamToday(enrichedMembers),
+                },
             });
         } catch (error) {
             console.error("Get division by ID error:", error);
-            res.status(500).json({
+            return res.status(500).json({
                 success: false,
-                message: "Failed to get division",
+                message: "Gagal memuat detail divisi",
             });
         }
     }
 
-    // Update division (Admin)
-    async update(req, res) {
+    // ADMIN: Update division & sync supervisor/members
+    static async update(req, res) {
         try {
             const { id } = req.params;
+            const divisionId = parseInt(id, 10);
             const {
                 name,
                 description,
@@ -477,35 +738,28 @@ class DivisionController {
                 is_active,
             } = req.body;
 
-            const division = await Division.findByPk(id);
+            const division = await Division.findByPk(divisionId);
 
             if (!division) {
                 return res.status(404).json({
                     success: false,
-                    message: "Division not found",
+                    message: "Divisi tidak ditemukan",
                 });
             }
 
-            // Convert empty string to null for integer FK
-            const newSupervisorId =
-                supervisor_id === "" || supervisor_id === null || supervisor_id === undefined
-                    ? (supervisor_id === "" ? null : (supervisor_id ?? division.supervisor_id))
-                    : parseInt(supervisor_id);
-
-            // Resolve: explicit "" → null, explicit valid id → that id, undefined → keep existing
             const resolvedSupervisorId =
-                supervisor_id === ""
+                supervisor_id === "" || supervisor_id === null
                     ? null
                     : supervisor_id !== undefined
-                    ? parseInt(supervisor_id)
-                    : division.supervisor_id;
+                      ? parseInt(supervisor_id, 10)
+                      : division.supervisor_id;
 
             if (resolvedSupervisorId) {
                 const supervisor = await User.findByPk(resolvedSupervisorId);
                 if (!supervisor) {
                     return res.status(404).json({
                         success: false,
-                        message: "Supervisor not found",
+                        message: "Supervisor tidak ditemukan",
                     });
                 }
             }
@@ -513,107 +767,140 @@ class DivisionController {
             const previousSupervisorId = division.supervisor_id;
 
             await division.update({
-                name: name || division.name,
+                name: name && String(name).trim() ? String(name).trim() : division.name,
                 description:
                     description !== undefined
                         ? description
+                            ? String(description).trim()
+                            : null
                         : division.description,
                 supervisor_id: resolvedSupervisorId,
-                periode: periode !== undefined ? periode : division.periode,
+                periode:
+                    periode !== undefined
+                        ? periode
+                            ? String(periode).trim()
+                            : null
+                        : division.periode,
                 is_active_periode:
                     is_active_periode !== undefined
-                        ? is_active_periode
+                        ? Boolean(is_active_periode)
                         : division.is_active_periode,
                 is_active:
-                    is_active !== undefined ? is_active : division.is_active,
+                    is_active !== undefined ? Boolean(is_active) : division.is_active,
             });
 
-            // --- Sync supervisor's division_id ---
-            // If supervisor changed, update the new supervisor's division_id AND clear old supervisor
+            // Sync supervisor's division_id and sync all division members' supervisor_id
             if (resolvedSupervisorId !== previousSupervisorId) {
-                // Clear old supervisor's division_id if there was one
                 if (previousSupervisorId) {
                     await User.update(
-                        { division_id: null },
-                        { where: { id: previousSupervisorId, division_id: parseInt(id) } }
+                        {
+                            division_id: null,
+                            supervisor_division_assigned_at: null,
+                        },
+                        {
+                            where: {
+                                id: previousSupervisorId,
+                                division_id: divisionId,
+                            },
+                        },
                     );
                 }
-                
-                // Update new supervisor's division_id if one was selected
+
                 if (resolvedSupervisorId) {
                     await User.update(
-                        { division_id: parseInt(id) },
-                        { where: { id: resolvedSupervisorId } }
+                        {
+                            division_id: divisionId,
+                            supervisor_division_assigned_at: new Date(),
+                        },
+                        { where: { id: resolvedSupervisorId } },
                     );
                 }
+
+                // Keep all regular division members synced to the new supervisor
+                await User.update(
+                    { supervisor_id: resolvedSupervisorId },
+                    { where: { division_id: divisionId, role: "user" } },
+                );
             }
 
-            res.json({
+            return res.json({
                 success: true,
-                message: "Division updated successfully",
+                message: "Divisi berhasil diperbarui",
                 data: division,
             });
         } catch (error) {
             console.error("Update division error:", error);
-            res.status(500).json({
+            return res.status(500).json({
                 success: false,
-                message: "Failed to update division",
+                message: "Gagal memperbarui divisi",
             });
         }
     }
 
-    // Delete division (Admin)
-    async delete(req, res) {
+    // ADMIN: Delete division (auto-detaches supervisor if 0 active user members remain)
+    static async delete(req, res) {
         try {
-            const { id } = req.params;
-
-            const division = await Division.findByPk(id);
+            const divisionId = parseInt(req.params.id, 10);
+            const division = await Division.findByPk(divisionId);
 
             if (!division) {
                 return res.status(404).json({
                     success: false,
-                    message: "Division not found",
+                    message: "Divisi tidak ditemukan",
                 });
             }
 
-            // Check if division has members
-            const membersCount = await User.count({
-                where: { division_id: id },
+            const activeMembersCount = await User.count({
+                where: {
+                    division_id: divisionId,
+                    role: "user",
+                    is_active: true,
+                },
             });
 
-            if (membersCount > 0) {
+            if (activeMembersCount > 0) {
                 return res.status(400).json({
                     success: false,
-                    message: `Cannot delete division with ${membersCount} members. Please reassign them first.`,
+                    message: `Tidak dapat menghapus divisi yang masih memiliki ${activeMembersCount} anggota aktif. Keluarkan atau pindahkan anggota terlebih dahulu.`,
                 });
             }
+
+            // Detach supervisor or any inactive leftover users before deleting division
+            await User.update(
+                {
+                    division_id: null,
+                    supervisor_id: null,
+                    division_assigned_at: null,
+                    supervisor_division_assigned_at: null,
+                },
+                { where: { division_id: divisionId } },
+            );
 
             await division.destroy();
 
-            res.json({
+            return res.json({
                 success: true,
-                message: "Division deleted successfully",
+                message: "Divisi berhasil dihapus",
             });
         } catch (error) {
             console.error("Delete division error:", error);
-            res.status(500).json({
+            return res.status(500).json({
                 success: false,
-                message: "Failed to delete division",
+                message: "Gagal menghapus divisi",
             });
         }
     }
 
-    // Toggle division status (Admin)
-    async toggleStatus(req, res) {
+    // ADMIN: Toggle division status
+    static async toggleStatus(req, res) {
         try {
             const { id } = req.params;
-
             const division = await Division.findByPk(id);
 
             if (!division) {
                 return res.status(404).json({
                     success: false,
-                    message: "Division not found",
+                    message: "Divisi tidak ditemukan",
                 });
             }
 
@@ -621,11 +908,11 @@ class DivisionController {
                 is_active: !division.is_active,
             });
 
-            res.json({
+            return res.json({
                 success: true,
-                message: `Division ${
-                    division.is_active ? "activated" : "deactivated"
-                } successfully`,
+                message: `Divisi berhasil ${
+                    division.is_active ? "diaktifkan" : "dinonaktifkan"
+                }`,
                 data: {
                     id: division.id,
                     is_active: division.is_active,
@@ -633,144 +920,126 @@ class DivisionController {
             });
         } catch (error) {
             console.error("Toggle status error:", error);
-            res.status(500).json({
+            return res.status(500).json({
                 success: false,
-                message: "Failed to toggle division status",
+                message: "Gagal mengubah status divisi",
             });
         }
     }
 
-    // Get members of specific division (Admin)
-    async getMembers(req, res) {
+    // ADMIN: Get members of specific division
+    static async getMembers(req, res) {
         try {
             const { id } = req.params;
-
             const division = await Division.findByPk(id);
 
             if (!division) {
                 return res.status(404).json({
                     success: false,
-                    message: "Division not found",
+                    message: "Divisi tidak ditemukan",
                 });
             }
 
             const members = await User.findAll({
-                where: { division_id: id },
-                attributes: [
-                    "id",
-                    "name",
-                    "email",
-                    "role",
-                    "is_active",
-                    "created_at",
-                ],
+                where: { division_id: id, is_active: true },
+                attributes: USER_PROFILE_ATTRS,
                 order: [["name", "ASC"]],
             });
 
-            res.json({
+            const enriched = await enrichUsersWithStats(members);
+
+            return res.json({
                 success: true,
-                data: members,
+                data: enriched,
             });
         } catch (error) {
             console.error("Get division members error:", error);
-            res.status(500).json({
+            return res.status(500).json({
                 success: false,
-                message: "Failed to get division members",
+                message: "Gagal memuat anggota divisi",
             });
         }
     }
 
-    // Admin remove user from division
-    async adminRemoveUserFromDivision(req, res) {
+    // ADMIN: Remove user (or supervisor) from division
+    static async adminRemoveUserFromDivision(req, res) {
         try {
-            const { id, user_id } = req.params;
-            
-            const division = await Division.findByPk(id);
+            const divisionId = parseInt(req.params.id, 10);
+            const targetUserId = parseInt(req.params.user_id, 10);
+
+            const division = await Division.findByPk(divisionId);
             if (!division) {
                 return res.status(404).json({
                     success: false,
-                    message: "Division not found"
+                    message: "Divisi tidak ditemukan",
                 });
             }
 
-            const user = await User.findByPk(user_id);
+            const user = await User.findByPk(targetUserId);
             if (!user) {
                 return res.status(404).json({
                     success: false,
-                    message: "User not found"
+                    message: "User tidak ditemukan",
                 });
             }
 
-            // Also clear supervisor_id when removing from division so they don't stay bound to the supervisor
-            await user.update({ 
-                division_id: null, 
+            // If removing the division's supervisor, detach from division too
+            if (division.supervisor_id === targetUserId) {
+                await division.update({ supervisor_id: null });
+                await User.update(
+                    { supervisor_id: null },
+                    { where: { division_id: divisionId, role: "user" } },
+                );
+            }
+
+            await user.update({
+                division_id: null,
                 division_assigned_at: null,
-                supervisor_id: null
+                supervisor_id: null,
+                supervisor_division_assigned_at: null,
             });
 
-            res.json({
+            return res.json({
                 success: true,
-                message: "User removed from division successfully"
+                message: `${user.name} berhasil dikeluarkan dari divisi`,
             });
         } catch (error) {
             console.error("Admin remove user from division error:", error);
-            res.status(500).json({
+            return res.status(500).json({
                 success: false,
-                message: "Failed to remove user from division"
+                message: "Gagal mengeluarkan user dari divisi",
             });
         }
     }
 
-    // Get available users (Supervisor) - users without division or supervisor
-    async getAvailableUsers(req, res) {
+    // SUPERVISOR: Get available users without a division
+    static async getAvailableUsers(req, res) {
         try {
-            const supervisorId = req.user.id;
-
             const availableUsers = await User.findAll({
                 where: {
                     role: "user",
                     is_active: true,
                     division_id: null,
                 },
-                attributes: [
-                    "id",
-                    "name",
-                    "email",
-                    "role",
-                    "avatar",
-                    "bio",
-                    "phone",
-                    "nip",
-                    "position",
-                    "instagram",
-                    "linkedin",
-                    "twitter",
-                    "facebook",
-                    "telegram",
-                    "github",
-                    "address",
-                    "sumber_magang",
-                    "periode",
-                    "created_at",
-                ],
+                attributes: USER_PROFILE_ATTRS,
                 order: [["name", "ASC"]],
             });
 
-            res.json({
+            return res.json({
                 success: true,
                 data: availableUsers,
             });
         } catch (error) {
             console.error("Get available users error:", error);
-            res.status(500).json({
+            return res.status(500).json({
                 success: false,
-                message: "Failed to get available users",
+                message: "Gagal memuat daftar user tersedia",
             });
         }
     }
 
-    // Assign user to division (Supervisor)
-    async assignUserToDivision(req, res) {
+    // SUPERVISOR: Assign user to division
+    static async assignUserToDivision(req, res) {
         try {
             const supervisorId = req.user.id;
             const { user_id } = req.body;
@@ -778,93 +1047,83 @@ class DivisionController {
             if (!user_id) {
                 return res.status(400).json({
                     success: false,
-                    message: "User ID is required",
+                    message: "User ID wajib diisi",
                 });
             }
 
-            // Get supervisor's division
             const supervisor = await User.findByPk(supervisorId);
 
-            if (!supervisor.division_id) {
+            if (!supervisor?.division_id) {
                 return res.status(400).json({
                     success: false,
-                    message: "Supervisor has no division assigned",
+                    message: "Anda belum ditugaskan ke divisi mana pun",
                 });
             }
 
-            // Get the user to assign
             const user = await User.findByPk(user_id);
 
             if (!user) {
                 return res.status(404).json({
                     success: false,
-                    message: "User not found",
+                    message: "User tidak ditemukan",
                 });
             }
 
             if (user.role !== "user") {
                 return res.status(400).json({
                     success: false,
-                    message: "Can only assign users with role 'user'",
+                    message: "Hanya akun anggota (user) yang dapat ditambahkan ke divisi",
                 });
             }
 
             if (user.division_id) {
                 return res.status(400).json({
                     success: false,
-                    message: "User is already assigned to a division",
+                    message: "User sudah tergabung di divisi lain",
                 });
             }
 
-            // Assign user to division
             await user.update({
                 division_id: supervisor.division_id,
                 supervisor_id: supervisorId,
                 division_assigned_at: new Date(),
             });
 
-            res.json({
+            return res.json({
                 success: true,
-                message: "User assigned to division successfully",
+                message: `${user.name} berhasil ditambahkan ke divisi`,
                 data: user,
             });
         } catch (error) {
             console.error("Assign user to division error:", error);
-            res.status(500).json({
+            return res.status(500).json({
                 success: false,
-                message: "Failed to assign user to division",
+                message: "Gagal menambahkan user ke divisi",
             });
         }
     }
 
-    // Assign users to division (Admin)
-    async assignUsersToDivision(req, res) {
+    // ADMIN: Bulk assign users to division (also syncs supervisor_id!)
+    static async assignUsersToDivision(req, res) {
         try {
-            const { id } = req.params; // division_id
+            const divisionId = parseInt(req.params.id, 10);
             const { user_ids } = req.body;
 
-            // Validate division exists
-            const division = await Division.findByPk(id);
+            const division = await Division.findByPk(divisionId);
             if (!division) {
                 return res.status(404).json({
                     success: false,
-                    message: "Division not found",
+                    message: "Divisi tidak ditemukan",
                 });
             }
 
-            // Validate user_ids is provided and is array
-            if (
-                !user_ids ||
-                !Array.isArray(user_ids) ||
-                user_ids.length === 0
-            ) {
+            if (!Array.isArray(user_ids) || user_ids.length === 0) {
                 return res.status(400).json({
                     success: false,
-                    message: "User IDs array is required and must not be empty",
+                    message: "Pilih minimal satu user untuk ditambahkan",
                 });
             }
 
-            // Validate users exist
             const users = await User.findAll({
                 where: { id: user_ids },
             });
@@ -872,18 +1131,15 @@ class DivisionController {
             if (users.length !== user_ids.length) {
                 return res.status(400).json({
                     success: false,
-                    message: "Some users not found",
+                    message: "Sebagian user tidak ditemukan",
                 });
             }
 
-            // Check if any user already has a division
-            const usersWithDivision = users.filter(
-                (u) => u.division_id !== null
-            );
+            const usersWithDivision = users.filter((u) => u.division_id !== null);
             if (usersWithDivision.length > 0) {
                 return res.status(400).json({
                     success: false,
-                    message: `${usersWithDivision.length} user(s) already have a division`,
+                    message: `${usersWithDivision.length} user sudah memiliki divisi`,
                     users_with_division: usersWithDivision.map((u) => ({
                         id: u.id,
                         name: u.name,
@@ -892,34 +1148,34 @@ class DivisionController {
                 });
             }
 
-            // Bulk update users to assign them to division
             await User.update(
                 {
-                    division_id: id,
+                    division_id: divisionId,
+                    supervisor_id: division.supervisor_id || null,
                     division_assigned_at: new Date(),
                 },
-                { where: { id: user_ids } }
+                { where: { id: user_ids } },
             );
 
-            res.json({
+            return res.json({
                 success: true,
-                message: `Successfully assigned ${user_ids.length} user(s) to division`,
+                message: `${user_ids.length} anggota berhasil ditambahkan ke divisi`,
                 data: {
-                    division_id: id,
+                    division_id: divisionId,
                     assigned_count: user_ids.length,
                 },
             });
         } catch (error) {
             console.error("Assign users to division error:", error);
-            res.status(500).json({
+            return res.status(500).json({
                 success: false,
-                message: "Failed to assign users to division",
+                message: "Gagal menambahkan anggota ke divisi",
             });
         }
     }
 
-    // Remove user from division (Supervisor)
-    async removeUserFromDivision(req, res) {
+    // SUPERVISOR: Remove user from division (checks division membership, not stale supervisor_id)
+    static async removeUserFromDivision(req, res) {
         try {
             const supervisorId = req.user.id;
             const { user_id } = req.body;
@@ -927,55 +1183,59 @@ class DivisionController {
             if (!user_id) {
                 return res.status(400).json({
                     success: false,
-                    message: "User ID is required",
+                    message: "User ID wajib diisi",
                 });
             }
 
-            // Get the user
-            const user = await User.findByPk(user_id);
+            const targetId = parseInt(user_id, 10);
+            if (targetId === supervisorId) {
+                return res.status(403).json({
+                    success: false,
+                    message: "Anda tidak dapat mengeluarkan diri sendiri dari divisi",
+                });
+            }
+
+            const [supervisor, user] = await Promise.all([
+                User.findByPk(supervisorId),
+                User.findByPk(targetId),
+            ]);
 
             if (!user) {
                 return res.status(404).json({
                     success: false,
-                    message: "User not found",
+                    message: "User tidak ditemukan",
                 });
             }
 
-            // Verify user is supervised by this supervisor
-            if (user.supervisor_id !== supervisorId) {
+            if (
+                !supervisor?.division_id ||
+                user.division_id !== supervisor.division_id ||
+                user.role !== "user"
+            ) {
                 return res.status(403).json({
                     success: false,
-                    message: "You can only remove users you supervise",
+                    message: "Anda hanya dapat mengeluarkan anggota di divisi Anda",
                 });
             }
 
-            // Prevent supervisor from removing themselves
-            if (user_id === supervisorId || parseInt(user_id) === supervisorId) {
-                return res.status(403).json({
-                    success: false,
-                    message: "You cannot remove yourself from the division",
-                });
-            }
-
-            // Remove user from division
             await user.update({
                 division_id: null,
                 supervisor_id: null,
                 division_assigned_at: null,
             });
 
-            res.json({
+            return res.json({
                 success: true,
-                message: "User removed from division successfully",
+                message: `${user.name} berhasil dikeluarkan dari divisi`,
             });
         } catch (error) {
             console.error("Remove user from division error:", error);
-            res.status(500).json({
+            return res.status(500).json({
                 success: false,
-                message: "Failed to remove user from division",
+                message: "Gagal mengeluarkan anggota dari divisi",
             });
         }
     }
 }
 
-export default new DivisionController();
+export default DivisionController;

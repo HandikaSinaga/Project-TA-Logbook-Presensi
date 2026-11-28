@@ -30,7 +30,6 @@ const refreshAccessToken = async () => {
         const token = response.data.token;
 
         updateStorageToken(token);
-        console.log("token refreshed");
         return token;
     } catch (error) {
         console.error("Failed to refresh token", error);

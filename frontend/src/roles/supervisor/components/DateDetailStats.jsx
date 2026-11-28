@@ -100,18 +100,8 @@ const DateDetailStats = ({ dateDetail, loading }) => {
                     {/* Attendance Card */}
                     <Col md={4}>
                         <Card className="border-0 shadow-sm h-100">
-                            <Card.Header
-                                className="py-2 text-white fw-bold"
-                                style={{
-                                    background: attendance
-                                        ? attendance.status === "late"
-                                            ? "linear-gradient(135deg, #ffc107 0%, #ff8f00 100%)"
-                                            : "linear-gradient(135deg, #28a745 0%, #20c997 100%)"
-                                        : "linear-gradient(135deg, #6c757d 0%, #495057 100%)",
-                                    fontSize: "0.85rem",
-                                }}
-                            >
-                                <i className="bi bi-clock me-2"></i>
+                            <Card.Header className="py-2 fw-bold" style={{ fontSize: "0.85rem" }}>
+                                <i className="bi bi-clock me-2 text-primary" aria-hidden="true"></i>
                                 Presensi
                             </Card.Header>
                             <Card.Body className="p-3">
@@ -169,16 +159,8 @@ const DateDetailStats = ({ dateDetail, loading }) => {
                     {/* Logbook Card */}
                     <Col md={4}>
                         <Card className="border-0 shadow-sm h-100">
-                            <Card.Header
-                                className="py-2 text-white fw-bold"
-                                style={{
-                                    background: logbook
-                                        ? "linear-gradient(135deg, #17a2b8 0%, #0056b3 100%)"
-                                        : "linear-gradient(135deg, #6c757d 0%, #495057 100%)",
-                                    fontSize: "0.85rem",
-                                }}
-                            >
-                                <i className="bi bi-journal-text me-2"></i>
+                            <Card.Header className="py-2 fw-bold" style={{ fontSize: "0.85rem" }}>
+                                <i className="bi bi-journal-text me-2 text-primary" aria-hidden="true"></i>
                                 Logbook
                             </Card.Header>
                             <Card.Body className="p-3">
@@ -235,16 +217,8 @@ const DateDetailStats = ({ dateDetail, loading }) => {
                     {/* Leave Card */}
                     <Col md={4}>
                         <Card className="border-0 shadow-sm h-100">
-                            <Card.Header
-                                className="py-2 text-white fw-bold"
-                                style={{
-                                    background: leave
-                                        ? "linear-gradient(135deg, #6f42c1 0%, #e83e8c 100%)"
-                                        : "linear-gradient(135deg, #6c757d 0%, #495057 100%)",
-                                    fontSize: "0.85rem",
-                                }}
-                            >
-                                <i className="bi bi-calendar-x me-2"></i>
+                            <Card.Header className="py-2 fw-bold" style={{ fontSize: "0.85rem" }}>
+                                <i className="bi bi-calendar-x me-2 text-primary" aria-hidden="true"></i>
                                 Izin / Cuti
                             </Card.Header>
                             <Card.Body className="p-3">

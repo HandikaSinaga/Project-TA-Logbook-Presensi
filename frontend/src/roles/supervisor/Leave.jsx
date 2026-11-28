@@ -1,9 +1,13 @@
-import { useState, useEffect } from "react";
+import { useState, useEffect, useRef } from "react";
+import { useSearchParams } from "react-router-dom";
 import axiosInstance from "../../utils/axiosInstance";
 import { getAvatarUrl, getImageUrl } from "../../utils/Constant";
+import { getJakartaDate } from "../../utils/dateUtils";
+import { parseModuleDeepLink } from "../../utils/calendarDeepLink";
 import toast from "react-hot-toast";
-import { Modal, Button, Badge, Form, OverlayTrigger, Tooltip } from "react-bootstrap";
+import { Button, Badge, Form, OverlayTrigger, Tooltip } from "react-bootstrap";
 import LeaveDetailModal from "../../components/LeaveDetailModal";
+import AppModal from "../../components/common/AppModal";
 import AdvancedFilters from "../../components/common/AdvancedFilters";
 
 const SupervisorLeave = () => {
@@ -15,22 +19,69 @@ const SupervisorLeave = () => {
     const [rejectionReason, setRejectionReason] = useState("");
     const [users, setUsers] = useState([]);
 
-    // Enhanced Filters
+    // Enhanced Filters (supports ?date=, ?date_from=, ?date_to=, ?status=, ?user_id=, ?open=)
+    const [searchParams, setSearchParams] = useSearchParams();
+    const initialDeepLink = parseModuleDeepLink(searchParams, [
+        "pending",
+        "approved",
+        "rejected",
+    ]);
+    const openedLeaveRef = useRef(null);
     const [filters, setFilters] = useState({
-        status: "all",
+        status: initialDeepLink.status || "all",
         type: "all",
-        date_from: "",
-        date_to: "",
+        date_from: initialDeepLink.dateFrom,
+        date_to: initialDeepLink.dateTo,
         periode: "",
         sumber_magang: "",
     });
-    
-    const [selectedUserIds, setSelectedUserIds] = useState([]);
+    const [selectedUserIds, setSelectedUserIds] = useState(
+        initialDeepLink.userIds,
+    );
+    const [activeQuickDate, setActiveQuickDate] = useState("");
+
+    useEffect(() => {
+        const dl = parseModuleDeepLink(searchParams, [
+            "pending",
+            "approved",
+            "rejected",
+            "all",
+        ]);
+        if (dl.hasDateFilter || dl.status) {
+            setFilters((prev) => ({
+                ...prev,
+                ...(dl.hasDateFilter
+                    ? { date_from: dl.dateFrom, date_to: dl.dateTo }
+                    : {}),
+                ...(dl.status ? { status: dl.status } : {}),
+            }));
+            setPage(1);
+        }
+        if (dl.userIds.length > 0) {
+            setSelectedUserIds(dl.userIds);
+            setPage(1);
+        }
+    }, [searchParams]);
+
+    useEffect(() => {
+        const dl = parseModuleDeepLink(searchParams);
+        if (
+            dl.openId &&
+            openedLeaveRef.current !== dl.openId &&
+            leaves.length > 0
+        ) {
+            const match = leaves.find((l) => Number(l.id) === dl.openId);
+            if (match) {
+                openedLeaveRef.current = dl.openId;
+                setSelectedLeave(match);
+                setShowDetailModal(true);
+            }
+        }
+    }, [leaves, searchParams]);
 
     // Pagination state
     const [page, setPage] = useState(1);
     const [pagination, setPagination] = useState(null);
-    const [searchTerm, setSearchTerm] = useState("");
 
     // Stats
     const [stats, setStats] = useState({
@@ -46,12 +97,14 @@ const SupervisorLeave = () => {
 
     useEffect(() => {
         fetchUsers();
+    }, []);
+
+    useEffect(() => {
         fetchLeaves();
     }, [
         filters.status,
         filters.type,
         filters.date_from,
-        filters.date_to,
         filters.date_to,
         filters.periode,
         filters.sumber_magang,
@@ -107,27 +160,35 @@ const SupervisorLeave = () => {
             setLeaves(leavesArray);
             setPagination(response.data.pagination);
 
-            // Calculate stats
-            setStats({
-                total:
-                    response.data.pagination?.total_records ||
-                    leavesArray.length,
-                pending: leavesArray.filter((l) => l.status === "pending")
-                    .length,
-                approved: leavesArray.filter((l) => l.status === "approved")
-                    .length,
-                rejected: leavesArray.filter((l) => l.status === "rejected")
-                    .length,
-                sick: leavesArray.filter(
-                    (l) => l.type === "sick" || l.type === "izin_sakit",
-                ).length,
-                permission: leavesArray.filter(
-                    (l) =>
-                        l.type === "permission" ||
-                        l.type === "izin_keperluan" ||
-                        l.type === "izin",
-                ).length,
-            });
+            const s = response.data.stats;
+            if (s) {
+                setStats({
+                    total: s.total ?? 0,
+                    pending: s.pending ?? 0,
+                    approved: s.approved ?? 0,
+                    rejected: s.rejected ?? 0,
+                    sick: s.sick ?? 0,
+                    permission: s.permission ?? 0,
+                });
+            } else {
+                setStats({
+                    total:
+                        response.data.pagination?.total_records ||
+                        leavesArray.length,
+                    pending: leavesArray.filter((l) => l.status === "pending").length,
+                    approved: leavesArray.filter((l) => l.status === "approved").length,
+                    rejected: leavesArray.filter((l) => l.status === "rejected").length,
+                    sick: leavesArray.filter(
+                        (l) => l.type === "sick" || l.type === "izin_sakit",
+                    ).length,
+                    permission: leavesArray.filter(
+                        (l) =>
+                            l.type === "permission" ||
+                            l.type === "izin_keperluan" ||
+                            l.type === "izin",
+                    ).length,
+                });
+            }
         } catch (error) {
             console.error("Error fetching leaves:", error);
             toast.error("Gagal memuat data izin");
@@ -181,6 +242,9 @@ const SupervisorLeave = () => {
 
     const handleFilterChange = (key, value) => {
         setFilters((prev) => ({ ...prev, [key]: value }));
+        if (key === "date_from" || key === "date_to") {
+            setActiveQuickDate("");
+        }
         if (key !== "user_name") {
             setPage(1);
         }
@@ -196,6 +260,23 @@ const SupervisorLeave = () => {
             sumber_magang: "",
         });
         setSelectedUserIds([]);
+        setActiveQuickDate("");
+        setPage(1);
+        if (searchParams.toString()) {
+            setSearchParams({}, { replace: true });
+        }
+    };
+
+    const handleStatCardFilter = (field, value) => {
+        setFilters((prev) => {
+            if (field === "reset") {
+                return { ...prev, status: "all", type: "all" };
+            }
+            return {
+                ...prev,
+                [field]: prev[field] === value ? "all" : value,
+            };
+        });
         setPage(1);
     };
 
@@ -208,7 +289,7 @@ const SupervisorLeave = () => {
             case "today":
                 startDate = endDate = new Date();
                 break;
-            case "thisWeek":
+            case "thisWeek": {
                 const dayOfWeek = today.getDay();
                 const diffToMonday = dayOfWeek === 0 ? -6 : 1 - dayOfWeek;
                 startDate = new Date(today);
@@ -216,6 +297,7 @@ const SupervisorLeave = () => {
                 endDate = new Date(startDate);
                 endDate.setDate(startDate.getDate() + 6);
                 break;
+            }
             case "thisMonth":
                 startDate = new Date(today.getFullYear(), today.getMonth(), 1);
                 endDate = new Date(
@@ -232,11 +314,12 @@ const SupervisorLeave = () => {
                 return;
         }
 
-        setFilters({
-            ...filters,
-            date_from: startDate.toISOString().split("T")[0],
-            date_to: endDate.toISOString().split("T")[0],
-        });
+        setFilters((prev) => ({
+            ...prev,
+            date_from: getJakartaDate(startDate),
+            date_to: getJakartaDate(endDate),
+        }));
+        setActiveQuickDate(type);
         setPage(1);
     };
 
@@ -336,150 +419,166 @@ const SupervisorLeave = () => {
                 </Button>
             </div>
 
-            {/* Stats Cards */}
+            {/* Stats Cards — Highlighted Responsive Grid (Interactive Filter) */}
             <div className="row g-3 mb-4">
-                <div className="col-md-2">
-                    <div className="card border-0 shadow-sm h-100">
-                        <div className="card-body">
-                            <div className="d-flex align-items-center">
-                                <div className="rounded-circle bg-primary bg-opacity-10 p-3 me-3">
-                                    <i className="bi bi-calendar-check fs-4 text-primary"></i>
-                                </div>
-                                <div>
-                                    <small className="text-muted d-block">
-                                        Total Izin
-                                    </small>
-                                    <h4 className="mb-0 fw-bold">
-                                        {stats.total}
-                                    </h4>
-                                </div>
+                <div className="col-6 col-md-4 col-xl-2">
+                    <button
+                        type="button"
+                        className={`stat-card stat-highlight-blue h-100 ${filters.status === "all" && filters.type === "all" ? "is-active" : ""}`}
+                        onClick={() => handleStatCardFilter("reset")}
+                        aria-pressed={filters.status === "all" && filters.type === "all"}
+                        title="Tampilkan semua pengajuan izin"
+                    >
+                        <div className="d-flex align-items-center gap-3">
+                            <span className="stat-icon-chip" aria-hidden="true">
+                                <i className="bi bi-calendar-check"></i>
+                            </span>
+                            <div>
+                                <small className="text-muted d-block">Total Izin</small>
+                                <h4 className="mb-0 fw-bold">{stats.total}</h4>
                             </div>
                         </div>
-                    </div>
+                    </button>
                 </div>
-                <div className="col-md-2">
-                    <div className="card border-0 shadow-sm h-100">
-                        <div className="card-body">
-                            <div className="d-flex align-items-center">
-                                <div className="rounded-circle bg-warning bg-opacity-10 p-3 me-3">
-                                    <i className="bi bi-clock-history fs-4 text-warning"></i>
-                                </div>
-                                <div>
-                                    <small className="text-muted d-block">
-                                        Pending
-                                    </small>
-                                    <h4 className="mb-0 fw-bold text-warning">
-                                        {stats.pending}
-                                    </h4>
-                                </div>
+                <div className="col-6 col-md-4 col-xl-2">
+                    <button
+                        type="button"
+                        className={`stat-card stat-highlight-orange h-100 ${filters.status === "pending" ? "is-active" : ""}`}
+                        onClick={() => handleStatCardFilter("status", "pending")}
+                        aria-pressed={filters.status === "pending"}
+                        title="Filter status Menunggu"
+                    >
+                        <div className="d-flex align-items-center gap-3">
+                            <span className="stat-icon-chip chip-warning" aria-hidden="true">
+                                <i className="bi bi-clock-history"></i>
+                            </span>
+                            <div>
+                                <small className="text-muted d-block">Menunggu</small>
+                                <h4 className="mb-0 fw-bold text-warning">{stats.pending}</h4>
                             </div>
                         </div>
-                    </div>
+                    </button>
                 </div>
-                <div className="col-md-2">
-                    <div className="card border-0 shadow-sm h-100">
-                        <div className="card-body">
-                            <div className="d-flex align-items-center">
-                                <div className="rounded-circle bg-success bg-opacity-10 p-3 me-3">
-                                    <i className="bi bi-check-circle-fill fs-4 text-success"></i>
-                                </div>
-                                <div>
-                                    <small className="text-muted d-block">
-                                        Disetujui
-                                    </small>
-                                    <h4 className="mb-0 fw-bold text-success">
-                                        {stats.approved}
-                                    </h4>
-                                </div>
+                <div className="col-6 col-md-4 col-xl-2">
+                    <button
+                        type="button"
+                        className={`stat-card stat-highlight-green h-100 ${filters.status === "approved" ? "is-active" : ""}`}
+                        onClick={() => handleStatCardFilter("status", "approved")}
+                        aria-pressed={filters.status === "approved"}
+                        title="Filter status Disetujui"
+                    >
+                        <div className="d-flex align-items-center gap-3">
+                            <span className="stat-icon-chip chip-success" aria-hidden="true">
+                                <i className="bi bi-check-circle-fill"></i>
+                            </span>
+                            <div>
+                                <small className="text-muted d-block">Disetujui</small>
+                                <h4 className="mb-0 fw-bold text-success">{stats.approved}</h4>
                             </div>
                         </div>
-                    </div>
+                    </button>
                 </div>
-                <div className="col-md-2">
-                    <div className="card border-0 shadow-sm h-100">
-                        <div className="card-body">
-                            <div className="d-flex align-items-center">
-                                <div className="rounded-circle bg-danger bg-opacity-10 p-3 me-3">
-                                    <i className="bi bi-x-circle-fill fs-4 text-danger"></i>
-                                </div>
-                                <div>
-                                    <small className="text-muted d-block">
-                                        Ditolak
-                                    </small>
-                                    <h4 className="mb-0 fw-bold text-danger">
-                                        {stats.rejected}
-                                    </h4>
-                                </div>
+                <div className="col-6 col-md-4 col-xl-2">
+                    <button
+                        type="button"
+                        className={`stat-card stat-highlight-rose h-100 ${filters.status === "rejected" ? "is-active" : ""}`}
+                        onClick={() => handleStatCardFilter("status", "rejected")}
+                        aria-pressed={filters.status === "rejected"}
+                        title="Filter status Ditolak"
+                    >
+                        <div className="d-flex align-items-center gap-3">
+                            <span className="stat-icon-chip chip-danger" aria-hidden="true">
+                                <i className="bi bi-x-circle-fill"></i>
+                            </span>
+                            <div>
+                                <small className="text-muted d-block">Ditolak</small>
+                                <h4 className="mb-0 fw-bold text-danger">{stats.rejected}</h4>
                             </div>
                         </div>
-                    </div>
+                    </button>
                 </div>
-                <div className="col-md-2">
-                    <div className="card border-0 shadow-sm h-100">
-                        <div className="card-body">
-                            <div className="d-flex align-items-center">
-                                <div className="rounded-circle bg-warning bg-opacity-10 p-3 me-3">
-                                    <i className="bi bi-thermometer-half fs-4 text-warning"></i>
-                                </div>
-                                <div>
-                                    <small className="text-muted d-block">
-                                        Sakit
-                                    </small>
-                                    <h4 className="mb-0 fw-bold">
-                                        {stats.sick}
-                                    </h4>
-                                </div>
+                <div className="col-6 col-md-4 col-xl-2">
+                    <button
+                        type="button"
+                        className={`stat-card stat-highlight-orange h-100 ${filters.type === "izin_sakit" ? "is-active" : ""}`}
+                        onClick={() => handleStatCardFilter("type", "izin_sakit")}
+                        aria-pressed={filters.type === "izin_sakit"}
+                        title="Filter tipe Sakit"
+                    >
+                        <div className="d-flex align-items-center gap-3">
+                            <span className="stat-icon-chip chip-warning" aria-hidden="true">
+                                <i className="bi bi-thermometer-half"></i>
+                            </span>
+                            <div>
+                                <small className="text-muted d-block">Sakit</small>
+                                <h4 className="mb-0 fw-bold">{stats.sick}</h4>
                             </div>
                         </div>
-                    </div>
+                    </button>
                 </div>
-                <div className="col-md-2">
-                    <div className="card border-0 shadow-sm h-100">
-                        <div className="card-body">
-                            <div className="d-flex align-items-center">
-                                <div className="rounded-circle bg-info bg-opacity-10 p-3 me-3">
-                                    <i className="bi bi-clipboard-check fs-4 text-info"></i>
-                                </div>
-                                <div>
-                                    <small className="text-muted d-block">
-                                        Izin
-                                    </small>
-                                    <h4 className="mb-0 fw-bold">
-                                        {stats.permission}
-                                    </h4>
-                                </div>
+                <div className="col-6 col-md-4 col-xl-2">
+                    <button
+                        type="button"
+                        className={`stat-card stat-highlight-blue h-100 ${filters.type === "izin_keperluan" ? "is-active" : ""}`}
+                        onClick={() => handleStatCardFilter("type", "izin_keperluan")}
+                        aria-pressed={filters.type === "izin_keperluan"}
+                        title="Filter tipe Izin Keperluan"
+                    >
+                        <div className="d-flex align-items-center gap-3">
+                            <span className="stat-icon-chip" aria-hidden="true">
+                                <i className="bi bi-clipboard-check"></i>
+                            </span>
+                            <div>
+                                <small className="text-muted d-block">Izin</small>
+                                <h4 className="mb-0 fw-bold">{stats.permission}</h4>
                             </div>
                         </div>
-                    </div>
+                    </button>
                 </div>
             </div>
 
             {/* Filters */}
             <div className="card border-0 shadow-sm mb-4">
                 <div className="card-body">
-                    <div className="d-flex justify-content-between align-items-center mb-3">
+                    <div className="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
                         <h5 className="card-title mb-0">
                             <i className="bi bi-funnel me-2"></i>
                             Filter Data
                         </h5>
                         <div className="d-flex gap-2 flex-wrap">
                             <OverlayTrigger placement="top" overlay={<Tooltip>Tampilkan data hari ini</Tooltip>}>
-                                <button className="btn btn-sm btn-outline-primary" onClick={() => handleQuickDate("today")}>
+                                <button
+                                    type="button"
+                                    className={`btn btn-sm ${activeQuickDate === "today" ? "btn-primary" : "btn-outline-primary"}`}
+                                    onClick={() => handleQuickDate("today")}
+                                >
                                     <i className="bi bi-calendar-day me-1"></i> Hari Ini
                                 </button>
                             </OverlayTrigger>
                             <OverlayTrigger placement="top" overlay={<Tooltip>Tampilkan data minggu ini</Tooltip>}>
-                                <button className="btn btn-sm btn-outline-primary" onClick={() => handleQuickDate("thisWeek")}>
+                                <button
+                                    type="button"
+                                    className={`btn btn-sm ${activeQuickDate === "thisWeek" ? "btn-primary" : "btn-outline-primary"}`}
+                                    onClick={() => handleQuickDate("thisWeek")}
+                                >
                                     <i className="bi bi-calendar-week me-1"></i> Minggu Ini
                                 </button>
                             </OverlayTrigger>
                             <OverlayTrigger placement="top" overlay={<Tooltip>Tampilkan data bulan ini</Tooltip>}>
-                                <button className="btn btn-sm btn-outline-primary" onClick={() => handleQuickDate("thisMonth")}>
+                                <button
+                                    type="button"
+                                    className={`btn btn-sm ${activeQuickDate === "thisMonth" ? "btn-primary" : "btn-outline-primary"}`}
+                                    onClick={() => handleQuickDate("thisMonth")}
+                                >
                                     <i className="bi bi-calendar-month me-1"></i> Bulan Ini
                                 </button>
                             </OverlayTrigger>
                             <OverlayTrigger placement="top" overlay={<Tooltip>Tampilkan data tahun ini</Tooltip>}>
-                                <button className="btn btn-sm btn-outline-primary" onClick={() => handleQuickDate("thisYear")}>
+                                <button
+                                    type="button"
+                                    className={`btn btn-sm ${activeQuickDate === "thisYear" ? "btn-primary" : "btn-outline-primary"}`}
+                                    onClick={() => handleQuickDate("thisYear")}
+                                >
                                     <i className="bi bi-calendar-range me-1"></i> Tahun Ini
                                 </button>
                             </OverlayTrigger>
@@ -511,8 +610,8 @@ const SupervisorLeave = () => {
                                 }
                             >
                                 <option value="all">Semua Tipe</option>
-                                <option value="sick">Sakit</option>
-                                <option value="permission">
+                                <option value="izin_sakit">Sakit</option>
+                                <option value="izin_keperluan">
                                     Izin Keperluan
                                 </option>
                             </Form.Select>
@@ -949,102 +1048,75 @@ const SupervisorLeave = () => {
             />
 
             {/* Reject Modal */}
-            <Modal
+            <AppModal
                 show={showRejectModal}
-                onHide={() => setShowRejectModal(false)}
-                centered
-            >
-                <Modal.Header
-                    closeButton
-                    style={{
-                        background:
-                            "linear-gradient(135deg, #fff5f5 0%, #ffe4e6 100%)",
-                        border: "none",
-                    }}
-                >
-                    <Modal.Title className="d-flex align-items-center">
-                        <div
-                            className="rounded-circle p-2 me-3"
-                            style={{
-                                backgroundColor: "rgba(220, 38, 38, 0.1)",
+                onClose={() => {
+                    setShowRejectModal(false);
+                    setRejectionReason("");
+                }}
+                title="Tolak Pengajuan Izin"
+                subtitle={selectedLeave?.user?.name || ""}
+                icon="bi-x-circle-fill"
+                tone="danger"
+                size="md"
+                staticBackdrop
+                footer={
+                    <>
+                        <button
+                            type="button"
+                            className="btn btn-outline-secondary btn-compact-mobile"
+                            onClick={() => {
+                                setShowRejectModal(false);
+                                setRejectionReason("");
                             }}
                         >
-                            <i
-                                className="bi bi-x-circle fs-4"
-                                style={{ color: "#dc2626" }}
-                            ></i>
-                        </div>
-                        <span>Tolak Pengajuan Izin</span>
-                    </Modal.Title>
-                </Modal.Header>
-                <Modal.Body>
-                    <div
-                        className="alert d-flex align-items-start mb-3"
-                        style={{
-                            backgroundColor: "#fef3c7",
-                            border: "1px solid #fde68a",
-                        }}
-                    >
+                            Batal
+                        </button>
+                        <button
+                            type="button"
+                            className="btn btn-danger btn-compact-mobile"
+                            onClick={handleReject}
+                            disabled={!rejectionReason.trim()}
+                        >
+                            <i className="bi bi-x-circle" aria-hidden="true" />
+                            Ya, Tolak Pengajuan
+                        </button>
+                    </>
+                }
+            >
+                <div className="modal-target-box target-warning mb-3 small">
+                    <div className="fw-semibold mb-1">
                         <i
-                            className="bi bi-exclamation-triangle-fill me-3"
-                            style={{ color: "#d97706" }}
-                        ></i>
-                        <div style={{ color: "#78350f" }}>
-                            Anda akan menolak pengajuan izin dari{" "}
-                            <strong>{selectedLeave?.user?.name}</strong>
-                            <div className="mt-2 small">
-                                <strong>Periode:</strong>{" "}
-                                {selectedLeave &&
-                                    formatDate(selectedLeave.start_date)}{" "}
-                                -{" "}
-                                {selectedLeave &&
-                                    formatDate(selectedLeave.end_date)}
-                            </div>
-                        </div>
-                    </div>
-                    <Form.Group>
-                        <Form.Label className="fw-semibold">
-                            Alasan Penolakan{" "}
-                            <span className="text-danger">*</span>
-                        </Form.Label>
-                        <Form.Control
-                            as="textarea"
-                            rows={4}
-                            placeholder="Jelaskan alasan penolakan pengajuan izin ini..."
-                            value={rejectionReason}
-                            onChange={(e) => setRejectionReason(e.target.value)}
+                            className="bi bi-exclamation-triangle-fill me-1"
+                            aria-hidden="true"
                         />
-                        <Form.Text className="text-muted">
-                            Alasan ini akan dikirim ke karyawan yang
-                            bersangkutan
-                        </Form.Text>
-                    </Form.Group>
-                </Modal.Body>
-                <Modal.Footer className="border-0">
-                    <Button
-                        variant="secondary"
-                        onClick={() => {
-                            setShowRejectModal(false);
-                            setRejectionReason("");
-                        }}
-                    >
-                        <i className="bi bi-x-circle me-2"></i>
-                        Batal
-                    </Button>
-                    <Button
-                        onClick={handleReject}
-                        disabled={!rejectionReason.trim()}
-                        style={{
-                            backgroundColor: "#dc2626",
-                            border: "none",
-                            color: "white",
-                        }}
-                    >
-                        <i className="bi bi-check2 me-2"></i>
-                        Ya, Tolak Pengajuan
-                    </Button>
-                </Modal.Footer>
-            </Modal>
+                        Anda akan menolak pengajuan izin dari{" "}
+                        <strong>{selectedLeave?.user?.name}</strong>
+                    </div>
+                    {selectedLeave && (
+                        <div>
+                            Periode: <strong>{formatDate(selectedLeave.start_date)}</strong> –{" "}
+                            <strong>{formatDate(selectedLeave.end_date)}</strong>
+                        </div>
+                    )}
+                </div>
+                <Form.Group>
+                    <Form.Label className="fw-semibold">
+                        Alasan Penolakan <span className="text-danger">*</span>
+                    </Form.Label>
+                    <Form.Control
+                        as="textarea"
+                        rows={4}
+                        placeholder="Jelaskan alasan penolakan pengajuan izin ini..."
+                        value={rejectionReason}
+                        onChange={(e) => setRejectionReason(e.target.value)}
+                        style={{ resize: "none" }}
+                    />
+                    <Form.Text className="text-muted">
+                        Alasan ini akan dikirim ke karyawan yang bersangkutan.
+                    </Form.Text>
+                </Form.Group>
+            </AppModal>
         </div>
     );
 };

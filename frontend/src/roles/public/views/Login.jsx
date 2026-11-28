@@ -5,12 +5,10 @@ import axiosInstance from "../../../utils/axiosInstance";
 import toast from "react-hot-toast";
 import useConfig from "../../../hooks/useConfig";
 import { setAuthData } from "../../../utils/storageHelper";
+import ThemeToggle from "../../../components/ui/ThemeToggle";
+import AppFooter from "../../../components/common/AppFooter";
+import logoWhite from "../../../assets/images/logo-w.png";
 
-/**
- * Login Page - Logbook & Presensi System
- * Original design - NO .env dependency, uses backend config
- * NO references to english-adaptive-learning
- */
 const Login = () => {
     const [credentials, setCredentials] = useState({
         email: "",
@@ -23,7 +21,6 @@ const Login = () => {
     const { config, loading: configLoading } = useConfig();
     const googleButtonRef = useRef(null);
 
-    // Load Google Sign-In SDK when config is ready
     useEffect(() => {
         if (!config?.googleClientId) {
             return;
@@ -49,7 +46,6 @@ const Login = () => {
                         context: "signin",
                     });
 
-                    // Render the button
                     window.google.accounts.id.renderButton(
                         googleButtonRef.current,
                         {
@@ -174,7 +170,11 @@ const Login = () => {
                 response.data.token &&
                 response.data.user
             ) {
-                setAuthData(response.data.token, response.data.user, credentials.remember);
+                setAuthData(
+                    response.data.token,
+                    response.data.user,
+                    credentials.remember,
+                );
 
                 toast.success("Login berhasil!");
 
@@ -241,60 +241,71 @@ const Login = () => {
         return (
             <Container
                 fluid
-                className="h-screen d-flex align-items-center justify-content-center"
+                className="login-page d-flex align-items-center justify-content-center"
             >
-                <Spinner animation="border" variant="primary" />
+                <Spinner animation="border" variant="primary" role="status" />
             </Container>
         );
     }
 
     return (
-        <Container fluid className="login-page h-screen bg-light">
-            <Row className="h-100">
-                {/* Left Panel - Branding */}
+        <Container fluid className="login-page p-0">
+            <Row className="g-0 min-vh-100">
+                {/* Left Panel — Deep Cobalt-Navy Branding */}
                 <Col
-                    md={6}
-                    className="d-none d-md-flex flex-column justify-content-center align-items-center bg-gd text-white p-5"
+                    lg={6}
+                    className="d-none d-lg-flex flex-column justify-content-center align-items-center login-brand-panel p-5"
                 >
-                    <div className="text-center mb-5">
-                        <h1 className="display-4 fw-bold mb-3">
-                            Logbook Presensi
+                    <div
+                        className="text-center mb-4"
+                        style={{ maxWidth: "460px" }}
+                    >
+                        <div className="mb-4 d-flex justify-content-center">
+                            <img
+                                src={logoWhite}
+                                alt="Logo"
+                                height="44"
+                                style={{ objectFit: "contain" }}
+                            />
+                        </div>
+                        <h1 className="display-6 fw-bold mb-3">
+                            Presensi &amp; Logbook Terintegrasi
                         </h1>
-                        <p className="lead">
-                            Sistem manajemen kehadiran dan logbook yang modern,
-                            efisien, dan terintegrasi.
+                        <p className="lead mb-0">
+                            Catat kehadiran, dokumentasikan aktivitas harian, dan
+                            kelola persetujuan tim dalam satu portal.
                         </p>
                     </div>
-                    {/* Simple SVG illustration */}
                     <svg
-                        width="300"
-                        height="300"
+                        width="260"
+                        height="260"
                         viewBox="0 0 300 300"
                         fill="none"
                         xmlns="http://www.w3.org/2000/svg"
+                        aria-hidden="true"
                     >
                         <circle
                             cx="150"
                             cy="150"
                             r="100"
                             fill="white"
-                            fillOpacity="0.1"
+                            fillOpacity="0.08"
                         />
                         <circle
                             cx="150"
                             cy="150"
                             r="70"
                             fill="white"
-                            fillOpacity="0.15"
+                            fillOpacity="0.12"
                         />
                         <rect
                             x="110"
                             y="110"
                             width="80"
                             height="80"
-                            rx="10"
+                            rx="12"
                             fill="white"
-                            fillOpacity="0.2"
+                            fillOpacity="0.18"
                         />
                         <path
                             d="M130 150 L145 165 L175 135"
@@ -306,49 +317,43 @@ const Login = () => {
                     </svg>
                 </Col>
 
-                {/* Right Panel - Login Form */}
+                {/* Right Panel — Login Form */}
                 <Col
-                    md={6}
-                    className="d-flex flex-column justify-content-center p-5"
+                    lg={6}
+                    className="d-flex flex-column justify-content-center p-3 p-sm-4 p-md-5"
                 >
                     <div
-                        className="login-form-container"
-                        style={{
-                            maxWidth: "450px",
-                            margin: "0 auto",
-                            width: "100%",
-                        }}
+                        className="w-100 mx-auto"
+                        style={{ maxWidth: "440px" }}
                     >
-                        {/* Back to Home Button */}
-                        <div className="mb-3">
+                        <div className="d-flex justify-content-between align-items-center mb-4">
                             <Link
                                 to="/"
-                                className="btn btn-link text-decoration-none p-0 text-secondary"
+                                className="btn btn-link p-0 text-secondary"
                             >
-                                <i className="bi bi-arrow-left me-2"></i>
+                                <i
+                                    className="bi bi-arrow-left"
+                                    aria-hidden="true"
+                                ></i>
                                 Kembali ke Beranda
                             </Link>
+                            <ThemeToggle />
                         </div>
 
-                        <div className="mb-4 text-center text-md-start">
-                            <h2 className="fw-bold text-blue mb-2">
-                                Selamat Datang
-                            </h2>
-                            <p className="text-secondary">
-                                Masuk ke akun Anda untuk melanjutkan
+                        <div className="mb-4">
+                            <h2 className="h3 fw-bold mb-1">Selamat Datang</h2>
+                            <p className="text-secondary mb-0">
+                                Masuk ke akun Anda untuk melanjutkan.
                             </p>
                         </div>
 
-                        <div className="bg-gd rounded-35 p-1">
-                            <Form
-                                className="bg-white rounded-35 p-4"
-                                onSubmit={handleSubmit}
-                            >
+                        <div className="login-card p-4">
+                            <Form onSubmit={handleSubmit}>
                                 <Form.Group
                                     className="mb-3"
                                     controlId="formEmail"
                                 >
-                                    <Form.Label className="fw-semibold">
+                                    <Form.Label>
                                         Email{" "}
                                         <span className="text-danger">*</span>
                                     </Form.Label>
@@ -364,7 +369,6 @@ const Login = () => {
                                         }
                                         disabled={loading}
                                         required
-                                        className="rounded-35"
                                     />
                                 </Form.Group>
 
@@ -372,7 +376,7 @@ const Login = () => {
                                     className="mb-3"
                                     controlId="formPassword"
                                 >
-                                    <Form.Label className="fw-semibold">
+                                    <Form.Label>
                                         Password{" "}
                                         <span className="text-danger">*</span>
                                     </Form.Label>
@@ -393,20 +397,25 @@ const Login = () => {
                                             }
                                             disabled={loading}
                                             required
-                                            className="rounded-start-35"
                                         />
                                         <button
-                                            className="btn btn-outline-secondary rounded-end-35"
+                                            className="btn btn-outline-secondary"
                                             type="button"
                                             onClick={() =>
                                                 setShowPassword(!showPassword)
                                             }
                                             disabled={loading}
+                                            aria-label={
+                                                showPassword
+                                                    ? "Sembunyikan password"
+                                                    : "Tampilkan password"
+                                            }
                                         >
                                             <i
                                                 className={`bi bi-eye${
                                                     showPassword ? "-slash" : ""
                                                 }`}
+                                                aria-hidden="true"
                                             ></i>
                                         </button>
                                     </div>
@@ -430,18 +439,12 @@ const Login = () => {
                                             disabled={loading}
                                         />
                                     </Form.Group>
-                                    <Link
-                                        to="/forgot-password"
-                                        className="text-blue text-decoration-none small"
-                                    >
-                                        Lupa password?
-                                    </Link>
                                 </div>
 
                                 <Button
                                     type="submit"
-                                    variant="gd"
-                                    className="w-100 mb-3 rounded-35"
+                                    variant="primary"
+                                    className="w-100 mb-3"
                                     disabled={loading}
                                 >
                                     {loading ? (
@@ -449,7 +452,7 @@ const Login = () => {
                                             <Spinner
                                                 animation="border"
                                                 size="sm"
-                                                className="me-2"
+                                                role="status"
                                             />
                                             Memproses...
                                         </>
@@ -466,15 +469,10 @@ const Login = () => {
                                             </span>
                                         </div>
 
-                                        {/* Google Sign-In Button will be rendered here */}
                                         <div
                                             ref={googleButtonRef}
-                                            className="w-100"
-                                            style={{
-                                                display: "flex",
-                                                justifyContent: "center",
-                                                minHeight: "44px",
-                                            }}
+                                            className="w-100 d-flex justify-content-center"
+                                            style={{ minHeight: "44px" }}
                                         />
                                     </>
                                 )}
@@ -485,6 +483,7 @@ const Login = () => {
                                 </p>
                             </Form>
                         </div>
+                        <AppFooter variant="compact" />
                     </div>
                 </Col>
             </Row>

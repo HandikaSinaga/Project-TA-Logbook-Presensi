@@ -1,1702 +1,949 @@
-import { useState, useEffect, useCallback, useMemo, useRef } from "react";
-import { Calendar, momentLocalizer } from "react-big-calendar";
-import moment from "moment";
-import "moment/locale/id";
-import "react-big-calendar/lib/css/react-big-calendar.css";
-import {
-    Card,
-    Badge,
-    Spinner,
-    Alert,
-    Row,
-    Col,
-    Form,
-    Button,
-    InputGroup,
-} from "react-bootstrap";
-import { useSearchParams } from "react-router-dom";
-import axiosInstance from "../../utils/axiosInstance";
+import { useState, useEffect, useCallback, useMemo } from "react";
+import { Card, Row, Col, Alert, Spinner, Table, ProgressBar } from "react-bootstrap";
+import { Link, useSearchParams } from "react-router-dom";
 import toast from "react-hot-toast";
+import axiosInstance from "../../utils/axiosInstance";
+import { getJakartaDate } from "../../utils/dateUtils";
 import {
-    isFutureDate,
-    isToday as checkIsToday,
-    formatDateToString,
-} from "../../utils/dateHelper";
-import DateDetailStats from "./components/DateDetailStats";
+    buildCalendarModuleLink,
+    getMonthBoundsYMD,
+    isValidDateParam,
+    shiftDateYMD,
+} from "../../utils/calendarDeepLink";
+import CalendarGrid from "../../components/calendar/CalendarGrid";
+import CalendarDateInspector from "../../components/calendar/CalendarDateInspector";
 import "../../assets/styles/WorkCalendar.css";
 
-moment.locale("id");
-const localizer = momentLocalizer(moment);
+const TEAM_LEGEND = [
+    { type: "present", label: "Hadir" },
+    { type: "late", label: "Terlambat" },
+    { type: "absent", label: "Alpha" },
+    { type: "leave", label: "Izin" },
+    { type: "holiday", label: "Libur Nasional" },
+    { type: "holidayCustom", label: "Libur Kantor" },
+];
 
-// Enhanced Color palette with industry best practices
-const COLORS = {
-    holiday: "#dc3545", // Red - National holiday (Priority 1)
-    holidayCustom: "#fd7e14", // Orange - Custom holiday (Priority 2)
-    absent: "#6c757d", // Gray - Absent/Alpha (Priority 3)
-    leave: "#6f42c1", // Purple - Approved leave (Priority 4)
-    late: "#ffc107", // Yellow - Late (Priority 5)
-    present: "#28a745", // Green - On time (Priority 6)
-    logbook: "#17a2b8", // Cyan - Logbook (Priority 7)
-    weekend: "#f8f9fa", // Light gray - Weekend
+const USER_LEGEND = [
+    ...TEAM_LEGEND,
+    { type: "logbook", label: "Logbook Terisi" },
+];
+
+const toYMD = (year, month, day) =>
+    `${year}-${String(month).padStart(2, "0")}-${String(day).padStart(2, "0")}`;
+
+const parseInitialPeriod = (searchParams) => {
+    const todayStr = getJakartaDate();
+    const [defY, defM] = todayStr.split("-").map(Number);
+    const qDate = searchParams.get("date");
+    const qUserId = searchParams.get("user_id") || "";
+    if (isValidDateParam(qDate)) {
+        const [dy, dm] = qDate.split("-").map(Number);
+        return { year: dy, month: dm, date: qDate, userId: qUserId };
+    }
+    const qYear = parseInt(searchParams.get("year"), 10);
+    const qMonth = parseInt(searchParams.get("month"), 10);
+    const year = !Number.isNaN(qYear) && qYear >= 2020 && qYear <= 2035 ? qYear : defY;
+    const month = !Number.isNaN(qMonth) && qMonth >= 1 && qMonth <= 12 ? qMonth : defM;
+    return {
+        year,
+        month,
+        date: year === defY && month === defM ? todayStr : null,
+        userId: qUserId,
+    };
 };
 
-const EVENT_PRIORITY = {
-    holiday: 1,
-    absent: 2,
-    leave: 3,
-    late: 4,
-    present: 5,
+const getLeaveShortLabel = (type, status) => {
+    const base =
+        type === "izin_sakit" || type === "sakit" || type === "sick"
+            ? "Sakit"
+            : "Izin";
+    return status === "pending" ? `${base} (Pending)` : base;
+};
+
+const isMemberActiveOnDate = (member, dateStr) => {
+    const joinRaw = member.division_assigned_at || member.created_at;
+    if (!joinRaw) return true;
+    return dateStr >= String(joinRaw).slice(0, 10);
 };
 
 const SupervisorWorkCalendar = () => {
     const [searchParams, setSearchParams] = useSearchParams();
-    const [loading, setLoading] = useState(true);
-    const [currentDate, setCurrentDate] = useState(() => {
-        // Initialize from URL params if available
-        const urlMonth = searchParams.get("month");
-        const urlYear = searchParams.get("year");
-        if (urlMonth && urlYear) {
-            return new Date(parseInt(urlYear), parseInt(urlMonth) - 1, 1);
-        }
-        return new Date();
-    });
-    const [calendarData, setCalendarData] = useState(null);
-    const [events, setEvents] = useState([]);
-    const [selectedDate, setSelectedDate] = useState(null);
-    const [dateDetail, setDateDetail] = useState(null);
-    const [loadingDetail, setLoadingDetail] = useState(false);
-    const [selectedUserId, setSelectedUserId] = useState("");
-    const [supervisorAssignedAt, setSupervisorAssignedAt] = useState(null);
+    const todayStr = getJakartaDate();
+    const [todayY, todayM] = todayStr.split("-").map(Number);
 
-    // Filter states
-    const [selectedMonth, setSelectedMonth] = useState(() => {
-        const urlMonth = searchParams.get("month");
-        return urlMonth || String(new Date().getMonth() + 1).padStart(2, "0");
-    });
-    const [selectedYear, setSelectedYear] = useState(() => {
-        const urlYear = searchParams.get("year");
-        return urlYear || String(new Date().getFullYear());
-    });
-    // Team view: status filter (all | hasAbsent | hasLate | hasLeave)
+    const initial = useMemo(() => parseInitialPeriod(searchParams), []);
+    const [year, setYear] = useState(initial.year);
+    const [month, setMonth] = useState(initial.month);
+    const [selectedUserId, setSelectedUserId] = useState(initial.userId);
     const [statusFilter, setStatusFilter] = useState("all");
 
-    const detailRef = useRef(null);
+    const [calendarData, setCalendarData] = useState(null);
+    const [loading, setLoading] = useState(true);
+    const [error, setError] = useState(null);
 
-    // Fetch calendar data
-    const fetchCalendarData = useCallback(
-        async (date) => {
-            try {
-                setLoading(true);
-                const year = date.getFullYear();
-                const month = date.getMonth() + 1;
+    const [selectedDate, setSelectedDate] = useState(() => initial.date);
+    const [dateDetail, setDateDetail] = useState(null);
+    const [loadingDetail, setLoadingDetail] = useState(false);
 
-                const params = { year, month };
-                if (selectedUserId) {
-                    params.user_id = selectedUserId;
-                }
-
-                const response = await axiosInstance.get(
-                    "/supervisor/calendar",
-                    { params },
-                );
-
-                if (response.data.success) {
-                    setCalendarData(response.data.data);
-                    setSupervisorAssignedAt(
-                        response.data.data.supervisorAssignedAt,
-                    );
-                    generateEvents(response.data.data);
-                }
-            } catch (error) {
-                console.error("Error fetching calendar:", error);
-                toast.error(
-                    error.response?.data?.message || "Gagal memuat kalender",
-                );
-            } finally {
-                setLoading(false);
-            }
+    const updateUrlState = useCallback(
+        (nextYear, nextMonth, nextDate, nextUserId) => {
+            const qp = { year: String(nextYear), month: String(nextMonth) };
+            if (nextDate) qp.date = nextDate;
+            if (nextUserId) qp.user_id = String(nextUserId);
+            setSearchParams(qp, { replace: true });
         },
-        [selectedUserId],
+        [setSearchParams],
     );
 
-    // Enhanced event generation with priority-based conflict resolution
-    // For supervisor view: shows team aggregated data
-    const generateEvents = useCallback(
-        (data) => {
-            const eventsByDate = {}; // Group events by date to handle conflicts
+    const syncPeriod = useCallback(
+        (nextYear, nextMonth, autoSelectDate = undefined) => {
+            const nextSelected =
+                autoSelectDate !== undefined
+                    ? autoSelectDate
+                    : nextYear === todayY && nextMonth === todayM
+                      ? todayStr
+                      : null;
+            setYear(nextYear);
+            setMonth(nextMonth);
+            setSelectedDate(nextSelected);
+            if (!nextSelected) setDateDetail(null);
+            updateUrlState(nextYear, nextMonth, nextSelected, selectedUserId);
+        },
+        [updateUrlState, selectedUserId, todayY, todayM, todayStr],
+    );
 
-            // Helper function to add event with priority check
-            const addEvent = (date, event, priority) => {
-                const dateKey = moment(date).format("YYYY-MM-DD");
-                if (!eventsByDate[dateKey]) {
-                    eventsByDate[dateKey] = [];
-                }
-                eventsByDate[dateKey].push({ ...event, priority });
-            };
+    const handleSelectDate = useCallback(
+        (dateStr) => {
+            setSelectedDate(dateStr);
+            updateUrlState(year, month, dateStr, selectedUserId);
+        },
+        [year, month, selectedUserId, updateUrlState],
+    );
 
-            // BRANCH 1: USER-SPECIFIC VIEW (when selectedUserId is set)
-            // Exactly matches user work calendar logic
-            if (selectedUserId && data.user?.created_at) {
-                console.log("👤 SUPERVISOR VIEWING USER-SPECIFIC CALENDAR", {
-                    userName: data.user?.name,
-                    userId: selectedUserId,
-                    joinDate: data.user?.created_at,
-                });
+    const handleSelectUser = useCallback(
+        (uid) => {
+            setSelectedUserId(uid);
+            setStatusFilter("all");
+            updateUrlState(year, month, selectedDate, uid);
+        },
+        [year, month, selectedDate, updateUrlState],
+    );
 
-                const userJoinDate = moment(data.user.created_at).startOf(
-                    "day",
-                );
-
-                // 1. Holidays
-                data.holidays?.forEach((holiday) => {
-                    const date = holiday.date;
-                    addEvent(
-                        date,
-                        {
-                            id: `holiday-${holiday.id}`,
-                            title: `🎉 ${holiday.name}`,
-                            start: new Date(date + "T00:00:00"),
-                            end: new Date(date + "T23:59:59"),
-                            allDay: true,
-                            type: "holiday",
-                            color: holiday.is_national
-                                ? COLORS.holiday
-                                : COLORS.holidayCustom,
-                            resource: holiday,
-                        },
-                        EVENT_PRIORITY.holiday,
-                    );
-                });
-
-                // 2. Attendance (Present, Late, Absent, Holiday)
-                data.attendances?.forEach((att) => {
-                    if (att.status === 'holiday') return; // Handled by global holidays
-
-                    const date = att.date;
-                    let title = "Hadir";
-                    let type = "present";
-                    let color = COLORS.present;
-                    let priority = EVENT_PRIORITY.present;
-
-                    if (att.status === "late") {
-                        title = `⏰ Telat (${att.check_in_time?.substring(0, 5)})`;
-                        type = "late";
-                        color = COLORS.late;
-                        priority = EVENT_PRIORITY.late;
-                    } else if (att.status === "absent") {
-                        title = "❌ Alpha";
-                        type = "absent";
-                        color = COLORS.absent;
-                        priority = EVENT_PRIORITY.absent;
-                    } else {
-                        const timeStr = att.check_in_time?.substring(0, 5) || "";
-                        title = `✓ Hadir (${timeStr})`;
-                    }
-
-                    addEvent(
-                        date,
-                        {
-                            id: `att-${att.id}`,
-                            title,
-                            start: new Date(date + "T00:00:00"),
-                            end: new Date(date + "T23:59:59"),
-                            allDay: true,
-                            type,
-                            color,
-                            resource: att,
-                        },
-                        priority,
-                    );
-                });
-
-                // 3. Leaves (Izin/Cuti)
-                data.leaves?.forEach((leave) => {
-                    const start = moment(leave.start_date);
-                    const end = moment(leave.end_date);
-
-                    for (let d = start.clone(); d.isSameOrBefore(end); d.add(1, "day")) {
-                        const dateStr = d.format("YYYY-MM-DD");
-                        addEvent(
-                            dateStr,
-                            {
-                                id: `leave-${leave.id}-${dateStr}`,
-                                title: `🏖️ Izin: ${leave.type.replace("izin_", "").toUpperCase()}`,
-                                start: new Date(dateStr + "T00:00:00"),
-                                end: new Date(dateStr + "T23:59:59"),
-                                allDay: true,
-                                type: "leave",
-                                color: COLORS.leave,
-                                resource: leave,
-                            },
-                            EVENT_PRIORITY.leave,
-                        );
-                    }
-                });
-
-                // 4. Logbooks
-                data.logbooks?.forEach((lb) => {
-                    const date = lb.date;
-                    addEvent(
-                        date,
-                        {
-                            id: `lb-${lb.id}`,
-                            title: `📝 Logbook: ${lb.activity}`,
-                            start: new Date(date + "T00:00:00"),
-                            end: new Date(date + "T23:59:59"),
-                            allDay: true,
-                            type: "logbook",
-                            color: COLORS.logbook,
-                            resource: lb,
-                        },
-                        6, // Lowest priority
-                    );
-                });
+    const handleStepDate = useCallback(
+        (delta) => {
+            if (!selectedDate) return;
+            const nextStr = shiftDateYMD(selectedDate, delta);
+            const [ny, nm] = nextStr.split("-").map(Number);
+            if (ny !== year || nm !== month) {
+                syncPeriod(ny, nm, nextStr);
             } else {
-                // ============================================================
-                // BRANCH 2: TEAM VIEW — Supervisor monitoring all team members
-                // Strategy: Show ALL relevant event types per day (no suppression)
-                // Each day can show: holiday, onTime count, late count, leave count, logbook count
-                // ============================================================
-
-                const teamSize = data.teamMembers?.length || 0;
-
-                // Build lookup maps for O(1) access
-                const attendancesByDate = {};
-                data.attendances?.forEach((att) => {
-                    if (att.status === "absent") return; // Skip synthesized absent records
-                    if (!attendancesByDate[att.date]) attendancesByDate[att.date] = { onTime: [], late: [], all: [] };
-                    attendancesByDate[att.date].all.push(att);
-                    if (att.status === "late") attendancesByDate[att.date].late.push(att);
-                    else attendancesByDate[att.date].onTime.push(att);
-                });
-
-                const leaveDateMap = {};
-                data.leaves?.filter(l => l.status === "approved").forEach((leave) => {
-                    const s = moment(leave.start_date), e = moment(leave.end_date);
-                    for (let d = s.clone(); d.isSameOrBefore(e); d.add(1, "day")) {
-                        const ds = d.format("YYYY-MM-DD");
-                        if (!leaveDateMap[ds]) leaveDateMap[ds] = [];
-                        leaveDateMap[ds].push(leave);
-                    }
-                });
-
-                const logbooksByDate = {};
-                data.logbooks?.forEach((lb) => {
-                    if (!logbooksByDate[lb.date]) logbooksByDate[lb.date] = [];
-                    logbooksByDate[lb.date].push(lb);
-                });
-
-                // Collect all unique working dates in the period
-                const startDate = moment(data.period?.firstDay);
-                const endDate = moment(data.period?.lastDay);
-                const today = moment().startOf("day");
-
-                const allDates = new Set([
-                    ...Object.keys(attendancesByDate),
-                    ...Object.keys(leaveDateMap),
-                    ...Object.keys(logbooksByDate),
-                ]);
-
-                // Also add working days to detect full-absence days
-                for (let d = startDate.clone(); d.isSameOrBefore(endDate); d.add(1, "day")) {
-                    if (data.workingDays?.includes(d.day()) && !d.isAfter(today)) {
-                        allDates.add(d.format("YYYY-MM-DD"));
-                    }
-                }
-
-                // 1. Holidays (override everything, shown as single event)
-                data.holidays?.forEach((holiday) => {
-                    addEvent(holiday.date, {
-                        id: `holiday-${holiday.id}`,
-                        title: `🎉 ${holiday.name}`,
-                        start: new Date(holiday.date + "T00:00:00"),
-                        end: new Date(holiday.date + "T23:59:59"),
-                        allDay: true,
-                        type: "holiday",
-                        color: holiday.is_national ? COLORS.holiday : COLORS.holidayCustom,
-                        resource: holiday,
-                    }, EVENT_PRIORITY.holiday);
-                });
-
-                // Build holiday date set for exclusion
-                const holidayDates = new Set(data.holidays?.map(h => h.date) || []);
-
-                // 2. Per-date: show multiple event chips
-                allDates.forEach((dateStr) => {
-                    if (holidayDates.has(dateStr)) return; // Skip holidays
-                    const dateMoment = moment(dateStr);
-                    if (dateMoment.isAfter(today)) return; // Skip future
-                    if (!data.workingDays?.includes(dateMoment.day())) return; // Skip weekends
-
-                    const attDay = attendancesByDate[dateStr];
-                    const onTimeCount = attDay?.onTime?.length || 0;
-                    const lateCount = attDay?.late?.length || 0;
-                    const totalPresent = (attDay?.all?.length || 0);
-                    const leaveCount = leaveDateMap[dateStr]?.length || 0;
-                    const logbookCount = logbooksByDate[dateStr]?.length || 0;
-                    const activeTeamSize = data.teamMembers?.filter(user => {
-                        if (!user.created_at) return true;
-                        const joinDate = moment(user.created_at).startOf("day");
-                        return !moment(dateStr).isBefore(joinDate);
-                    }).length || 0;
-
-                    const absentCount = Math.max(0, activeTeamSize - totalPresent - leaveCount);
-
-                    // Event: On-time attendances
-                    if (onTimeCount > 0) {
-                        addEvent(dateStr, {
-                            id: `present-${dateStr}`,
-                            title: `✓ ${onTimeCount} Tepat`,
-                            start: new Date(dateStr + "T00:00:00"),
-                            end: new Date(dateStr + "T23:59:59"),
-                            allDay: true,
-                            type: "present",
-                            color: COLORS.present,
-                            resource: { date: dateStr, count: onTimeCount, type: "present", members: attDay?.onTime },
-                        }, 50); // no priority suppression in team view, use high value
-                    }
-
-                    // Event: Late attendances
-                    if (lateCount > 0) {
-                        addEvent(dateStr, {
-                            id: `late-${dateStr}`,
-                            title: `⏰ ${lateCount} Terlambat`,
-                            start: new Date(dateStr + "T00:00:00"),
-                            end: new Date(dateStr + "T23:59:59"),
-                            allDay: true,
-                            type: "late",
-                            color: COLORS.late,
-                            resource: { date: dateStr, count: lateCount, type: "late", members: attDay?.late },
-                        }, 51);
-                    }
-
-                    // Event: Approved leaves
-                    if (leaveCount > 0) {
-                        addEvent(dateStr, {
-                            id: `leave-${dateStr}`,
-                            title: `🏖️ ${leaveCount} Izin`,
-                            start: new Date(dateStr + "T00:00:00"),
-                            end: new Date(dateStr + "T23:59:59"),
-                            allDay: true,
-                            type: "leave",
-                            color: COLORS.leave,
-                            resource: { date: dateStr, count: leaveCount, type: "leave", members: leaveDateMap[dateStr] },
-                        }, 52);
-                    }
-
-                    // Event: Absences (alpha)
-                    if (absentCount > 0) {
-                        addEvent(dateStr, {
-                            id: `absent-${dateStr}`,
-                            title: `❌ ${absentCount} Alpha`,
-                            start: new Date(dateStr + "T00:00:00"),
-                            end: new Date(dateStr + "T23:59:59"),
-                            allDay: true,
-                            type: "absent",
-                            color: COLORS.absent,
-                            resource: { date: dateStr, count: absentCount, type: "absent" },
-                        }, 53);
-                    }
-
-                    // Event: Logbooks (only if no other events on that day)
-                    if (logbookCount > 0 && onTimeCount === 0 && lateCount === 0 && leaveCount === 0 && absentCount === 0) {
-                        addEvent(dateStr, {
-                            id: `logbook-${dateStr}`,
-                            title: `📝 ${logbookCount} Logbook`,
-                            start: new Date(dateStr + "T00:00:00"),
-                            end: new Date(dateStr + "T23:59:59"),
-                            allDay: true,
-                            type: "logbook",
-                            color: COLORS.logbook,
-                            resource: { date: dateStr, count: logbookCount, type: "logbook" },
-                        }, 54);
-                    }
-                });
+                handleSelectDate(nextStr);
             }
+        },
+        [selectedDate, year, month, syncPeriod, handleSelectDate],
+    );
 
-            // For team view: show ALL events (no priority suppression).
-            // For user view: keep priority-based resolution (single event per date).
-            const finalEvents = [];
-            const isTeamView = !selectedUserId;
+    const fetchCalendar = useCallback(async () => {
+        try {
+            setLoading(true);
+            setError(null);
+            const params = { year, month };
+            if (selectedUserId) params.user_id = selectedUserId;
 
-            Object.keys(eventsByDate).forEach((dateKey) => {
-                const dateEvents = eventsByDate[dateKey];
-                dateEvents.sort((a, b) => a.priority - b.priority);
-
-                if (isTeamView) {
-                    // Show all events for team view (holidays still suppress others)
-                    const hasHoliday = dateEvents.some(e => e.type === "holiday");
-                    const toShow = hasHoliday ? dateEvents.filter(e => e.type === "holiday") : dateEvents;
-                    toShow.forEach(ev => {
-                        const { priority, ...evData } = ev;
-                        finalEvents.push(evData);
-                    });
-                } else {
-                    // User view: keep single highest-priority event
-                    const topEvent = dateEvents[0];
-                    if (topEvent) {
-                        const { priority, ...eventData } = topEvent;
-                        finalEvents.push(eventData);
-                    }
-                }
+            const res = await axiosInstance.get("/supervisor/calendar", {
+                params,
             });
-
-            console.log("🔍 Event Generation Complete:", {
-                totalEvents: finalEvents.length,
-                eventTypes: {
-                    holidays: finalEvents.filter((e) => e.type === "holiday")
-                        .length,
-                    attendances: finalEvents.filter(
-                        (e) => e.type === "attendance",
-                    ).length,
-                    leaves: finalEvents.filter((e) => e.type === "leave")
-                        .length,
-                    logbooks: finalEvents.filter((e) => e.type === "logbook")
-                        .length,
-                    absent: finalEvents.filter((e) => e.type === "absent")
-                        .length,
-                },
-            });
-
-            setEvents(finalEvents);
-        },
-        [selectedUserId],
-    );
-
-    // Fetch date detail
-    const fetchDateDetail = useCallback(
-        async (date) => {
-            try {
-                setLoadingDetail(true);
-                const dateStr = moment(date).format("YYYY-MM-DD");
-
-                const params = {};
-                if (selectedUserId) {
-                    params.user_id = selectedUserId;
-                }
-
-                const response = await axiosInstance.get(
-                    `/supervisor/calendar/date/${dateStr}`,
-                    { params },
-                );
-
-                if (response.data.success) {
-                    setDateDetail(response.data.data);
-                    // Auto scroll to detail section
-                    setTimeout(() => {
-                        detailRef.current?.scrollIntoView({
-                            behavior: "smooth",
-                            block: "start",
-                        });
-                    }, 100);
-                }
-            } catch (error) {
-                console.error("Error fetching date detail:", error);
-                toast.error("Gagal memuat detail tanggal");
-            } finally {
-                setLoadingDetail(false);
-            }
-        },
-        [selectedUserId],
-    );
-
-    // Handle date/event click with future date validation
-    const handleSelectSlot = useCallback(
-        (slotInfo) => {
-            const selectedDateStr = formatDateToString(slotInfo.start);
-
-            // Prevent selecting future dates
-            if (isFutureDate(selectedDateStr)) {
-                toast.error("Tidak dapat melihat detail tanggal di masa depan");
-                return;
-            }
-
-            // Prevent selecting dates before supervisor assignment
-            if (supervisorAssignedAt) {
-                const assignedDate = new Date(supervisorAssignedAt);
-                assignedDate.setHours(0, 0, 0, 0);
-                const checkDate = new Date(slotInfo.start);
-                checkDate.setHours(0, 0, 0, 0);
-                if (checkDate < assignedDate) {
-                    toast.error(
-                        "Tidak dapat melihat detail sebelum Anda ditugaskan sebagai supervisor",
-                    );
-                    return;
-                }
-            }
-
-            setSelectedDate(slotInfo.start);
-            fetchDateDetail(slotInfo.start);
-        },
-        [fetchDateDetail, supervisorAssignedAt],
-    );
-
-    const handleSelectEvent = useCallback(
-        (event) => {
-            const selectedDateStr = formatDateToString(event.start);
-
-            // Prevent selecting future dates
-            if (isFutureDate(selectedDateStr)) {
-                toast.error("Tidak dapat melihat detail tanggal di masa depan");
-                return;
-            }
-
-            // Prevent selecting dates before supervisor assignment
-            if (supervisorAssignedAt) {
-                const assignedDate = new Date(supervisorAssignedAt);
-                assignedDate.setHours(0, 0, 0, 0);
-                const checkDate = new Date(event.start);
-                checkDate.setHours(0, 0, 0, 0);
-                if (checkDate < assignedDate) {
-                    toast.error(
-                        "Tidak dapat melihat detail sebelum Anda ditugaskan sebagai supervisor",
-                    );
-                    return;
-                }
-            }
-
-            setSelectedDate(event.start);
-            fetchDateDetail(event.start);
-        },
-        [fetchDateDetail, supervisorAssignedAt],
-    );
-
-    const handleNavigate = useCallback(
-        (date) => {
-            setCurrentDate(date);
-            fetchCalendarData(date);
-            setSelectedDate(null);
-            setDateDetail(null);
-        },
-        [fetchCalendarData],
-    );
-
-    // Handle user filter change
-    const handleUserFilterChange = useCallback((e) => {
-        setSelectedUserId(e.target.value);
-    }, []);
-
-    // Month/Year filter handlers
-    const handleMonthChange = useCallback((e) => {
-        setSelectedMonth(e.target.value);
-    }, []);
-
-    const handleYearChange = useCallback((e) => {
-        setSelectedYear(e.target.value);
-    }, []);
-
-    const handleApplyFilter = useCallback(() => {
-        // Create new date from selected month and year
-        const newDate = new Date(
-            parseInt(selectedYear),
-            parseInt(selectedMonth) - 1,
-            1,
-        );
-        setCurrentDate(newDate);
-        fetchCalendarData(newDate);
-
-        // Update URL params
-        setSearchParams({ month: selectedMonth, year: selectedYear });
-
-        // Close detail if open
-        setSelectedDate(null);
-        setDateDetail(null);
-    }, [selectedMonth, selectedYear, setSearchParams, fetchCalendarData]);
-
-    const handleResetFilter = useCallback(() => {
-        const today = new Date();
-        const currentMonth = String(today.getMonth() + 1).padStart(2, "0");
-        const currentYear = String(today.getFullYear());
-
-        setSelectedMonth(currentMonth);
-        setSelectedYear(currentYear);
-        setCurrentDate(today);
-
-        // Clear URL params
-        setSearchParams({});
-
-        setSelectedDate(null);
-        setDateDetail(null);
-
-        // Directly fetch data for today's month
-        fetchCalendarData(today);
-    }, [setSearchParams, fetchCalendarData]);
-
-    // Close detail section
-    const handleCloseDetail = useCallback(() => {
-        setSelectedDate(null);
-        setDateDetail(null);
-    }, []);
-
-    // Event styling - Apply colors to all events
-    const eventStyleGetter = useCallback((event) => {
-        if (!event || !event.color) return {};
-
-        return {
-            style: {
-                backgroundColor: event.color,
-                borderRadius: "4px",
-                opacity: 0.95,
-                color: "white",
-                border: "none",
-                fontSize: "0.75rem",
-                fontWeight: "600",
-                padding: "2px 6px",
-                boxShadow: "0 1px 3px rgba(0,0,0,0.2)",
-            },
-        };
-    }, []);
-
-    // Build per-date attendance stats for heatmap (team view only)
-    const teamDateStats = useMemo(() => {
-        if (selectedUserId || !calendarData?.attendances) return {};
-        const stats = {};
-        const teamSize = calendarData.teamMembers?.length || 0;
-        calendarData.attendances.forEach((att) => {
-            if (!stats[att.date]) stats[att.date] = { present: 0, late: 0 };
-            stats[att.date].present++;
-            if (att.status === "late") stats[att.date].late++;
-        });
-        // Attach team size for rate calculation
-        Object.keys(stats).forEach(d => { stats[d].teamSize = teamSize; });
-        return stats;
-    }, [calendarData, selectedUserId]);
-
-    // Day cell styling: heatmap for team view, priority style for user view
-    const dayPropGetter = useCallback(
-        (date) => {
-            const dayOfWeek = date.getDay();
-            const dateStr = formatDateToString(date);
-            const isTodayDate = checkIsToday(dateStr);
-            const isFuture = isFutureDate(dateStr);
-            const isWorkingDay = calendarData?.workingDays?.includes(dayOfWeek);
-
-            let className = "";
-
-            // USER-SPECIFIC VIEW styling
-            if (selectedUserId && calendarData?.user?.created_at) {
-                const userJoinDate = moment(calendarData.user.created_at).startOf("day");
-                const isBeforeJoin = moment(date).isBefore(userJoinDate);
-
-                if (isBeforeJoin) {
-                    className = "pre-join-date-disabled";
-                } else if (isFuture) {
-                    className = "future-date-disabled";
-                } else if (isTodayDate) {
-                    className = "today-date";
-                } else if (!isWorkingDay) {
-                    className = "weekend-date";
-                }
-
-                // Check for holidays in user view (Overrides weekend)
-                const holiday = calendarData?.holidays?.find(h => h.date === dateStr);
-                if (holiday) {
-                    className = `${className} ${holiday.is_national ? 'holiday-national' : 'holiday-custom'}`.trim();
-                }
+            if (res.data?.success) {
+                setCalendarData(res.data.data);
             } else {
-                // TEAM VIEW — heatmap coloring based on attendance rate
-                let isBeforeAssigned = false;
-                if (supervisorAssignedAt) {
-                    const assignedDate = new Date(supervisorAssignedAt);
-                    assignedDate.setHours(0, 0, 0, 0);
-                    const checkDate = new Date(date);
-                    checkDate.setHours(0, 0, 0, 0);
-                    isBeforeAssigned = checkDate < assignedDate;
-                }
-
-                if (isFuture) {
-                    className = "future-date-disabled";
-                } else if (isBeforeAssigned) {
-                    className = "before-assigned-disabled";
-                } else if (!isWorkingDay) {
-                    className = "weekend";
-                } else if (isTodayDate) {
-                    className = "today-highlight";
-                } else {
-                    // Heatmap: color based on attendance rate
-                    const dayStats = teamDateStats[dateStr];
-                    const teamSize = calendarData?.teamMembers?.length || 0;
-                    if (dayStats && teamSize > 0) {
-                        const rate = dayStats.present / teamSize;
-                        const hasLate = dayStats.late > 0;
-                        let bandClass = "attendance-critical";
-                        if (rate >= 0.9) bandClass = hasLate ? "attendance-mid" : "attendance-high";
-                        else if (rate >= 0.7) bandClass = "attendance-mid";
-                        else if (rate >= 0.5) bandClass = "attendance-low";
-
-                        className = `heatmap-day ${bandClass}`;
-                    } else {
-                        // Working day but no data
-                        className = "heatmap-day no-data";
-                    }
-
-                    // Check for holidays in team view (Override heatmap if holiday)
-                    const holiday = calendarData?.holidays?.find(h => h.date === dateStr);
-                    if (holiday) {
-                        className = `${className} ${holiday.is_national ? 'holiday-national' : 'holiday-custom'}`.trim();
-                    }
-                }
+                setError(res.data?.message || "Gagal memuat kalender tim");
             }
-
-            return { className };
-        },
-        [calendarData, supervisorAssignedAt, selectedUserId, teamDateStats],
-    );
+        } catch (err) {
+            const msg =
+                err.response?.data?.message || "Gagal memuat kalender tim";
+            setError(msg);
+            toast.error(msg);
+        } finally {
+            setLoading(false);
+        }
+    }, [year, month, selectedUserId]);
 
     useEffect(() => {
-        fetchCalendarData(currentDate);
-    }, [fetchCalendarData, currentDate, selectedUserId]);
+        fetchCalendar();
+    }, [fetchCalendar]);
 
-    // Indonesian messages
-    const messages = useMemo(
-        () => ({
-            allDay: "Sepanjang Hari",
-            previous: "◄",
-            next: "►",
-            today: "Hari Ini",
-            month: "Bulan",
-            week: "Minggu",
-            day: "Hari",
-            agenda: "Agenda",
-            date: "Tanggal",
-            time: "Waktu",
-            event: "Kegiatan",
-            noEventsInRange: "Tidak ada kegiatan",
-            showMore: (total) => `+${total} lagi`,
-        }),
-        [],
+    useEffect(() => {
+        if (!selectedDate) {
+            setDateDetail(null);
+            return;
+        }
+        let cancelled = false;
+        const loadDetail = async () => {
+            try {
+                setLoadingDetail(true);
+                const params = {};
+                if (selectedUserId) params.user_id = selectedUserId;
+
+                const res = await axiosInstance.get(
+                    `/supervisor/calendar/date/${selectedDate}`,
+                    { params },
+                );
+                if (!cancelled && res.data?.success) {
+                    setDateDetail(res.data.data);
+                }
+            } catch (err) {
+                if (!cancelled) {
+                    setDateDetail(null);
+                    toast.error(
+                        err.response?.data?.message ||
+                            "Gagal memuat detail tanggal",
+                    );
+                }
+            } finally {
+                if (!cancelled) setLoadingDetail(false);
+            }
+        };
+        loadDetail();
+        return () => {
+            cancelled = true;
+        };
+    }, [selectedDate, selectedUserId]);
+
+    const handlePrevMonth = () => {
+        const d = new Date(year, month - 2, 1);
+        syncPeriod(d.getFullYear(), d.getMonth() + 1);
+    };
+
+    const handleNextMonth = () => {
+        const d = new Date(year, month, 1);
+        syncPeriod(d.getFullYear(), d.getMonth() + 1);
+    };
+
+    const handleToday = () => {
+        syncPeriod(todayY, todayM, todayStr);
+    };
+
+    const workingDays = calendarData?.workingDays || [1, 2, 3, 4, 5];
+    const teamMembers = calendarData?.teamMembers || [];
+    const isSingleUser = Boolean(selectedUserId);
+
+    const dayMap = useMemo(() => {
+        if (!calendarData) return {};
+        const map = {};
+        const daysInMonth = new Date(year, month, 0).getDate();
+
+        const holidayByDate = new Map();
+        (calendarData.holidays || []).forEach((h) => {
+            holidayByDate.set(String(h.date).slice(0, 10), h);
+        });
+
+        // SINGLE USER MODE
+        if (isSingleUser) {
+            const attByDate = new Map();
+            (calendarData.attendances || []).forEach((a) => {
+                attByDate.set(String(a.date).slice(0, 10), a);
+            });
+            const lbByDate = new Map();
+            (calendarData.logbooks || []).forEach((l) => {
+                if (l.status !== "not_filled") {
+                    lbByDate.set(String(l.date).slice(0, 10), l);
+                }
+            });
+            const leaveByDate = new Map();
+            (calendarData.leaves || []).forEach((lv) => {
+                if (lv.status !== "approved" && lv.status !== "pending") return;
+                const [sy, sm, sd] = String(lv.start_date)
+                    .slice(0, 10)
+                    .split("-")
+                    .map(Number);
+                const [ey, em, ed] = String(lv.end_date)
+                    .slice(0, 10)
+                    .split("-")
+                    .map(Number);
+                const cur = new Date(sy, sm - 1, sd);
+                const end = new Date(ey, em - 1, ed);
+                while (cur <= end) {
+                    const key = toYMD(
+                        cur.getFullYear(),
+                        cur.getMonth() + 1,
+                        cur.getDate(),
+                    );
+                    if (!leaveByDate.has(key) || lv.status === "approved") {
+                        leaveByDate.set(key, lv);
+                    }
+                    cur.setDate(cur.getDate() + 1);
+                }
+            });
+
+            const joinRaw =
+                calendarData.user?.division_assigned_at ||
+                calendarData.user?.created_at;
+            const joinDateStr = joinRaw ? String(joinRaw).slice(0, 10) : null;
+
+            for (let d = 1; d <= daysInMonth; d++) {
+                const dateStr = toYMD(year, month, d);
+                const dow = new Date(year, month - 1, d).getDay();
+                const isWorkingDay = workingDays.includes(dow);
+                const holiday = holidayByDate.get(dateStr) || null;
+                const att = attByDate.get(dateStr) || null;
+                const lb = lbByDate.get(dateStr) || null;
+                const lv = leaveByDate.get(dateStr) || null;
+
+                const pills = [];
+                const dots = [];
+
+                if (holiday) {
+                    const hType = holiday.is_national ? "holiday" : "holidayCustom";
+                    pills.push({
+                        type: hType,
+                        icon: "bi-calendar-heart",
+                        label: holiday.name,
+                    });
+                    dots.push(hType);
+                }
+
+                if (att && att.status !== "absent" && att.status !== "holiday") {
+                    const isLate = att.status === "late";
+                    const time = att.check_in_time
+                        ? att.check_in_time.slice(0, 5)
+                        : "";
+                    pills.push({
+                        type: isLate ? "late" : "present",
+                        icon: isLate ? "bi-clock" : "bi-check-circle",
+                        label: time
+                            ? `${isLate ? "Telat" : "Hadir"} ${time}`
+                            : isLate
+                              ? "Terlambat"
+                              : "Hadir",
+                    });
+                    dots.push(isLate ? "late" : "present");
+                } else if (!holiday && lv) {
+                    pills.push({
+                        type: lv.status === "pending" ? "late" : "leave",
+                        icon: "bi-calendar-x",
+                        label: getLeaveShortLabel(lv.type, lv.status),
+                    });
+                    dots.push("leave");
+                } else if (
+                    !holiday &&
+                    isWorkingDay &&
+                    (!joinDateStr || dateStr >= joinDateStr) &&
+                    (dateStr < todayStr || att?.status === "absent")
+                ) {
+                    pills.push({
+                        type: "absent",
+                        icon: "bi-x-circle",
+                        label: "Alpha",
+                    });
+                    dots.push("absent");
+                }
+
+                const logbookBadge = lb ? lb.status : null;
+                if (logbookBadge) dots.push("logbook");
+
+                map[dateStr] = {
+                    holiday,
+                    pills,
+                    dots,
+                    logbookBadge,
+                    dimmed: Boolean(
+                        joinDateStr && dateStr < joinDateStr && !holiday,
+                    ),
+                };
+            }
+            return map;
+        }
+
+        // TEAM AGGREGATE MODE
+        const attByDate = new Map();
+        (calendarData.attendances || []).forEach((a) => {
+            const key = String(a.date).slice(0, 10);
+            if (!attByDate.has(key)) attByDate.set(key, []);
+            attByDate.get(key).push(a);
+        });
+
+        const approvedLeavesByDate = new Map();
+        (calendarData.leaves || []).forEach((lv) => {
+            if (lv.status !== "approved") return;
+            const [sy, sm, sd] = String(lv.start_date)
+                .slice(0, 10)
+                .split("-")
+                .map(Number);
+            const [ey, em, ed] = String(lv.end_date)
+                .slice(0, 10)
+                .split("-")
+                .map(Number);
+            const cur = new Date(sy, sm - 1, sd);
+            const end = new Date(ey, em - 1, ed);
+            while (cur <= end) {
+                const key = toYMD(
+                    cur.getFullYear(),
+                    cur.getMonth() + 1,
+                    cur.getDate(),
+                );
+                if (!approvedLeavesByDate.has(key)) {
+                    approvedLeavesByDate.set(key, new Set());
+                }
+                approvedLeavesByDate.get(key).add(lv.user_id);
+                cur.setDate(cur.getDate() + 1);
+            }
+        });
+
+        const supAssignedStr = calendarData.supervisorAssignedAt
+            ? String(calendarData.supervisorAssignedAt).slice(0, 10)
+            : null;
+
+        for (let d = 1; d <= daysInMonth; d++) {
+            const dateStr = toYMD(year, month, d);
+            const dow = new Date(year, month - 1, d).getDay();
+            const isWorkingDay = workingDays.includes(dow);
+            const holiday = holidayByDate.get(dateStr) || null;
+            const beforeAssigned = Boolean(
+                supAssignedStr && dateStr < supAssignedStr,
+            );
+
+            const pills = [];
+            const dots = [];
+            let heatLevel = null;
+            let dimmed = beforeAssigned && !holiday;
+
+            if (holiday) {
+                const hType = holiday.is_national ? "holiday" : "holidayCustom";
+                pills.push({
+                    type: hType,
+                    icon: "bi-calendar-heart",
+                    label: holiday.name,
+                });
+                dots.push(hType);
+            } else if (isWorkingDay && dateStr <= todayStr && !beforeAssigned) {
+                const activeMembers = teamMembers.filter((m) =>
+                    isMemberActiveOnDate(m, dateStr),
+                );
+                const activeIds = new Set(activeMembers.map((m) => m.id));
+                const dayAtts = (attByDate.get(dateStr) || []).filter((a) =>
+                    activeIds.has(a.user_id),
+                );
+                const realAtts = dayAtts.filter(
+                    (a) => a.status !== "absent" && a.status !== "holiday",
+                );
+                const presentIds = new Set(realAtts.map((a) => a.user_id));
+                const lateCount = realAtts.filter((a) => a.status === "late").length;
+                const presentCount = realAtts.length;
+
+                const leaveUserIds = approvedLeavesByDate.get(dateStr) || new Set();
+                let leaveOnlyCount = 0;
+                leaveUserIds.forEach((uid) => {
+                    if (activeIds.has(uid) && !presentIds.has(uid)) {
+                        leaveOnlyCount++;
+                    }
+                });
+
+                const explicitAbsentCount = dayAtts.filter(
+                    (a) => a.status === "absent" && !leaveUserIds.has(a.user_id),
+                ).length;
+
+                const absentCount =
+                    dateStr < todayStr
+                        ? Math.max(
+                              0,
+                              activeMembers.length - presentCount - leaveOnlyCount,
+                          )
+                        : explicitAbsentCount;
+
+                if (presentCount > 0) {
+                    pills.push({
+                        type: "present",
+                        icon: "bi-check-circle",
+                        label: `${presentCount} Hadir`,
+                    });
+                    dots.push("present");
+                }
+                if (lateCount > 0) {
+                    pills.push({
+                        type: "late",
+                        icon: "bi-clock",
+                        label: `${lateCount} Telat`,
+                    });
+                    dots.push("late");
+                }
+                if (absentCount > 0) {
+                    pills.push({
+                        type: "absent",
+                        icon: "bi-x-circle",
+                        label: `${absentCount} Alpha`,
+                    });
+                    dots.push("absent");
+                }
+                if (leaveOnlyCount > 0) {
+                    pills.push({
+                        type: "leave",
+                        icon: "bi-calendar-x",
+                        label: `${leaveOnlyCount} Izin`,
+                    });
+                    dots.push("leave");
+                }
+
+                if (
+                    activeMembers.length > 0 &&
+                    (dateStr < todayStr || presentCount > 0)
+                ) {
+                    const rate = Math.round(
+                        (presentCount / activeMembers.length) * 100,
+                    );
+                    heatLevel =
+                        rate >= 85 ? "high" : rate >= 60 ? "mid" : "low";
+                }
+
+                if (statusFilter === "absent" && absentCount === 0) dimmed = true;
+                if (statusFilter === "late" && lateCount === 0) dimmed = true;
+                if (statusFilter === "leave" && leaveOnlyCount === 0) dimmed = true;
+            } else if (!holiday && isWorkingDay && dateStr > todayStr) {
+                // Show upcoming approved leaves on future dates
+                const futureLeaveUsers = approvedLeavesByDate.get(dateStr) || new Set();
+                if (futureLeaveUsers.size > 0) {
+                    pills.push({
+                        type: "leave",
+                        icon: "bi-calendar-x",
+                        label: `${futureLeaveUsers.size} Izin`,
+                    });
+                    dots.push("leave");
+                }
+                if (statusFilter !== "all" && !(statusFilter === "leave" && futureLeaveUsers.size > 0)) {
+                    dimmed = true;
+                }
+            } else if (statusFilter !== "all") {
+                dimmed = true;
+            }
+
+            map[dateStr] = {
+                holiday,
+                pills,
+                dots,
+                heatLevel,
+                dimmed,
+            };
+        }
+
+        return map;
+    }, [
+        calendarData,
+        year,
+        month,
+        workingDays,
+        todayStr,
+        isSingleUser,
+        teamMembers,
+        statusFilter,
+    ]);
+
+    const summary = calendarData?.summary || {};
+    const memberStats = calendarData?.memberStats || [];
+    const monthBounds = useMemo(() => getMonthBoundsYMD(year, month), [year, month]);
+
+    const toolbarFilters = (
+        <>
+            <select
+                className="form-select form-select-sm"
+                style={{ minWidth: "165px", maxWidth: "210px", height: "34px" }}
+                value={selectedUserId}
+                onChange={(e) => handleSelectUser(e.target.value)}
+                aria-label="Filter anggota tim"
+            >
+                <option value="">Semua Anggota Tim ({teamMembers.length})</option>
+                {teamMembers.map((m) => (
+                    <option key={m.id} value={m.id}>
+                        {m.name}
+                    </option>
+                ))}
+            </select>
+
+            {!isSingleUser ? (
+                <select
+                    className="form-select form-select-sm"
+                    style={{ width: "136px", height: "34px" }}
+                    value={statusFilter}
+                    onChange={(e) => setStatusFilter(e.target.value)}
+                    aria-label="Sorot hari berdasarkan status"
+                >
+                    <option value="all">Semua Hari</option>
+                    <option value="absent">Ada Alpha</option>
+                    <option value="late">Ada Terlambat</option>
+                    <option value="leave">Ada Izin</option>
+                </select>
+            ) : (
+                <button
+                    type="button"
+                    className="btn btn-sm btn-outline-secondary"
+                    style={{ height: "34px" }}
+                    onClick={() => handleSelectUser("")}
+                >
+                    <i className="bi bi-people me-1" aria-hidden="true" />
+                    Tampilan Tim
+                </button>
+            )}
+        </>
     );
 
-    if (loading && !calendarData) {
-        return (
-            <div
-                className="d-flex justify-content-center align-items-center"
-                style={{ minHeight: "400px" }}
-            >
-                <Spinner animation="border" variant="primary" />
-            </div>
-        );
-    }
-
     return (
-        <div className="work-calendar-container p-3">
-            {/* Header with Gradient - Dynamic based on view type */}
-            <div className="mb-4">
-                <div className="d-flex align-items-center justify-content-between flex-wrap gap-2">
-                    <div>
-                        <h3
-                            className="mb-1 fw-bold"
-                            style={{
-                                background:
-                                    "linear-gradient(135deg, #667eea 0%, #764ba2 100%)",
-                                WebkitBackgroundClip: "text",
-                                WebkitTextFillColor: "transparent",
-                                backgroundClip: "text",
-                            }}
-                        >
-                            <i
-                                className="bi bi-calendar-week me-2"
-                                style={{ color: "#667eea" }}
-                            ></i>
-                            {selectedUserId
-                                ? `Kalender Kerja ${calendarData?.user?.name || "User"}`
-                                : "Kalender Kerja Tim"}
-                        </h3>
-                        <p className="text-muted small mb-0">
-                            <i className="bi bi-info-circle me-1"></i>
-                            {selectedUserId
-                                ? "Klik tanggal untuk melihat detail aktivitas (hanya tanggal hari ini dan sebelumnya)"
-                                : "Monitor aktivitas tim dan riwayat presensi (klik tanggal untuk detail)"}
-                        </p>
-                    </div>
-                    <div className="d-flex gap-2">
-                        <Badge bg="primary" className="px-3 py-2">
-                            <i className="bi bi-calendar-day me-1"></i>
-                            {moment().format("DD MMMM YYYY")}
-                        </Badge>
-                    </div>
+        <div className="work-calendar-container">
+            {/* Page Header */}
+            <div className="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
+                <div>
+                    <h4 className="fw-bold mb-1">
+                        <i
+                            className="bi bi-calendar3 text-primary me-2"
+                            aria-hidden="true"
+                        />
+                        Kalender Tim
+                    </h4>
+                    <p className="text-muted small mb-0">
+                        {isSingleUser && calendarData?.user?.name
+                            ? `Menampilkan kalender individu: ${calendarData.user.name}`
+                            : "Pantau tingkat kehadiran, keterlambatan, alpha, dan izin anggota tim"}
+                    </p>
                 </div>
             </div>
 
-            {/* ===== ENHANCED FILTER PANEL ===== */}
-            <Card className="mb-4 border-0 shadow-sm">
-                <Card.Body className="p-3">
-                    <div className="d-flex align-items-center mb-3">
-                        <i className="bi bi-funnel-fill text-primary me-2" style={{ fontSize: "1rem" }}></i>
-                        <span className="fw-semibold text-dark">Filter Kalender</span>
-                    </div>
-                    <Row className="g-2 align-items-end">
-                        {/* Member filter */}
-                        <Col xs={12} md={4}>
-                            <Form.Label className="small text-muted mb-1 fw-semibold">👤 Anggota Tim</Form.Label>
-                            <Form.Select
-                                value={selectedUserId}
-                                onChange={handleUserFilterChange}
-                                size="sm"
-                            >
-                                <option value="">📋 Semua Anggota</option>
-                                {calendarData?.teamMembers?.map((member) => (
-                                    <option key={member.id} value={member.id}>
-                                        {member.name}
-                                    </option>
-                                ))}
-                            </Form.Select>
-                        </Col>
+            {error && (
+                <Alert variant="danger" className="mb-3">
+                    <i
+                        className="bi bi-exclamation-triangle-fill me-2"
+                        aria-hidden="true"
+                    />
+                    {error}
+                </Alert>
+            )}
 
-                        {/* Month filter */}
-                        <Col xs={6} md={2}>
-                            <Form.Label className="small text-muted mb-1 fw-semibold">📅 Bulan</Form.Label>
-                            <Form.Select
-                                value={selectedMonth}
-                                onChange={(e) => setSelectedMonth(e.target.value)}
-                                size="sm"
-                            >
-                                {Array.from({ length: 12 }, (_, i) => (
-                                    <option key={i + 1} value={String(i + 1).padStart(2, "0")}>
-                                        {moment().month(i).format("MMMM")}
-                                    </option>
-                                ))}
-                            </Form.Select>
-                        </Col>
-
-                        {/* Year filter */}
-                        <Col xs={6} md={2}>
-                            <Form.Label className="small text-muted mb-1 fw-semibold">🗓️ Tahun</Form.Label>
-                            <Form.Select
-                                value={selectedYear}
-                                onChange={(e) => setSelectedYear(e.target.value)}
-                                size="sm"
-                            >
-                                {[...Array(4)].map((_, i) => {
-                                    const y = new Date().getFullYear() - i;
-                                    return <option key={y} value={String(y)}>{y}</option>;
-                                })}
-                            </Form.Select>
-                        </Col>
-
-                        {/* Status filter (team view only) */}
-                        {!selectedUserId && (
-                            <Col xs={12} md={2}>
-                                <Form.Label className="small text-muted mb-1 fw-semibold">🔍 Tampilkan</Form.Label>
-                                <Form.Select
-                                    value={statusFilter}
-                                    onChange={(e) => setStatusFilter(e.target.value)}
-                                    size="sm"
-                                >
-                                    <option value="all">Semua Hari</option>
-                                    <option value="hasAbsent">Ada Alpha</option>
-                                    <option value="hasLate">Ada Terlambat</option>
-                                    <option value="hasLeave">Ada Izin</option>
-                                </Form.Select>
-                            </Col>
-                        )}
-
-                        {/* Action buttons */}
-                        <Col xs={12} md={selectedUserId ? 4 : 2} className="d-flex gap-2">
-                            <Button
-                                variant="primary"
-                                size="sm"
-                                className="flex-grow-1"
-                                onClick={handleApplyFilter}
-                            >
-                                <i className="bi bi-search me-1"></i>Terapkan
-                            </Button>
-                            <Button
-                                variant="outline-secondary"
-                                size="sm"
-                                onClick={handleResetFilter}
-                                title="Reset ke bulan ini"
-                            >
-                                <i className="bi bi-arrow-counterclockwise"></i>
-                            </Button>
-                        </Col>
-                    </Row>
-
-                    {/* Active filter badges */}
-                    <div className="mt-2 d-flex flex-wrap gap-1">
-                        {selectedUserId && (
-                            <Badge bg="primary" className="fw-normal">
-                                👤 {calendarData?.teamMembers?.find(m => String(m.id) === String(selectedUserId))?.name || "User"}
-                                <span
-                                    className="ms-1"
-                                    style={{ cursor: "pointer" }}
-                                    onClick={() => setSelectedUserId("")}
-                                >✕</span>
-                            </Badge>
-                        )}
-                        {statusFilter !== "all" && (
-                            <Badge bg="warning" text="dark" className="fw-normal">
-                                🔍 {statusFilter === "hasAbsent" ? "Ada Alpha" : statusFilter === "hasLate" ? "Ada Terlambat" : "Ada Izin"}
-                                <span
-                                    className="ms-1"
-                                    style={{ cursor: "pointer" }}
-                                    onClick={() => setStatusFilter("all")}
-                                >✕</span>
-                            </Badge>
-                        )}
-                        <Badge bg="light" text="dark" className="fw-normal border">
-                            📅 {moment().month(parseInt(selectedMonth) - 1).format("MMMM")} {selectedYear}
-                        </Badge>
-                    </div>
-                </Card.Body>
-            </Card>
-
-            {/* CONDITIONAL RENDERING BASED ON VIEW TYPE */}
-            {!selectedUserId ? (
-                // TEAM VIEW
-                <>
-                    {/* Summary Cards - enriched with attendance rate */}
-                    {calendarData?.summary && (() => {
-                        const teamSize = calendarData.teamMembers?.length || 0;
-                        const totalAttendances = calendarData.summary.totalAttendances || 0;
-                        const lateCount = calendarData.summary.lateCount || calendarData.summary.attendance?.late || 0;
-                        const workingDaysElapsed = calendarData.summary.workingDays || 1;
-                        const attendanceRate = teamSize > 0 && workingDaysElapsed > 0
-                            ? Math.round((totalAttendances / (teamSize * workingDaysElapsed)) * 100)
-                            : 0;
-                        const absentTotal = calendarData.summary.attendance?.absent || 0;
-
-                        return (
-                            <Row className="g-3 mb-4">
-                                {/* Anggota Tim */}
-                                <Col xs={6} md={2}>
-                                    <Card className="border-0 shadow-sm h-100 text-center"
-                                        style={{ background: "linear-gradient(135deg, #667eea 0%, #764ba2 100%)", color: "white" }}>
-                                        <Card.Body className="p-3">
-                                            <i className="bi bi-people" style={{ fontSize: "1.8rem" }}></i>
-                                            <h3 className="mb-0 mt-1 fw-bold text-white">{teamSize}</h3>
-                                            <small className="text-white">Anggota Tim</small>
-                                        </Card.Body>
-                                    </Card>
-                                </Col>
-                                {/* Attendance Rate */}
-                                <Col xs={6} md={2}>
-                                    <Card className="border-0 shadow-sm h-100 text-center"
-                                        style={{ background: attendanceRate >= 80 ? "linear-gradient(135deg, #28a745 0%, #20c997 100%)" : attendanceRate >= 60 ? "linear-gradient(135deg, #ffc107 0%, #fd7e14 100%)" : "linear-gradient(135deg, #dc3545 0%, #c82333 100%)", color: "white" }}>
-                                        <Card.Body className="p-3">
-                                            <i className="bi bi-graph-up" style={{ fontSize: "1.8rem" }}></i>
-                                            <h3 className="mb-0 mt-1 fw-bold text-white">{attendanceRate}%</h3>
-                                            <small className="text-white">Rate Hadir</small>
-                                        </Card.Body>
-                                    </Card>
-                                </Col>
-                                {/* Hadir */}
-                                <Col xs={6} md={2}>
-                                    <Card className="border-0 shadow-sm h-100 text-center"
-                                        style={{ background: "linear-gradient(135deg, #56ab2f 0%, #a8e063 100%)", color: "white" }}>
-                                        <Card.Body className="p-3">
-                                            <i className="bi bi-check-circle" style={{ fontSize: "1.8rem" }}></i>
-                                            <h3 className="mb-0 mt-1 fw-bold text-white">{totalAttendances}</h3>
-                                            <small className="text-white">Presensi</small>
-                                        </Card.Body>
-                                    </Card>
-                                </Col>
-                                {/* Terlambat */}
-                                <Col xs={6} md={2}>
-                                    <Card className="border-0 shadow-sm h-100 text-center"
-                                        style={{ background: "linear-gradient(135deg, #f093fb 0%, #f5576c 100%)", color: "white" }}>
-                                        <Card.Body className="p-3">
-                                            <i className="bi bi-clock-history" style={{ fontSize: "1.8rem" }}></i>
-                                            <h3 className="mb-0 mt-1 fw-bold text-white">{lateCount}</h3>
-                                            <small className="text-white">Terlambat</small>
-                                        </Card.Body>
-                                    </Card>
-                                </Col>
-                                {/* Alpha */}
-                                <Col xs={6} md={2}>
-                                    <Card className="border-0 shadow-sm h-100 text-center"
-                                        style={{ background: "linear-gradient(135deg, #6c757d 0%, #495057 100%)", color: "white" }}>
-                                        <Card.Body className="p-3">
-                                            <i className="bi bi-x-circle" style={{ fontSize: "1.8rem" }}></i>
-                                            <h3 className="mb-0 mt-1 fw-bold text-white">{absentTotal}</h3>
-                                            <small className="text-white">Alpha</small>
-                                        </Card.Body>
-                                    </Card>
-                                </Col>
-                                {/* Izin */}
-                                <Col xs={6} md={2}>
-                                    <Card className="border-0 shadow-sm h-100 text-center"
-                                        style={{ background: "linear-gradient(135deg, #6f42c1 0%, #e83e8c 100%)", color: "white" }}>
-                                        <Card.Body className="p-3">
-                                            <i className="bi bi-calendar-x" style={{ fontSize: "1.8rem" }}></i>
-                                            <h3 className="mb-0 mt-1 fw-bold text-white">{calendarData.summary.leave?.approved || 0}</h3>
-                                            <small className="text-white">Izin Disetujui</small>
-                                        </Card.Body>
-                                    </Card>
-                                </Col>
-                            </Row>
-                        );
-                    })()}
-
-                    {/* ===== MEMBER SCORECARD ===== */}
-                    {calendarData?.memberStats && calendarData.memberStats.length > 0 && (
-                        <Card className="mb-4 border-0 shadow-sm">
-                            <Card.Body className="p-3">
-                                <div className="d-flex align-items-center mb-3">
-                                    <i className="bi bi-bar-chart-line text-primary me-2" style={{ fontSize: "1rem" }}></i>
-                                    <span className="fw-semibold">Performa Anggota Tim</span>
-                                    <small className="text-muted ms-2">— {moment().month(parseInt(selectedMonth) - 1).format("MMMM")} {selectedYear}</small>
-                                </div>
-                                <div className="table-responsive">
-                                    <table className="table table-sm table-hover mb-0">
-                                        <thead className="table-light">
-                                            <tr>
-                                                <th style={{ fontSize: "0.8rem" }}>Anggota</th>
-                                                <th className="text-center" style={{ fontSize: "0.8rem" }}>Hadir</th>
-                                                <th className="text-center" style={{ fontSize: "0.8rem" }}>Terlambat</th>
-                                                <th className="text-center" style={{ fontSize: "0.8rem" }}>Alpha</th>
-                                                <th className="text-center" style={{ fontSize: "0.8rem" }}>Izin</th>
-                                                <th className="text-center" style={{ fontSize: "0.8rem" }}>Rate Hadir</th>
-                                                <th className="text-center" style={{ fontSize: "0.8rem" }}>Aksi</th>
-                                            </tr>
-                                        </thead>
-                                        <tbody>
-                                            {calendarData.memberStats.map((member) => {
-                                                const rate = member.attendanceRate ?? 0;
-                                                const rateColor = rate >= 80 ? "success" : rate >= 60 ? "warning" : "danger";
-                                                const isLowAttendance = rate < 70;
-                                                return (
-                                                    <tr key={member.id} className={isLowAttendance ? "table-danger" : ""}>
-                                                        <td style={{ fontSize: "0.85rem" }}>
-                                                            <div className="d-flex align-items-center gap-2">
-                                                                <div
-                                                                    className="rounded-circle d-flex align-items-center justify-content-center text-white fw-bold flex-shrink-0"
-                                                                    style={{
-                                                                        width: "28px", height: "28px",
-                                                                        background: isLowAttendance ? "#dc3545" : "#667eea",
-                                                                        fontSize: "0.7rem",
-                                                                    }}
-                                                                >
-                                                                    {member.name?.charAt(0).toUpperCase()}
-                                                                </div>
-                                                                <span className="fw-medium">{member.name}</span>
-                                                                {isLowAttendance && (
-                                                                    <Badge bg="danger" pill style={{ fontSize: "0.65rem" }}>
-                                                                        ⚠️ Rendah
-                                                                    </Badge>
-                                                                )}
-                                                            </div>
-                                                        </td>
-                                                        <td className="text-center">
-                                                            <Badge bg="success" className="fw-normal">{member.attendanceDays ?? 0}</Badge>
-                                                        </td>
-                                                        <td className="text-center">
-                                                            <Badge bg={member.lateDays > 0 ? "warning" : "light"} text={member.lateDays > 0 ? "dark" : "muted"} className="fw-normal">
-                                                                {member.lateDays ?? 0}
-                                                            </Badge>
-                                                        </td>
-                                                        <td className="text-center">
-                                                            <Badge bg={member.absentDays > 0 ? "secondary" : "light"} text={member.absentDays > 0 ? "white" : "muted"} className="fw-normal">
-                                                                {member.absentDays ?? 0}
-                                                            </Badge>
-                                                        </td>
-                                                        <td className="text-center">
-                                                            <Badge bg={member.leaveDays > 0 ? "primary" : "light"} text={member.leaveDays > 0 ? "white" : "muted"} className="fw-normal">
-                                                                {member.leaveDays ?? 0}
-                                                            </Badge>
-                                                        </td>
-                                                        <td className="text-center" style={{ minWidth: "100px" }}>
-                                                            <div className="d-flex align-items-center gap-1">
-                                                                <div className="flex-grow-1 bg-light rounded" style={{ height: "6px" }}>
-                                                                    <div
-                                                                        className={`bg-${rateColor} rounded`}
-                                                                        style={{ height: "6px", width: `${Math.min(rate, 100)}%`, transition: "width 0.5s ease" }}
-                                                                    ></div>
-                                                                </div>
-                                                                <small className={`text-${rateColor} fw-bold`} style={{ fontSize: "0.75rem", minWidth: "34px" }}>
-                                                                    {rate}%
-                                                                </small>
-                                                            </div>
-                                                        </td>
-                                                        <td className="text-center">
-                                                            <Button
-                                                                variant="outline-primary"
-                                                                size="sm"
-                                                                style={{ fontSize: "0.7rem", padding: "2px 8px" }}
-                                                                onClick={() => setSelectedUserId(String(member.id))}
-                                                            >
-                                                                Detail
-                                                            </Button>
-                                                        </td>
-                                                    </tr>
-                                                );
-                                            })}
-                                        </tbody>
-                                    </table>
-                                </div>
-                                {calendarData.memberStats.some(m => (m.attendanceRate ?? 0) < 70) && (
-                                    <Alert variant="warning" className="mt-3 mb-0 py-2">
-                                        <i className="bi bi-exclamation-triangle me-2"></i>
-                                        <strong>Perhatian:</strong> Beberapa anggota memiliki tingkat kehadiran di bawah 70%.
-                                    </Alert>
-                                )}
-                            </Card.Body>
-                        </Card>
-                    )}
-
-                    {/* Legend & Heatmap Guide */}
-                    <Card className="mb-4 border-0 shadow-sm">
-                        <Card.Body className="p-3">
-                            <div className="d-flex align-items-center mb-3">
-                                <i className="bi bi-palette text-primary me-2"></i>
-                                <span className="fw-semibold">Panduan Warna Kalender</span>
-                            </div>
-                            <Row className="g-2">
-                                {[
-                                    { color: COLORS.holiday, label: "Libur Nasional", icon: "🎉" },
-                                    { color: COLORS.holidayCustom, label: "Libur Kantor", icon: "📅" },
-                                    { color: COLORS.present, label: "Hadir Tepat Waktu", icon: "✓" },
-                                    { color: COLORS.late, label: "Terlambat", icon: "⏰" },
-                                    { color: COLORS.leave, label: "Izin Disetujui", icon: "🏖️" },
-                                    { color: COLORS.absent, label: "Alpha (Tidak Hadir)", icon: "❌" },
-                                ].map((item, i) => (
-                                    <Col xs={6} md={4} lg={2} key={i}>
-                                        <div className="d-flex align-items-center gap-2 p-2 rounded border">
-                                            <span style={{ display: "inline-block", width: "16px", height: "16px", backgroundColor: item.color, borderRadius: "4px", flexShrink: 0 }}></span>
-                                            <small style={{ fontSize: "0.78rem" }}>{item.icon} {item.label}</small>
-                                        </div>
-                                    </Col>
-                                ))}
-                            </Row>
-                            <div className="mt-3">
-                                <small className="text-muted fw-semibold d-block mb-2">Warna Background Hari (Heatmap Kehadiran Tim):</small>
-                                <div className="d-flex flex-wrap gap-2">
-                                    {[
-                                        { bg: "#e8f5e9", label: "≥90% Hadir (Sangat Baik)" },
-                                        { bg: "#fff9c4", label: "70–89% Hadir (Baik)" },
-                                        { bg: "#fff3e0", label: "50–69% Hadir (Perlu Perhatian)" },
-                                        { bg: "#ffebee", label: "<50% Hadir (Kritis)" },
-                                    ].map((h, i) => (
-                                        <div key={i} className="d-flex align-items-center gap-1 border rounded px-2 py-1">
-                                            <span style={{ display: "inline-block", width: "14px", height: "14px", backgroundColor: h.bg, border: "1px solid #dee2e6", borderRadius: "3px" }}></span>
-                                            <small style={{ fontSize: "0.75rem" }}>{h.label}</small>
-                                        </div>
-                                    ))}
-                                </div>
-                            </div>
-                        </Card.Body>
-                    </Card>
-                </>
+            {loading && !calendarData ? (
+                <div className="text-center py-5">
+                    <Spinner animation="border" variant="primary" />
+                    <p className="text-muted small mt-2 mb-0">
+                        Memuat kalender tim...
+                    </p>
+                </div>
             ) : (
-                // USER-SPECIFIC VIEW - Show individual user summary cards like user calendar
                 <>
-                    {calendarData?.summary && (
-                        <Row className="g-3 mb-4">
-                            <Col xs={6} md={3}>
-                                <Card
-                                    className="border-0 shadow-sm h-100"
-                                    style={{
-                                        background:
-                                            "linear-gradient(135deg, #667eea 0%, #764ba2 100%)",
-                                        color: "white",
-                                    }}
+                    {/* KPI Strip (Interactive deep-links) */}
+                    {isSingleUser ? (
+                        <Row className="g-3 mb-3">
+                            <Col xs={6} lg={3}>
+                                <Link
+                                    to={buildCalendarModuleLink("supervisor", "attendance", {
+                                        ...monthBounds,
+                                        user_id: selectedUserId,
+                                        status: "present",
+                                    })}
+                                    className="cal-kpi-link"
                                 >
-                                    <Card.Body className="p-3 text-center">
-                                        <div className="mb-2">
-                                            <i
-                                                className="bi bi-check-circle"
-                                                style={{ fontSize: "2rem" }}
-                                            ></i>
+                                    <Card className="border-0 shadow-sm h-100">
+                                        <Card.Body className="py-3">
+                                            <div className="text-muted small fw-medium">
+                                                Hadir
+                                            </div>
+                                            <div className="fs-4 fw-bold text-success tabular-nums">
+                                                {summary.totalAttendances || 0}
+                                            </div>
+                                            <div className="text-muted small">
+                                                {summary.onTimeCount || 0} tepat waktu
+                                            </div>
+                                        </Card.Body>
+                                    </Card>
+                                </Link>
+                            </Col>
+                            <Col xs={6} lg={3}>
+                                <Link
+                                    to={buildCalendarModuleLink("supervisor", "attendance", {
+                                        ...monthBounds,
+                                        user_id: selectedUserId,
+                                        status: "late",
+                                    })}
+                                    className="cal-kpi-link"
+                                >
+                                    <Card className="border-0 shadow-sm h-100">
+                                        <Card.Body className="py-3">
+                                            <div className="text-muted small fw-medium">
+                                                Terlambat
+                                            </div>
+                                            <div className="fs-4 fw-bold text-warning tabular-nums">
+                                                {summary.lateCount || 0}
+                                            </div>
+                                            <div className="text-muted small">
+                                                Logbook: {summary.totalLogbooks || 0}
+                                            </div>
+                                        </Card.Body>
+                                    </Card>
+                                </Link>
+                            </Col>
+                            <Col xs={6} lg={3}>
+                                <Link
+                                    to={buildCalendarModuleLink("supervisor", "attendance", {
+                                        ...monthBounds,
+                                        user_id: selectedUserId,
+                                        status: "absent",
+                                    })}
+                                    className="cal-kpi-link"
+                                >
+                                    <Card className="border-0 shadow-sm h-100">
+                                        <Card.Body className="py-3">
+                                            <div className="text-muted small fw-medium">
+                                                Alpha
+                                            </div>
+                                            <div className="fs-4 fw-bold text-danger tabular-nums">
+                                                {summary.absentCount || 0}
+                                            </div>
+                                            <div className="text-muted small">
+                                                Dari {summary.expectedWorkingDays || 0}{" "}
+                                                hari kerja
+                                            </div>
+                                        </Card.Body>
+                                    </Card>
+                                </Link>
+                            </Col>
+                            <Col xs={6} lg={3}>
+                                <Link
+                                    to={buildCalendarModuleLink("supervisor", "leave", {
+                                        ...monthBounds,
+                                        user_id: selectedUserId,
+                                        status: "approved",
+                                    })}
+                                    className="cal-kpi-link"
+                                >
+                                    <Card className="border-0 shadow-sm h-100">
+                                        <Card.Body className="py-3">
+                                            <div className="text-muted small fw-medium">
+                                                Izin Disetujui
+                                            </div>
+                                            <div className="fs-4 fw-bold text-primary tabular-nums">
+                                                {summary.leaveDays ??
+                                                    summary.leaveCount ??
+                                                    0}
+                                            </div>
+                                            <div className="text-muted small">
+                                                Hari izin bulan ini
+                                            </div>
+                                        </Card.Body>
+                                    </Card>
+                                </Link>
+                            </Col>
+                        </Row>
+                    ) : (
+                        <Row className="g-3 mb-3">
+                            <Col xs={6} lg={3}>
+                                <Card className="border-0 shadow-sm h-100">
+                                    <Card.Body className="py-3">
+                                        <div className="text-muted small fw-medium">
+                                            Anggota Tim
                                         </div>
-                                        <h3 className="mb-1 fw-bold">
-                                            {calendarData.summary
-                                                .totalAttendances || 0}
-                                        </h3>
-                                        <small className="text-white fw-medium">
-                                            Hadir
-                                        </small>
+                                        <div className="fs-4 fw-bold text-primary tabular-nums">
+                                            {summary.totalTeamMembers ??
+                                                teamMembers.length}
+                                        </div>
+                                        <div className="text-muted small">
+                                            Aktif di divisi Anda
+                                        </div>
                                     </Card.Body>
                                 </Card>
                             </Col>
-                            <Col xs={6} md={3}>
-                                <Card
-                                    className="border-0 shadow-sm h-100"
-                                    style={{
-                                        background:
-                                            "linear-gradient(135deg, #f093fb 0%, #f5576c 100%)",
-                                        color: "white",
-                                    }}
+                            <Col xs={6} lg={3}>
+                                <Link
+                                    to={buildCalendarModuleLink("supervisor", "attendance", {
+                                        ...monthBounds,
+                                    })}
+                                    className="cal-kpi-link"
+                                    title="Buka presensi tim bulan ini"
                                 >
-                                    <Card.Body className="p-3 text-center">
-                                        <div className="mb-2">
-                                            <i
-                                                className="bi bi-clock-history"
-                                                style={{ fontSize: "2rem" }}
-                                            ></i>
-                                        </div>
-                                        <h3 className="mb-1 fw-bold">
-                                            {calendarData.summary.lateCount ||
-                                                0}
-                                        </h3>
-                                        <small className="text-white fw-medium">
-                                            Telat
-                                        </small>
-                                    </Card.Body>
-                                </Card>
+                                    <Card className="border-0 shadow-sm h-100">
+                                        <Card.Body className="py-3">
+                                            <div className="text-muted small fw-medium">
+                                                Total Kehadiran
+                                            </div>
+                                            <div className="fs-4 fw-bold text-success tabular-nums">
+                                                {summary.attendance?.total ??
+                                                    summary.totalAttendances ??
+                                                    0}
+                                            </div>
+                                            <div className="text-muted small">
+                                                {summary.attendance?.onTime || 0} tepat •{" "}
+                                                {summary.attendance?.late || 0} telat
+                                            </div>
+                                        </Card.Body>
+                                    </Card>
+                                </Link>
                             </Col>
-                            <Col xs={6} md={3}>
-                                <Card
-                                    className="border-0 shadow-sm h-100"
-                                    style={{
-                                        background:
-                                            "linear-gradient(135deg, #4facfe 0%, #00f2fe 100%)",
-                                        color: "white",
-                                    }}
+                            <Col xs={6} lg={3}>
+                                <Link
+                                    to={buildCalendarModuleLink("supervisor", "logbook", {
+                                        ...monthBounds,
+                                    })}
+                                    className="cal-kpi-link"
+                                    title="Buka logbook tim bulan ini"
                                 >
-                                    <Card.Body className="p-3 text-center">
-                                        <div className="mb-2">
-                                            <i
-                                                className="bi bi-x-circle"
-                                                style={{ fontSize: "2rem" }}
-                                            ></i>
-                                        </div>
-                                        <h3 className="mb-1 fw-bold">
-                                            {calendarData.summary.absentCount ||
-                                                0}
-                                        </h3>
-                                        <small className="text-white fw-medium">
-                                            Alpha (Hari)
-                                        </small>
-                                    </Card.Body>
-                                </Card>
+                                    <Card className="border-0 shadow-sm h-100">
+                                        <Card.Body className="py-3">
+                                            <div className="text-muted small fw-medium">
+                                                Logbook Terisi
+                                            </div>
+                                            <div className="fs-4 fw-bold tabular-nums">
+                                                {summary.logbook?.total ??
+                                                    summary.totalLogbooks ??
+                                                    0}
+                                            </div>
+                                            <div className="text-muted small">
+                                                {summary.logbook?.pending || 0} menunggu
+                                                review
+                                            </div>
+                                        </Card.Body>
+                                    </Card>
+                                </Link>
                             </Col>
-                            <Col xs={6} md={3}>
-                                <Card
-                                    className="border-0 shadow-sm h-100"
-                                    style={{
-                                        background:
-                                            "linear-gradient(135deg, #fa709a 0%, #fee140 100%)",
-                                        color: "white",
-                                    }}
+                            <Col xs={6} lg={3}>
+                                <Link
+                                    to={buildCalendarModuleLink("supervisor", "leave", {
+                                        ...monthBounds,
+                                    })}
+                                    className="cal-kpi-link"
+                                    title="Buka perijinan tim bulan ini"
                                 >
-                                    <Card.Body className="p-3 text-center">
-                                        <div className="mb-2">
-                                            <i
-                                                className="bi bi-calendar-x"
-                                                style={{ fontSize: "2rem" }}
-                                            ></i>
-                                        </div>
-                                        <h3 className="mb-1 fw-bold">
-                                            {calendarData.summary.leaveCount ||
-                                                0}
-                                        </h3>
-                                        <small className="text-white fw-medium">
-                                            Cuti (Hari)
-                                        </small>
-                                    </Card.Body>
-                                </Card>
+                                    <Card className="border-0 shadow-sm h-100">
+                                        <Card.Body className="py-3">
+                                            <div className="text-muted small fw-medium">
+                                                Pengajuan Izin
+                                            </div>
+                                            <div className="fs-4 fw-bold text-warning tabular-nums">
+                                                {summary.leave?.approved || 0}
+                                            </div>
+                                            <div className="text-muted small">
+                                                Disetujui • {summary.leave?.pending || 0}{" "}
+                                                pending
+                                            </div>
+                                        </Card.Body>
+                                    </Card>
+                                </Link>
                             </Col>
                         </Row>
                     )}
 
-                    {/* Legend - User View */}
-                    <Card
-                        className="mb-4 border-0"
-                        style={{
-                            background: "rgba(255, 255, 255, 0.7)",
-                            backdropFilter: "blur(10px)",
-                            boxShadow: "0 8px 32px 0 rgba(31, 38, 135, 0.15)",
-                            border: "1px solid rgba(255, 255, 255, 0.18)",
-                        }}
-                    >
-                        <Card.Body className="p-4">
-                            <div className="d-flex align-items-center mb-3">
-                                <div
-                                    className="d-flex align-items-center justify-content-center"
-                                    style={{
-                                        width: "40px",
-                                        height: "40px",
-                                        borderRadius: "10px",
-                                        background:
-                                            "linear-gradient(135deg, #667eea 0%, #764ba2 100%)",
-                                        marginRight: "12px",
-                                    }}
-                                >
-                                    <i className="bi bi-palette text-white"></i>
-                                </div>
-                                <div>
-                                    <h6 className="mb-0 fw-bold">
-                                        Keterangan Warna Kalender
-                                    </h6>
-                                    <small className="text-muted">
-                                        Sistem prioritas untuk menampilkan
-                                        status
-                                    </small>
-                                </div>
-                            </div>
-
-                            <Row className="g-3">
-                                {[
-                                    {
-                                        color: COLORS.holiday,
-                                        label: "Libur Nasional",
-                                        icon: "🎉",
-                                        priority: 1,
-                                    },
-                                    {
-                                        color: COLORS.holidayCustom,
-                                        label: "Libur Kantor",
-                                        icon: "📅",
-                                        priority: 2,
-                                    },
-                                    {
-                                        color: COLORS.absent,
-                                        label: "Tidak Masuk (Alpha)",
-                                        icon: "❌",
-                                        priority: 3,
-                                    },
-                                    {
-                                        color: COLORS.leave,
-                                        label: "Izin/Cuti Disetujui",
-                                        icon: "🏖️",
-                                        priority: 4,
-                                    },
-                                    {
-                                        color: COLORS.late,
-                                        label: "Terlambat",
-                                        icon: "⏰",
-                                        priority: 5,
-                                    },
-                                    {
-                                        color: COLORS.present,
-                                        label: "Hadir Tepat Waktu",
-                                        icon: "✓",
-                                        priority: 6,
-                                    },
-                                ].map((item) => (
-                                    <Col
-                                        xs={6}
-                                        md={4}
-                                        lg={2}
-                                        key={item.priority}
-                                    >
-                                        <div
-                                            className="d-flex align-items-center p-3 rounded-3 h-100 bg-white"
-                                            style={{
-                                                border: "1px solid rgba(0,0,0,0.08)",
-                                                boxShadow:
-                                                    "0 2px 8px rgba(0,0,0,0.05)",
-                                                transition: "all 0.3s ease",
-                                                cursor: "default",
-                                            }}
-                                            onMouseOver={(e) => {
-                                                e.currentTarget.style.transform =
-                                                    "translateY(-2px)";
-                                                e.currentTarget.style.boxShadow =
-                                                    "0 4px 12px rgba(0,0,0,0.1)";
-                                            }}
-                                            onMouseOut={(e) => {
-                                                e.currentTarget.style.transform =
-                                                    "translateY(0)";
-                                                e.currentTarget.style.boxShadow =
-                                                    "0 2px 8px rgba(0,0,0,0.05)";
-                                            }}
-                                        >
-                                            <span
-                                                className="me-2 flex-shrink-0"
-                                                style={{
-                                                    display: "inline-block",
-                                                    width: "24px",
-                                                    height: "24px",
-                                                    backgroundColor: item.color,
-                                                    borderRadius: "6px",
-                                                    boxShadow: `0 2px 8px ${item.color}40`,
-                                                }}
-                                            ></span>
-                                            <div className="flex-grow-1">
-                                                <div
-                                                    className="fw-medium mb-1"
-                                                    style={{
-                                                        fontSize: "0.85rem",
-                                                        lineHeight: "1.2",
-                                                    }}
-                                                >
-                                                    <span className="me-1">
-                                                        {item.icon}
-                                                    </span>
-                                                    {item.label}
-                                                </div>
-                                                <small
-                                                    className="text-muted"
-                                                    style={{
-                                                        fontSize: "0.7rem",
-                                                    }}
-                                                >
-                                                    Prioritas {item.priority}
-                                                </small>
-                                            </div>
-                                        </div>
-                                    </Col>
-                                ))}
-                            </Row>
-
-                            <Alert
-                                variant="info"
-                                className="mt-4 mb-0 border-0"
-                                style={{
-                                    background:
-                                        "linear-gradient(135deg, #667eea15 0%, #764ba215 100%)",
-                                    borderLeft: "4px solid #667eea",
-                                }}
-                            >
-                                <div className="d-flex align-items-start">
-                                    <i
-                                        className="bi bi-lightbulb me-2 text-primary"
-                                        style={{ fontSize: "1.2rem" }}
-                                    ></i>
-                                    <div>
-                                        <strong className="text-primary">
-                                            Tips:
-                                        </strong>
-                                        <span className="ms-2">
-                                            Klik tanggal untuk melihat detail
-                                            aktivitas Anda (hanya tanggal hari
-                                            ini dan sebelumnya)
-                                        </span>
-                                    </div>
-                                </div>
-                            </Alert>
-                        </Card.Body>
-                    </Card>
-                </>
-            )}
-
-            {/* Calendar - Modern Design with Integrated Filter */}
-            <Card
-                className="border-0 mb-4"
-                style={{
-                    boxShadow: "0 10px 40px rgba(0,0,0,0.1)",
-                    borderRadius: "16px",
-                    overflow: "hidden",
-                }}
-            >
-                {/* Calendar Header with Integrated Filter */}
-                <div
-                    className="p-3"
-                    style={{
-                        background:
-                            "linear-gradient(135deg, #667eea 0%, #764ba2 100%)",
-                        color: "white",
-                    }}
-                >
-                    <Row className="align-items-center g-2">
-                        <Col md={6}>
-                            <div className="d-flex align-items-center">
-                                <div
-                                    className="d-flex align-items-center justify-content-center me-3"
-                                    style={{
-                                        width: "48px",
-                                        height: "48px",
-                                        borderRadius: "12px",
-                                        background: "rgba(255,255,255,0.2)",
-                                        backdropFilter: "blur(10px)",
-                                    }}
-                                >
-                                    <i
-                                        className="bi bi-calendar3"
-                                        style={{ fontSize: "1.5rem" }}
-                                    ></i>
-                                </div>
-                                <div>
-                                    <h5 className="mb-0 fw-bold">
-                                        Tampilan Kalender
-                                    </h5>
-                                    <small className="text-white">
-                                        Pilih periode untuk melihat aktivitas
-                                        tim
-                                    </small>
-                                </div>
-                            </div>
+                    {/* Main Split: Calendar + Inspector */}
+                    <Row className="g-3 align-items-start mb-4">
+                        <Col xl={8}>
+                            <CalendarGrid
+                                year={year}
+                                month={month}
+                                selectedDate={selectedDate}
+                                onSelectDate={handleSelectDate}
+                                onPrevMonth={handlePrevMonth}
+                                onNextMonth={handleNextMonth}
+                                onToday={handleToday}
+                                onMonthYearChange={(y, m, d) => syncPeriod(y, m, d)}
+                                workingDays={workingDays}
+                                dayMap={dayMap}
+                                loading={loading}
+                                legendItems={isSingleUser ? USER_LEGEND : TEAM_LEGEND}
+                                headerExtra={toolbarFilters}
+                            />
                         </Col>
-                        <Col md={6}>
-                            <Row className="g-2 justify-content-md-end">
-                                <Col xs={12} sm="auto">
-                                    <InputGroup size="sm">
-                                        <InputGroup.Text
-                                            style={{
-                                                background:
-                                                    "rgba(255,255,255,0.2)",
-                                                border: "none",
-                                                color: "white",
-                                            }}
-                                        >
-                                            <i className="bi bi-calendar-month"></i>
-                                        </InputGroup.Text>
-                                        <Form.Select
-                                            value={selectedMonth}
-                                            onChange={handleMonthChange}
-                                            style={{
-                                                minWidth: "130px",
-                                                background:
-                                                    "rgba(255,255,255,0.95)",
-                                                border: "none",
-                                                fontWeight: "500",
-                                            }}
-                                        >
-                                            {Array.from(
-                                                { length: 12 },
-                                                (_, i) => {
-                                                    const month = String(
-                                                        i + 1,
-                                                    ).padStart(2, "0");
-                                                    return (
-                                                        <option
-                                                            key={month}
-                                                            value={month}
-                                                        >
-                                                            {moment(
-                                                                `2024-${month}-01`,
-                                                            ).format("MMMM")}
-                                                        </option>
-                                                    );
-                                                },
-                                            )}
-                                        </Form.Select>
-                                    </InputGroup>
-                                </Col>
-                                <Col xs={12} sm="auto">
-                                    <InputGroup size="sm">
-                                        <InputGroup.Text
-                                            style={{
-                                                background:
-                                                    "rgba(255,255,255,0.2)",
-                                                border: "none",
-                                                color: "white",
-                                            }}
-                                        >
-                                            <i className="bi bi-calendar-range"></i>
-                                        </InputGroup.Text>
-                                        <Form.Select
-                                            value={selectedYear}
-                                            onChange={handleYearChange}
-                                            style={{
-                                                minWidth: "100px",
-                                                background:
-                                                    "rgba(255,255,255,0.95)",
-                                                border: "none",
-                                                fontWeight: "500",
-                                            }}
-                                        >
-                                            {Array.from(
-                                                { length: 5 },
-                                                (_, i) => {
-                                                    const year =
-                                                        new Date().getFullYear() -
-                                                        i;
-                                                    return (
-                                                        <option
-                                                            key={year}
-                                                            value={year}
-                                                        >
-                                                            {year}
-                                                        </option>
-                                                    );
-                                                },
-                                            )}
-                                        </Form.Select>
-                                    </InputGroup>
-                                </Col>
-                                <Col xs="auto">
-                                    <Button
-                                        variant="light"
-                                        size="sm"
-                                        onClick={handleApplyFilter}
-                                        className="fw-medium"
-                                        style={{
-                                            boxShadow:
-                                                "0 2px 8px rgba(0,0,0,0.15)",
-                                        }}
-                                    >
-                                        <i className="bi bi-arrow-repeat me-1"></i>
-                                        Terapkan
-                                    </Button>
-                                </Col>
-                                <Col xs="auto">
-                                    <Button
-                                        variant="outline-light"
-                                        size="sm"
-                                        onClick={handleResetFilter}
-                                        className="fw-medium"
-                                    >
-                                        <i className="bi bi-arrow-counterclockwise me-1"></i>
-                                        Reset
-                                    </Button>
-                                </Col>
-                            </Row>
+                        <Col xl={4}>
+                            <CalendarDateInspector
+                                selectedDate={selectedDate}
+                                detail={dateDetail}
+                                loading={loadingDetail}
+                                role="supervisor"
+                                selectedUserId={selectedUserId}
+                                onStepDate={handleStepDate}
+                            />
                         </Col>
                     </Row>
-                </div>
 
-                {/* Calendar Body */}
-                <Card.Body style={{ height: "550px", padding: "1.5rem" }}>
-                    <Calendar
-                        localizer={localizer}
-                        events={events}
-                        startAccessor="start"
-                        endAccessor="end"
-                        style={{ height: "100%" }}
-                        date={currentDate}
-                        onSelectSlot={handleSelectSlot}
-                        onSelectEvent={handleSelectEvent}
-                        onNavigate={handleNavigate}
-                        selectable
-                        popup
-                        eventPropGetter={eventStyleGetter}
-                        dayPropGetter={dayPropGetter}
-                        messages={messages}
-                        views={["month"]}
-                        defaultView="month"
-                    />
-                </Card.Body>
-            </Card>
-
-            {/* Detail Section - Below Calendar with Auto Scroll */}
-            {selectedDate && (
-                <div ref={detailRef} className="detail-section">
-                    <Card className="border-0 shadow">
-                        <Card.Header className="bg-primary text-white d-flex justify-content-between align-items-center">
-                            <div>
-                                <i className="bi bi-calendar-check me-2"></i>
-                                <strong>
-                                    {moment(selectedDate).format(
-                                        "dddd, DD MMMM YYYY",
-                                    )}
-                                </strong>
-                            </div>
-                            <Button
-                                variant="light"
-                                size="sm"
-                                onClick={handleCloseDetail}
-                                className="btn-close btn-close-white"
-                                aria-label="Close"
-                            ></Button>
-                        </Card.Header>
-                        <Card.Body>
-                            {loadingDetail ? (
-                                <div className="text-center py-4">
-                                    <Spinner
-                                        animation="border"
-                                        variant="primary"
-                                        size="sm"
-                                    />
-                                    <p className="mt-2 text-muted small">
-                                        Memuat detail...
-                                    </p>
+                    {/* Team Member Monthly Scorecard */}
+                    {!isSingleUser && memberStats.length > 0 && (
+                        <Card className="border-0 shadow-sm">
+                            <Card.Header className="py-3 d-flex justify-content-between align-items-center">
+                                <div>
+                                    <h6 className="fw-bold mb-0">
+                                        <i
+                                            className="bi bi-bar-chart-line text-primary me-2"
+                                            aria-hidden="true"
+                                        />
+                                        Ringkasan Kehadiran Anggota
+                                    </h6>
+                                    <small className="text-muted">
+                                        Klik nama anggota untuk melihat kalender
+                                        individunya
+                                    </small>
                                 </div>
-                            ) : dateDetail ? (
-                                <DateDetailStats
-                                    dateDetail={dateDetail}
-                                    loading={loadingDetail}
-                                />
-                            ) : (
-                                <Alert variant="danger" className="mb-0">
-                                    <i className="bi bi-exclamation-triangle me-2"></i>
-                                    Gagal memuat detail tanggal
-                                </Alert>
-                            )}
-                        </Card.Body>
-                    </Card>
-                </div>
+                            </Card.Header>
+                            <Card.Body className="p-0">
+                                <Table responsive hover className="mb-0 align-middle">
+                                    <thead>
+                                        <tr>
+                                            <th>Anggota</th>
+                                            <th className="text-center">Hadir</th>
+                                            <th className="text-center">Telat</th>
+                                            <th className="text-center">Alpha</th>
+                                            <th className="text-center">Izin</th>
+                                            <th className="text-center">Logbook</th>
+                                            <th style={{ minWidth: "160px" }}>
+                                                Tingkat Hadir
+                                            </th>
+                                        </tr>
+                                    </thead>
+                                    <tbody>
+                                        {memberStats.map((m) => (
+                                            <tr
+                                                key={m.id}
+                                                style={{ cursor: "pointer" }}
+                                                onClick={() =>
+                                                    handleSelectUser(String(m.id))
+                                                }
+                                            >
+                                                <td className="fw-semibold">
+                                                    {m.name}
+                                                </td>
+                                                <td className="text-center tabular-nums text-success fw-semibold">
+                                                    {m.attendanceDays}
+                                                </td>
+                                                <td className="text-center tabular-nums text-warning fw-semibold">
+                                                    {m.lateDays}
+                                                </td>
+                                                <td className="text-center tabular-nums text-danger fw-semibold">
+                                                    {m.absentDays}
+                                                </td>
+                                                <td className="text-center tabular-nums text-primary">
+                                                    {m.leaveDays}
+                                                </td>
+                                                <td className="text-center tabular-nums">
+                                                    {m.logbookDays}
+                                                </td>
+                                                <td>
+                                                    <div className="d-flex align-items-center gap-2">
+                                                        <ProgressBar
+                                                            now={m.attendanceRate}
+                                                            variant={
+                                                                m.attendanceRate >= 85
+                                                                    ? "success"
+                                                                    : m.attendanceRate >=
+                                                                        60
+                                                                      ? "warning"
+                                                                      : "danger"
+                                                            }
+                                                            style={{
+                                                                height: "7px",
+                                                                flex: 1,
+                                                            }}
+                                                        />
+                                                        <span className="small fw-semibold tabular-nums">
+                                                            {m.attendanceRate}%
+                                                        </span>
+                                                    </div>
+                                                </td>
+                                            </tr>
+                                        ))}
+                                    </tbody>
+                                </Table>
+                            </Card.Body>
+                        </Card>
+                    )}
+                </>
             )}
         </div>
     );

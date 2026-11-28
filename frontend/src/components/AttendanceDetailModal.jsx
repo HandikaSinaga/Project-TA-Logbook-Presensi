@@ -1,719 +1,960 @@
+import { useState, useMemo, useEffect } from "react";
 import { getAvatarUrl, getImageUrl } from "../utils/Constant";
+import { getJakartaDate } from "../utils/dateUtils";
+import AppModal from "./common/AppModal";
+import PhotoLightbox from "./common/PhotoLightbox";
+import "../assets/styles/AttendanceDetailModal.css";
+
+const formatDate = (dateStr) => {
+    if (!dateStr) return "-";
+    const clean = String(dateStr).slice(0, 10);
+    const parts = clean.split("-").map(Number);
+    const d =
+        parts.length === 3 && !parts.some(Number.isNaN)
+            ? new Date(parts[0], parts[1] - 1, parts[2])
+            : new Date(dateStr);
+    if (Number.isNaN(d.getTime())) return clean;
+    return d.toLocaleDateString("id-ID", {
+        weekday: "long",
+        year: "numeric",
+        month: "long",
+        day: "numeric",
+    });
+};
+
+const calculateDuration = (checkIn, checkOut) => {
+    if (!checkIn || !checkOut) return null;
+    const [inH, inM] = String(checkIn).split(":").map(Number);
+    const [outH, outM] = String(checkOut).split(":").map(Number);
+    if ([inH, inM, outH, outM].some(Number.isNaN)) return null;
+    let diff = outH * 60 + outM - (inH * 60 + inM);
+    if (diff < 0) diff += 24 * 60;
+    const h = Math.floor(diff / 60);
+    const m = diff % 60;
+    return h === 0 ? `${m} menit` : m > 0 ? `${h} jam ${m} mnt` : `${h} jam`;
+};
+
+const getStatusInfo = (status) => {
+    const map = {
+        present: {
+            softBg: "var(--success-soft)",
+            softBorder: "var(--success-soft-border)",
+            softText: "var(--success-soft-text)",
+            label: "Hadir Tepat Waktu",
+            icon: "check-circle-fill",
+        },
+        late: {
+            softBg: "var(--warning-soft)",
+            softBorder: "var(--warning-soft-border)",
+            softText: "var(--warning-soft-text)",
+            label: "Terlambat",
+            icon: "clock-fill",
+        },
+        absent: {
+            softBg: "var(--danger-soft)",
+            softBorder: "var(--danger-soft-border)",
+            softText: "var(--danger-soft-text)",
+            label: "Tidak Hadir (Alpha)",
+            icon: "x-circle-fill",
+        },
+        holiday: {
+            softBg: "var(--primary-soft)",
+            softBorder: "var(--primary-soft-border)",
+            softText: "var(--primary-soft-text)",
+            label: "Hari Libur",
+            icon: "calendar-event-fill",
+        },
+        excused: {
+            softBg: "var(--primary-soft)",
+            softBorder: "var(--primary-soft-border)",
+            softText: "var(--primary-soft-text)",
+            label: "Izin",
+            icon: "info-circle-fill",
+        },
+        early: {
+            softBg: "var(--warning-soft)",
+            softBorder: "var(--warning-soft-border)",
+            softText: "var(--warning-soft-text)",
+            label: "Pulang Cepat",
+            icon: "box-arrow-left",
+        },
+        leave: {
+            softBg: "var(--primary-soft)",
+            softBorder: "var(--primary-soft-border)",
+            softText: "var(--primary-soft-text)",
+            label: "Izin / Cuti",
+            icon: "file-earmark-text-fill",
+        },
+        sick: {
+            softBg: "var(--neutral-soft)",
+            softBorder: "var(--neutral-soft-border)",
+            softText: "var(--neutral-soft-text)",
+            label: "Sakit",
+            icon: "hospital",
+        },
+    };
+    return (
+        map[status] || {
+            softBg: "var(--neutral-soft)",
+            softBorder: "var(--neutral-soft-border)",
+            softText: "var(--neutral-soft-text)",
+            label: status || "-",
+            icon: "question-circle",
+        }
+    );
+};
 
 /**
- * AttendanceDetailModal â€” Komponen modal detail presensi yang seragam
- * digunakan oleh role user, supervisor, dan admin.
- *
- * Props:
- *  - show {boolean}
- *  - onClose {function}
- *  - attendance {object} â€” data presensi yang dipilih
- *  - showUserInfo {boolean} â€” tampilkan info karyawan (supervisor/admin)
+ * Classify checkout accurately so Force Checkout (lupa checkout), Auto Checkout,
+ * Missed Checkout (past date with null checkout), and Pending Checkout (today)
+ * are NEVER mislabeled as "Presensi Area Kantor (ONSITE)".
  */
-const AttendanceDetailModal = ({ show, onClose, attendance, showUserInfo = false }) => {
+const classifyCheckout = (attendance) => {
+    const hasCheckIn = Boolean(attendance?.check_in_time);
+    const hasCheckOut = Boolean(attendance?.check_out_time);
+    const dateStr = String(attendance?.date || "").slice(0, 10);
+    const todayStr = getJakartaDate();
+    const isPastDate = Boolean(dateStr && dateStr < todayStr);
+
+    if (!hasCheckIn) return "not_checked_in";
+
+    const addr = (attendance?.check_out_address || "").toLowerCase();
+    const notes = (attendance?.notes || "").toLowerCase();
+
+    const isForceSystem =
+        addr.includes("force checkout") ||
+        notes.includes("lupa checkout") ||
+        notes.includes("force checkout");
+    const isAutoSystem =
+        !isForceSystem &&
+        (addr.includes("auto checkout") ||
+            notes.includes("checkout otomatis oleh sistem"));
+
+    if (!hasCheckOut) {
+        return isPastDate ? "missed" : "pending_today";
+    }
+    if (isForceSystem) return "force_system";
+    if (isAutoSystem) return "auto_system";
+    if (attendance?.checkout_offsite_reason || attendance?.check_out_photo) {
+        return "offsite";
+    }
+    return "onsite";
+};
+
+/**
+ * AttendanceDetailModal — Enterprise HRIS attendance audit modal
+ * shared by User, Supervisor, and Admin with accurate checkout states & full photo zoom lightbox.
+ */
+const AttendanceDetailModal = ({
+    show,
+    onClose,
+    attendance,
+    showUserInfo = false,
+}) => {
+    const [lightboxIndex, setLightboxIndex] = useState(null);
+
+    useEffect(() => {
+        if (!show) setLightboxIndex(null);
+    }, [show, attendance?.id]);
+
+    const evidencePhotos = useMemo(() => {
+        if (!attendance) return [];
+        const list = [];
+        const empPrefix = attendance.user?.name
+            ? `${attendance.user.name} • `
+            : "";
+        const dateLabel = formatDate(attendance.date);
+
+        if (attendance.check_in_photo) {
+            const coords =
+                attendance.check_in_latitude && attendance.check_in_longitude
+                    ? `${Number(attendance.check_in_latitude).toFixed(5)}, ${Number(
+                          attendance.check_in_longitude,
+                      ).toFixed(5)}`
+                    : "";
+            list.push({
+                key: "checkin",
+                shortLabel: "Foto Check-in",
+                src: getImageUrl(attendance.check_in_photo),
+                title: "Foto Bukti Check-in",
+                badge:
+                    attendance.work_type === "onsite"
+                        ? "Check-in ONSITE"
+                        : "Check-in OFFSITE",
+                badgeTone:
+                    attendance.work_type === "onsite" ? "primary" : "warning",
+                subtitle: `${empPrefix}${dateLabel} • Masuk ${
+                    attendance.check_in_time || "-"
+                }`,
+                location: attendance.check_in_address || coords || "",
+                reason: attendance.offsite_reason || "",
+            });
+        }
+
+        if (attendance.check_out_photo) {
+            const coords =
+                attendance.check_out_latitude && attendance.check_out_longitude
+                    ? `${Number(attendance.check_out_latitude).toFixed(5)}, ${Number(
+                          attendance.check_out_longitude,
+                      ).toFixed(5)}`
+                    : "";
+            list.push({
+                key: "checkout",
+                shortLabel: "Foto Check-out",
+                src: getImageUrl(attendance.check_out_photo),
+                title: "Foto Bukti Check-out",
+                badge: "Check-out OFFSITE",
+                badgeTone: "warning",
+                subtitle: `${empPrefix}${dateLabel} • Pulang ${
+                    attendance.check_out_time || "-"
+                }`,
+                location: attendance.check_out_address || coords || "",
+                reason: attendance.checkout_offsite_reason || "",
+            });
+        }
+        return list;
+    }, [attendance]);
+
     if (!show || !attendance) return null;
 
-    const formatDate = (dateStr) => {
-        if (!dateStr) return "-";
-        return new Date(dateStr).toLocaleDateString("id-ID", {
-            weekday: "long",
-            year: "numeric",
-            month: "long",
-            day: "numeric",
-        });
-    };
-
-    const formatTime = (t) => {
-        if (!t) return null;
-        return t;
-    };
-
-    const getStatusInfo = (status) => {
-        const map = {
-            present: { color: "#16a34a", textColor: "var(--color-present, #16a34a)", bg: "#dcfce7", darkBg: "#14532d", label: "Hadir", icon: "check-circle-fill" },
-            late: { color: "#d97706", textColor: "var(--color-late, #d97706)", bg: "#fef3c7", darkBg: "#78350f", label: "Terlambat", icon: "clock-fill" },
-            absent: { color: "#dc2626", textColor: "var(--color-absent, #dc2626)", bg: "#fee2e2", darkBg: "#7f1d1d", label: "Tidak Hadir", icon: "x-circle-fill" },
-            excused: { color: "#2563eb", textColor: "var(--color-excused, #2563eb)", bg: "#dbeafe", darkBg: "#1e3a8a", label: "Izin", icon: "info-circle-fill" },
-            early: { color: "#0891b2", textColor: "var(--color-early, #0891b2)", bg: "#cffafe", darkBg: "#164e63", label: "Pulang Cepat", icon: "box-arrow-left" },
-            leave: { color: "#7c3aed", textColor: "var(--color-leave, #7c3aed)", bg: "#ede9fe", darkBg: "#4c1d95", label: "Cuti", icon: "file-earmark-text-fill" },
-            sick: { color: "#64748b", textColor: "var(--color-sick, #64748b)", bg: "#f1f5f9", darkBg: "#1e293b", label: "Sakit", icon: "hospital" },
-        };
-        return map[status] || { color: "#64748b", textColor: "var(--color-unknown, #64748b)", bg: "#f1f5f9", darkBg: "#1e293b", label: status || "-", icon: "question-circle" };
-    };
-
     const statusInfo = getStatusInfo(attendance.status);
-    const isCheckInOnsite = attendance.work_type === "onsite";
-    const isCheckOutOnsite = attendance.check_out_time &&
-        !attendance.checkout_offsite_reason &&
-        !attendance.check_out_photo;
+    const hasCheckIn = Boolean(attendance.check_in_time);
+    const isCheckInOnsite = hasCheckIn && attendance.work_type === "onsite";
+    const checkoutState = classifyCheckout(attendance);
 
-    const handleOverlayClick = (e) => {
-        if (e.target === e.currentTarget) onClose();
+    const isValidDuration =
+        checkoutState === "onsite" ||
+        checkoutState === "offsite" ||
+        checkoutState === "auto_system";
+    const computedDuration = isValidDuration
+        ? calculateDuration(attendance.check_in_time, attendance.check_out_time)
+        : null;
+
+    const getDurationDisplay = () => {
+        if (!hasCheckIn) {
+            return { value: "—", sub: "Tidak tercatat presensi", color: "var(--text-muted)" };
+        }
+        if (checkoutState === "force_system" || checkoutState === "missed") {
+            return {
+                value: "Tidak Valid",
+                sub: "Karyawan tidak melakukan check-out",
+                color: "var(--danger-soft-text)",
+            };
+        }
+        if (checkoutState === "pending_today") {
+            return {
+                value: "Berlangsung",
+                sub: "Menunggu check-out hari ini",
+                color: "var(--primary-soft-text)",
+            };
+        }
+        if (checkoutState === "auto_system") {
+            return {
+                value: computedDuration || "—",
+                sub: "Check-out otomatis sesuai jadwal",
+                color: "var(--text-primary)",
+            };
+        }
+        return {
+            value: computedDuration || "—",
+            sub: "Total jam kerja tercatat",
+            color: "var(--success-soft-text)",
+        };
     };
+
+    const getWorkPatternDisplay = () => {
+        if (!hasCheckIn) {
+            return {
+                label: "Tidak tercatat",
+                sub: "Belum ada aktivitas presensi",
+                icon: "dash-circle",
+                color: "var(--text-muted)",
+            };
+        }
+        const inLabel = isCheckInOnsite ? "ONSITE" : "OFFSITE";
+        if (checkoutState === "onsite") {
+            return {
+                label: isCheckInOnsite ? "ONSITE" : "OFFSITE → ONSITE",
+                sub: isCheckInOnsite
+                    ? "Masuk & pulang di area kantor"
+                    : "Masuk luar kantor, pulang di kantor",
+                icon: isCheckInOnsite ? "building-fill" : "arrow-left-right",
+                color: isCheckInOnsite
+                    ? "var(--primary-soft-text)"
+                    : "var(--warning-soft-text)",
+            };
+        }
+        if (checkoutState === "offsite") {
+            return {
+                label: isCheckInOnsite ? "ONSITE → OFFSITE" : "OFFSITE",
+                sub: isCheckInOnsite
+                    ? "Masuk di kantor, pulang luar kantor"
+                    : "Masuk & pulang di luar area kantor",
+                icon: isCheckInOnsite ? "arrow-left-right" : "geo-alt-fill",
+                color: "var(--warning-soft-text)",
+            };
+        }
+        if (checkoutState === "force_system" || checkoutState === "missed") {
+            return {
+                label: `${inLabel} • Tanpa Pulang`,
+                sub: "Check-out tidak dilakukan oleh karyawan",
+                icon: "exclamation-triangle-fill",
+                color: "var(--danger-soft-text)",
+            };
+        }
+        if (checkoutState === "auto_system") {
+            return {
+                label: `${inLabel} • Auto Sistem`,
+                sub: "Check-out ditutup otomatis oleh sistem",
+                icon: "robot",
+                color: "var(--primary-soft-text)",
+            };
+        }
+        return {
+            label: `${inLabel} • Aktif`,
+            sub: "Sedang bekerja, belum check-out",
+            icon: isCheckInOnsite ? "building-fill" : "geo-alt-fill",
+            color: isCheckInOnsite
+                ? "var(--primary-soft-text)"
+                : "var(--warning-soft-text)",
+        };
+    };
+
+    const durationDisplay = getDurationDisplay();
+    const patternDisplay = getWorkPatternDisplay();
+
+    const openPhotoByKey = (key) => {
+        const idx = evidencePhotos.findIndex((p) => p.key === key);
+        if (idx >= 0) setLightboxIndex(idx);
+    };
+
+    const checkoutCardTone =
+        checkoutState === "onsite"
+            ? "is-checkout-ok"
+            : checkoutState === "offsite"
+              ? "is-checkout-offsite"
+              : checkoutState === "force_system" || checkoutState === "missed"
+                ? "is-checkout-missed"
+                : "is-checkout-pending";
+
+    const checkoutBadge = {
+        onsite: { cls: "bg-primary", label: "ONSITE" },
+        offsite: { cls: "bg-warning", label: "OFFSITE" },
+        auto_system: { cls: "bg-secondary", label: "AUTO SISTEM" },
+        force_system: { cls: "bg-danger", label: "TIDAK CHECK-OUT" },
+        missed: { cls: "bg-danger", label: "TIDAK CHECK-OUT" },
+        pending_today: { cls: "bg-secondary", label: "MENUNGGU" },
+    }[checkoutState];
 
     return (
         <>
-            {/* Backdrop */}
-            <div
-                onClick={handleOverlayClick}
-                style={{
-                    position: "fixed",
-                    inset: 0,
-                    backgroundColor: "rgba(0,0,0,0.55)",
-                    backdropFilter: "blur(4px)",
-                    zIndex: 1050,
-                    display: "flex",
-                    alignItems: "center",
-                    justifyContent: "center",
-                    padding: "1rem",
-                    overflowY: "auto",
-                }}
-            >
-                <div
-                    onClick={(e) => e.stopPropagation()}
-                    style={{
-                        width: "100%",
-                        maxWidth: "720px",
-                        borderRadius: "1.25rem",
-                        overflow: "hidden",
-                        backgroundColor: "var(--bg-card, #fff)",
-                        boxShadow: "0 25px 60px rgba(0,0,0,0.3)",
-                        border: "1px solid var(--border-color, rgba(0,0,0,0.1))",
-                        animation: "slideUpModal 0.25s ease",
-                    }}
-                >
-                    {/* â”€â”€â”€ HEADER â”€â”€â”€ */}
-                    <div
-                        style={{
-                            background: "linear-gradient(135deg, #4f46e5 0%, #7c3aed 50%, #a855f7 100%)",
-                            padding: "1.5rem 1.75rem",
-                            position: "relative",
-                        }}
-                    >
-                        <div style={{ display: "flex", alignItems: "center", gap: "0.875rem" }}>
-                            <div
-                                style={{
-                                    width: "44px",
-                                    height: "44px",
-                                    borderRadius: "50%",
-                                    backgroundColor: "rgba(255,255,255,0.2)",
-                                    display: "flex",
-                                    alignItems: "center",
-                                    justifyContent: "center",
-                                    flexShrink: 0,
-                                }}
+            <AppModal
+                show={show}
+                onClose={onClose}
+                preventClose={lightboxIndex !== null}
+                title="Detail Presensi"
+                subtitle={formatDate(attendance.date)}
+                icon="bi-calendar-check-fill"
+                tone="hero"
+                size="lg"
+                footer={
+                    <div className="d-flex align-items-center justify-content-between w-100 gap-2 flex-wrap">
+                        {evidencePhotos.length > 0 ? (
+                            <button
+                                type="button"
+                                className="btn btn-sm btn-outline-primary d-inline-flex align-items-center gap-1"
+                                onClick={() => setLightboxIndex(0)}
                             >
-                                <i className="bi bi-calendar-check-fill" style={{ color: "#fff", fontSize: "1.25rem" }} />
-                            </div>
-                            <div>
-                                <h5 style={{ color: "#fff", margin: 0, fontWeight: 700, letterSpacing: "-0.02em" }}>
-                                    Detail Presensi
-                                </h5>
-                                <small style={{ color: "rgba(255,255,255,0.75)" }}>
-                                    {formatDate(attendance.date)}
-                                </small>
-                            </div>
-                        </div>
+                                <i
+                                    className="bi bi-zoom-in"
+                                    aria-hidden="true"
+                                />
+                                <span>
+                                    Lihat Foto Bukti ({evidencePhotos.length})
+                                </span>
+                            </button>
+                        ) : (
+                            <span />
+                        )}
                         <button
+                            type="button"
+                            className="btn btn-outline-secondary btn-compact-mobile"
                             onClick={onClose}
-                            style={{
-                                position: "absolute",
-                                top: "1rem",
-                                right: "1.25rem",
-                                background: "rgba(255,255,255,0.15)",
-                                border: "none",
-                                borderRadius: "50%",
-                                width: "32px",
-                                height: "32px",
-                                display: "flex",
-                                alignItems: "center",
-                                justifyContent: "center",
-                                cursor: "pointer",
-                                color: "#fff",
-                                fontSize: "1.1rem",
-                                transition: "background 0.2s",
-                            }}
-                            onMouseOver={(e) => e.currentTarget.style.background = "rgba(255,255,255,0.3)"}
-                            onMouseOut={(e) => e.currentTarget.style.background = "rgba(255,255,255,0.15)"}
                         >
-                            <i className="bi bi-x-lg" />
+                            Tutup
                         </button>
                     </div>
-
-                    {/* â”€â”€â”€ BODY â”€â”€â”€ */}
-                    <div style={{ padding: "1.5rem 1.75rem", maxHeight: "75vh", overflowY: "auto" }}>
-
-                        {/* â”€â”€ INFO KARYAWAN (supervisor/admin only) â”€â”€ */}
-                        {showUserInfo && attendance.user && (
-                            <div
-                                style={{
-                                    display: "flex",
-                                    alignItems: "center",
-                                    gap: "1rem",
-                                    padding: "1rem 1.25rem",
-                                    borderRadius: "0.875rem",
-                                    backgroundColor: "var(--bg-body, #f8f9fa)",
-                                    border: "1px solid var(--border-color, rgba(0,0,0,0.08))",
-                                    marginBottom: "1.25rem",
-                                }}
-                            >
-                                <img
-                                    src={getAvatarUrl(attendance.user)}
-                                    alt={attendance.user?.name}
-                                    style={{
-                                        width: "60px",
-                                        height: "60px",
-                                        borderRadius: "50%",
-                                        objectFit: "cover",
-                                        flexShrink: 0,
-                                        border: "3px solid rgba(79,70,229,0.3)",
-                                    }}
-                                    onError={(e) => {
-                                        e.target.src = `https://ui-avatars.com/api/?name=${encodeURIComponent(attendance.user?.name || "User")}&background=4f46e5&color=fff&size=128`;
-                                    }}
-                                />
-                                <div style={{ flex: 1, minWidth: 0 }}>
-                                    <div style={{ fontWeight: 700, fontSize: "1rem", marginBottom: "0.2rem" }}>
-                                        {attendance.user?.name || "-"}
-                                    </div>
-                                    <div style={{ color: "var(--text-secondary, #64748b)", fontSize: "0.85rem", marginBottom: "0.35rem" }}>
-                                        {attendance.user?.email || "-"}
-                                    </div>
-                                    <div style={{ display: "flex", flexWrap: "wrap", gap: "0.375rem" }}>
-                                        {attendance.user?.division?.name && (
-                                            <span className="badge bg-primary-subtle text-primary" style={{ display: "inline-flex", alignItems: "center", gap: "0.25rem", padding: "0.35rem 0.6rem", borderRadius: "999px", fontSize: "0.75rem", fontWeight: 600 }}>
-                                                <i className="bi bi-diagram-3" style={{ fontSize: "0.7rem" }} />
-                                                {attendance.user.division.name}
-                                            </span>
-                                        )}
-                                        {attendance.user?.periode && (
-                                            <span className="badge bg-info-subtle text-info" style={{ display: "inline-flex", alignItems: "center", gap: "0.25rem", padding: "0.35rem 0.6rem", borderRadius: "999px", fontSize: "0.75rem", fontWeight: 600 }}>
-                                                <i className="bi bi-calendar-range" style={{ fontSize: "0.7rem" }} />
-                                                {attendance.user.periode}
-                                            </span>
-                                        )}
-                                        {attendance.user?.sumber_magang && (
-                                            <span className="badge bg-warning-subtle text-warning" style={{ display: "inline-flex", alignItems: "center", gap: "0.25rem", padding: "0.35rem 0.6rem", borderRadius: "999px", fontSize: "0.75rem", fontWeight: 600 }}>
-                                                <i className="bi bi-building" style={{ fontSize: "0.7rem" }} />
-                                                {attendance.user.sumber_magang}
-                                            </span>
-                                        )}
-                                    </div>
-                                </div>
+                }
+            >
+                {/* Employee Header (Supervisor & Admin) */}
+                {showUserInfo && attendance.user && (
+                    <div className="att-detail-employee">
+                        <img
+                            src={getAvatarUrl(attendance.user)}
+                            alt={attendance.user?.name || "Pegawai"}
+                            className="att-detail-avatar"
+                            onError={(e) => {
+                                e.target.src = `https://ui-avatars.com/api/?name=${encodeURIComponent(
+                                    attendance.user?.name || "User",
+                                )}&background=2C8AD6&color=fff&size=128`;
+                            }}
+                        />
+                        <div className="flex-grow-1 min-w-0">
+                            <div className="fw-bold text-break">
+                                {attendance.user?.name || "-"}
                             </div>
-                        )}
-
-                        {/* â”€â”€ SUMMARY CARDS: Status + Work Type â”€â”€ */}
-                        <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "0.875rem", marginBottom: "1.25rem" }}>
-                            {/* Status */}
-                            <div
-                                style={{
-                                    borderRadius: "0.875rem",
-                                    padding: "1rem 1.125rem",
-                                    border: `1.5px solid ${statusInfo.color}40`,
-                                    background: `${statusInfo.color}12`,
-                                }}
-                            >
-                                <div style={{ fontSize: "0.75rem", color: "var(--text-secondary, #64748b)", marginBottom: "0.35rem", fontWeight: 600, textTransform: "uppercase", letterSpacing: "0.05em" }}>
-                                    Status Kehadiran
-                                </div>
-                                <div style={{ display: "flex", alignItems: "center", gap: "0.5rem" }}>
-                                    <i className={`bi bi-${statusInfo.icon}`} style={{ color: statusInfo.textColor, fontSize: "1.15rem" }} />
-                                    <span style={{ fontWeight: 700, color: statusInfo.textColor, fontSize: "0.95rem" }}>
-                                        {statusInfo.label}
+                            <div className="text-secondary small text-break mb-1">
+                                {attendance.user?.email || "-"}
+                                {attendance.user?.nip
+                                    ? ` • NIP ${attendance.user.nip}`
+                                    : ""}
+                            </div>
+                            <div className="d-flex flex-wrap gap-1">
+                                {attendance.user?.division?.name && (
+                                    <span className="badge bg-primary bg-opacity-10 text-primary">
+                                        <i
+                                            className="bi bi-diagram-3 me-1"
+                                            aria-hidden="true"
+                                        />
+                                        {attendance.user.division.name}
                                     </span>
-                                </div>
+                                )}
+                                {attendance.user?.periode && (
+                                    <span className="badge bg-secondary bg-opacity-10 text-secondary">
+                                        <i
+                                            className="bi bi-calendar-range me-1"
+                                            aria-hidden="true"
+                                        />
+                                        {attendance.user.periode}
+                                    </span>
+                                )}
+                                {attendance.user?.sumber_magang && (
+                                    <span className="badge bg-warning bg-opacity-10 text-warning">
+                                        <i
+                                            className="bi bi-building me-1"
+                                            aria-hidden="true"
+                                        />
+                                        {attendance.user.sumber_magang}
+                                    </span>
+                                )}
                             </div>
-                            {/* Work Type */}
-                            <div
-                                style={{
-                                    borderRadius: "0.875rem",
-                                    padding: "1rem 1.125rem",
-                                    border: isCheckInOnsite ? "1.5px solid #2563eb40" : "1.5px solid #d9770640",
-                                    background: isCheckInOnsite ? "#2563eb12" : "#d9770612",
-                                }}
-                            >
-                                <div style={{ fontSize: "0.75rem", color: "var(--text-secondary, #64748b)", marginBottom: "0.35rem", fontWeight: 600, textTransform: "uppercase", letterSpacing: "0.05em" }}>
-                                    Tipe Kerja
-                                </div>
-                                <div style={{ display: "flex", alignItems: "center", gap: "0.5rem" }}>
-                                    <i
-                                        className={`bi bi-${isCheckInOnsite ? "building-fill" : "house-door-fill"}`}
-                                        style={{ color: isCheckInOnsite ? "var(--color-onsite, #2563eb)" : "var(--color-late, #d97706)", fontSize: "1.15rem" }}
-                                    />
-                                    <span style={{ fontWeight: 700, color: isCheckInOnsite ? "var(--color-onsite, #2563eb)" : "var(--color-late, #d97706)", fontSize: "0.95rem" }}>
+                        </div>
+                    </div>
+                )}
+
+                {/* 3-Tile Executive Summary Strip */}
+                <div className="att-kpi-strip">
+                    <div
+                        className="att-kpi-tile"
+                        style={{
+                            backgroundColor: statusInfo.softBg,
+                            borderColor: statusInfo.softBorder,
+                        }}
+                    >
+                        <span className="att-kpi-label">Status Kehadiran</span>
+                        <div
+                            className="att-kpi-value"
+                            style={{ color: statusInfo.softText }}
+                        >
+                            <i
+                                className={`bi bi-${statusInfo.icon}`}
+                                aria-hidden="true"
+                            />
+                            <span>{statusInfo.label}</span>
+                        </div>
+                        <span className="att-kpi-sub">
+                            {formatDate(attendance.date)}
+                        </span>
+                    </div>
+
+                    <div className="att-kpi-tile">
+                        <span className="att-kpi-label">Durasi Kerja</span>
+                        <div
+                            className="att-kpi-value tabular-nums"
+                            style={{ color: durationDisplay.color }}
+                        >
+                            <i
+                                className="bi bi-hourglass-split"
+                                aria-hidden="true"
+                            />
+                            <span>{durationDisplay.value}</span>
+                        </div>
+                        <span className="att-kpi-sub">{durationDisplay.sub}</span>
+                    </div>
+
+                    <div className="att-kpi-tile">
+                        <span className="att-kpi-label">Pola Presensi</span>
+                        <div
+                            className="att-kpi-value"
+                            style={{ color: patternDisplay.color }}
+                        >
+                            <i
+                                className={`bi bi-${patternDisplay.icon}`}
+                                aria-hidden="true"
+                            />
+                            <span>{patternDisplay.label}</span>
+                        </div>
+                        <span className="att-kpi-sub">{patternDisplay.sub}</span>
+                    </div>
+                </div>
+
+                {/* Main Content: No Check-in State vs Side-by-Side Check-in & Check-out Cards */}
+                {!hasCheckIn ? (
+                    <div className="att-empty-day-card">
+                        <i
+                            className={`bi bi-${statusInfo.icon} fs-2 d-block mb-2`}
+                            style={{ color: statusInfo.softText }}
+                            aria-hidden="true"
+                        />
+                        <div className="fw-bold mb-1">{statusInfo.label}</div>
+                        <p className="text-muted small mb-0">
+                            Tidak ada rekaman check-in maupun check-out pada
+                            tanggal ini.
+                        </p>
+                    </div>
+                ) : (
+                    <div className="att-timeline-grid">
+                        {/* LEFT CARD: CHECK-IN */}
+                        <section
+                            className="att-stage-card is-checkin"
+                            aria-label="Detail Check-in"
+                        >
+                            <div className="att-stage-head">
+                                <div className="d-flex align-items-center justify-content-between gap-2 mb-1">
+                                    <span className="small fw-bold text-secondary d-inline-flex align-items-center gap-1">
+                                        <i
+                                            className="bi bi-box-arrow-in-right text-success"
+                                            aria-hidden="true"
+                                        />
+                                        Waktu Masuk (Check-in)
+                                    </span>
+                                    <span
+                                        className={`badge ${
+                                            isCheckInOnsite
+                                                ? "bg-primary"
+                                                : "bg-warning"
+                                        }`}
+                                    >
                                         {isCheckInOnsite ? "ONSITE" : "OFFSITE"}
                                     </span>
                                 </div>
+                                <div className="att-stage-time text-success">
+                                    {attendance.check_in_time}
+                                </div>
                             </div>
-                        </div>
 
-                        {/* â”€â”€ WAKTU CHECK-IN & CHECK-OUT â”€â”€ */}
-                        <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "0.875rem", marginBottom: "1.25rem" }}>
-                            {/* Check-in */}
-                            <div
-                                style={{
-                                    borderRadius: "0.875rem",
-                                    padding: "1rem 1.125rem",
-                                    border: "1.5px solid #16a34a30",
-                                    background: "#16a34a0d",
-                                }}
-                            >
-                                <div style={{ display: "flex", alignItems: "center", gap: "0.4rem", marginBottom: "0.5rem" }}>
-                                    <i className="bi bi-box-arrow-in-right" style={{ color: "#16a34a", fontSize: "1rem" }} />
-                                    <span style={{ fontSize: "0.75rem", color: "var(--text-secondary, #64748b)", fontWeight: 600, textTransform: "uppercase", letterSpacing: "0.05em" }}>
-                                        Check-in Time
-                                    </span>
-                                </div>
-                                <div style={{ fontWeight: 800, fontSize: "1.6rem", color: "#16a34a", lineHeight: 1.1, marginBottom: "0.4rem" }}>
-                                    {formatTime(attendance.check_in_time) || <span style={{ fontSize: "1rem", fontWeight: 400 }}>-</span>}
-                                </div>
-                                <span
-                                    style={{
-                                        display: "inline-flex",
-                                        alignItems: "center",
-                                        gap: "0.3rem",
-                                        padding: "0.2rem 0.6rem",
-                                        borderRadius: "99px",
-                                        fontSize: "0.72rem",
-                                        fontWeight: 700,
-                                        background: isCheckInOnsite ? "#2563eb20" : "#d9770620",
-                                        color: isCheckInOnsite ? "var(--color-onsite, #2563eb)" : "var(--color-late, #d97706)",
-                                    }}
-                                >
-                                    <i className={`bi bi-${isCheckInOnsite ? "building" : "house-door"}`} />
-                                    {isCheckInOnsite ? "ONSITE" : "OFFSITE"}
-                                </span>
-                                {/* ONSITE notice */}
-                                {isCheckInOnsite && attendance.check_in_time && (
-                                    <div style={{
-                                        marginTop: "0.6rem",
-                                        padding: "0.4rem 0.6rem",
-                                        borderRadius: "0.5rem",
-                                        background: "#2563eb10",
-                                        border: "1px solid #2563eb25",
-                                        fontSize: "0.75rem",
-                                        color: "var(--color-onsite, #2563eb)",
-                                        display: "flex",
-                                        alignItems: "flex-start",
-                                        gap: "0.35rem",
-                                    }}>
-                                        <i className="bi bi-info-circle-fill" style={{ marginTop: "0.1rem", flexShrink: 0 }} />
-                                        <span>User melakukan presensi onsite</span>
-                                    </div>
+                            <div className="att-stage-body">
+                                {(attendance.check_in_latitude ||
+                                    attendance.check_in_address ||
+                                    attendance.check_in_ip) && (
+                                    <StageLocationBox
+                                        lat={attendance.check_in_latitude}
+                                        lng={attendance.check_in_longitude}
+                                        address={attendance.check_in_address}
+                                        ip={attendance.check_in_ip}
+                                    />
                                 )}
-                            </div>
 
-                            {/* Check-out */}
-                            <div
-                                style={{
-                                    borderRadius: "0.875rem",
-                                    padding: "1rem 1.125rem",
-                                    border: "1.5px solid #dc262630",
-                                    background: "#dc26260d",
-                                }}
-                            >
-                                <div style={{ display: "flex", alignItems: "center", gap: "0.4rem", marginBottom: "0.5rem" }}>
-                                    <i className="bi bi-box-arrow-right" style={{ color: "#dc2626", fontSize: "1rem" }} />
-                                    <span style={{ fontSize: "0.75rem", color: "var(--text-secondary, #64748b)", fontWeight: 600, textTransform: "uppercase", letterSpacing: "0.05em" }}>
-                                        Check-out Time
-                                    </span>
-                                </div>
-                                <div style={{ fontWeight: 800, fontSize: "1.6rem", color: attendance.check_out_time ? "#dc2626" : "var(--text-secondary, #64748b)", lineHeight: 1.1, marginBottom: "0.4rem" }}>
-                                    {formatTime(attendance.check_out_time) || <span style={{ fontSize: "0.9rem", fontWeight: 400 }}>Belum Checkout</span>}
-                                </div>
-                                {attendance.check_out_time && (
-                                    <>
+                                {isCheckInOnsite ? (
+                                    <div className="att-notice-box tone-onsite">
                                         <span
-                                            style={{
-                                                display: "inline-flex",
-                                                alignItems: "center",
-                                                gap: "0.3rem",
-                                                padding: "0.2rem 0.6rem",
-                                                borderRadius: "99px",
-                                                fontSize: "0.72rem",
-                                                fontWeight: 700,
-                                                background: isCheckOutOnsite ? "#2563eb20" : "#d9770620",
-                                                color: isCheckOutOnsite ? "var(--color-onsite, #2563eb)" : "var(--color-late, #d97706)",
-                                            }}
+                                            className="att-notice-icon"
+                                            aria-hidden="true"
                                         >
-                                            <i className={`bi bi-${isCheckOutOnsite ? "building" : "house-door"}`} />
-                                            {isCheckOutOnsite ? "ONSITE" : "OFFSITE"}
+                                            <i className="bi bi-building-check" />
                                         </span>
-                                        {/* ONSITE notice */}
-                                        {isCheckOutOnsite && (
-                                            <div style={{
-                                                marginTop: "0.6rem",
-                                                padding: "0.4rem 0.6rem",
-                                                borderRadius: "0.5rem",
-                                                background: "#2563eb10",
-                                                border: "1px solid #2563eb25",
-                                                fontSize: "0.75rem",
-                                                color: "var(--color-onsite, #2563eb)",
-                                                display: "flex",
-                                                alignItems: "flex-start",
-                                                gap: "0.35rem",
-                                            }}>
-                                                <i className="bi bi-info-circle-fill" style={{ marginTop: "0.1rem", flexShrink: 0 }} />
-                                                <span>User melakukan presensi onsite</span>
+                                        <div>
+                                            <div className="fw-bold">
+                                                Presensi Area Kantor (ONSITE)
                                             </div>
+                                            <div className="opacity-75">
+                                                Terverifikasi di jaringan/radius
+                                                kantor tanpa bukti foto
+                                                tambahan.
+                                            </div>
+                                        </div>
+                                    </div>
+                                ) : (
+                                    <>
+                                        {attendance.offsite_reason && (
+                                            <div className="att-notice-box tone-warning">
+                                                <span
+                                                    className="att-notice-icon"
+                                                    aria-hidden="true"
+                                                >
+                                                    <i className="bi bi-chat-left-text" />
+                                                </span>
+                                                <div className="min-w-0">
+                                                    <div className="fw-bold mb-1">
+                                                        Keterangan OFFSITE
+                                                    </div>
+                                                    <div
+                                                        style={{
+                                                            whiteSpace:
+                                                                "pre-wrap",
+                                                        }}
+                                                    >
+                                                        {
+                                                            attendance.offsite_reason
+                                                        }
+                                                    </div>
+                                                </div>
+                                            </div>
+                                        )}
+                                        {attendance.check_in_photo && (
+                                            <EvidenceThumb
+                                                src={getImageUrl(
+                                                    attendance.check_in_photo,
+                                                )}
+                                                alt="Foto Bukti Check-in OFFSITE"
+                                                caption="Foto Bukti Check-in"
+                                                onOpen={() =>
+                                                    openPhotoByKey("checkin")
+                                                }
+                                            />
                                         )}
                                     </>
                                 )}
                             </div>
-                        </div>
+                        </section>
 
-                        {/* â”€â”€ LOKASI GPS â”€â”€ */}
-                        {(attendance.check_in_latitude || attendance.check_out_latitude || attendance.check_in_address || attendance.check_out_address) && (
-                            <div style={{ marginBottom: "1.25rem" }}>
-                                <SectionTitle icon="geo-alt-fill" label="Informasi Lokasi" />
-                                <div style={{ display: "grid", gridTemplateColumns: attendance.check_in_latitude && attendance.check_out_latitude ? "1fr 1fr" : "1fr", gap: "0.75rem" }}>
-                                    {(attendance.check_in_latitude || attendance.check_in_address) && (
-                                        <LocationCard
-                                            color="#16a34a"
-                                            icon="box-arrow-in-right"
-                                            label="Lokasi Check-in"
-                                            lat={attendance.check_in_latitude}
-                                            lng={attendance.check_in_longitude}
-                                            address={attendance.check_in_address}
-                                            ip={attendance.check_in_ip}
+                        {/* RIGHT CARD: CHECK-OUT */}
+                        <section
+                            className={`att-stage-card ${checkoutCardTone}`}
+                            aria-label="Detail Check-out"
+                        >
+                            <div className="att-stage-head">
+                                <div className="d-flex align-items-center justify-content-between gap-2 mb-1">
+                                    <span className="small fw-bold text-secondary d-inline-flex align-items-center gap-1">
+                                        <i
+                                            className="bi bi-box-arrow-right text-warning"
+                                            aria-hidden="true"
                                         />
+                                        Waktu Pulang (Check-out)
+                                    </span>
+                                    {checkoutBadge && (
+                                        <span
+                                            className={`badge ${checkoutBadge.cls}`}
+                                        >
+                                            {checkoutBadge.label}
+                                        </span>
                                     )}
-                                    {(attendance.check_out_latitude || attendance.check_out_address) && (
-                                        <LocationCard
-                                            color="#dc2626"
-                                            icon="box-arrow-right"
-                                            label="Lokasi Check-out"
+                                </div>
+                                <div
+                                    className="att-stage-time"
+                                    style={{
+                                        color:
+                                            checkoutState === "force_system" ||
+                                            checkoutState === "missed"
+                                                ? "var(--danger-soft-text)"
+                                                : checkoutState ===
+                                                    "pending_today"
+                                                  ? "var(--text-muted)"
+                                                  : checkoutState === "onsite"
+                                                    ? "var(--primary-soft-text)"
+                                                    : "var(--warning-soft-text)",
+                                    }}
+                                >
+                                    {checkoutState === "missed" ? (
+                                        <span className="fs-6 fw-semibold">
+                                            Tidak tercatat
+                                        </span>
+                                    ) : checkoutState === "pending_today" ? (
+                                        <span className="fs-6 fw-normal">
+                                            Belum check-out
+                                        </span>
+                                    ) : (
+                                        attendance.check_out_time
+                                    )}
+                                </div>
+                            </div>
+
+                            <div className="att-stage-body">
+                                {/* Location info only for real employee check-outs */}
+                                {(checkoutState === "onsite" ||
+                                    checkoutState === "offsite") &&
+                                    (attendance.check_out_latitude ||
+                                        attendance.check_out_address ||
+                                        attendance.check_out_ip) && (
+                                        <StageLocationBox
                                             lat={attendance.check_out_latitude}
                                             lng={attendance.check_out_longitude}
-                                            address={attendance.check_out_address}
+                                            address={
+                                                attendance.check_out_address
+                                            }
                                             ip={attendance.check_out_ip}
                                         />
                                     )}
-                                </div>
-                            </div>
-                        )}
 
-                        {/* â”€â”€ CHECK-IN INFORMATION â”€â”€ */}
-                        {(attendance.offsite_reason || attendance.check_in_photo || isCheckInOnsite) && (
-                            <div style={{ marginBottom: "1.25rem" }}>
-                                <SectionTitle icon="box-arrow-in-right" label="Informasi Check-in" color="#16a34a" />
-                                <div
-                                    style={{
-                                        borderRadius: "0.875rem",
-                                        border: "1.5px solid #16a34a25",
-                                        overflow: "hidden",
-                                    }}
-                                >
-                                    {isCheckInOnsite ? (
-                                        // ONSITE check-in: tidak ada foto
-                                        <OnsiteNotice type="checkin" />
-                                    ) : (
-                                        <>
-                                            {attendance.offsite_reason && (
-                                                <div style={{ padding: "0.875rem 1rem", borderBottom: attendance.check_in_photo ? "1px solid var(--bs-border-color, rgba(0,0,0,0.08))" : "none" }}>
-                                                    <div style={{ fontSize: "0.75rem", color: "var(--text-secondary, #64748b)", fontWeight: 600, marginBottom: "0.4rem", textTransform: "uppercase", letterSpacing: "0.05em" }}>
-                                                        <i className="bi bi-chat-left-text me-1" />
-                                                        Keterangan OFFSITE Check-in
+                                {checkoutState === "onsite" && (
+                                    <div className="att-notice-box tone-onsite">
+                                        <span
+                                            className="att-notice-icon"
+                                            aria-hidden="true"
+                                        >
+                                            <i className="bi bi-building-check" />
+                                        </span>
+                                        <div>
+                                            <div className="fw-bold">
+                                                Presensi Area Kantor (ONSITE)
+                                            </div>
+                                            <div className="opacity-75">
+                                                Check-out terverifikasi di area
+                                                kantor tanpa bukti foto
+                                                tambahan.
+                                            </div>
+                                        </div>
+                                    </div>
+                                )}
+
+                                {checkoutState === "offsite" && (
+                                    <>
+                                        {attendance.checkout_offsite_reason && (
+                                            <div className="att-notice-box tone-warning">
+                                                <span
+                                                    className="att-notice-icon"
+                                                    aria-hidden="true"
+                                                >
+                                                    <i className="bi bi-chat-left-text" />
+                                                </span>
+                                                <div className="min-w-0">
+                                                    <div className="fw-bold mb-1">
+                                                        Keterangan OFFSITE
+                                                        Check-out
                                                     </div>
-                                                    <div style={{ padding: "0.625rem 0.875rem", borderRadius: "0.5rem", background: "#d9770614", border: "1px solid #d9770640", fontSize: "0.9rem", whiteSpace: "pre-wrap", lineHeight: 1.6, color: "var(--text-primary, #1e293b)" }}>
-                                                        {attendance.offsite_reason}
+                                                    <div
+                                                        style={{
+                                                            whiteSpace:
+                                                                "pre-wrap",
+                                                        }}
+                                                    >
+                                                        {
+                                                            attendance.checkout_offsite_reason
+                                                        }
                                                     </div>
                                                 </div>
-                                            )}
-                                            {attendance.check_in_photo && (
-                                                <PhotoDisplay
-                                                    src={getImageUrl(attendance.check_in_photo)}
-                                                    alt="Foto Check-in OFFSITE"
-                                                    label="Foto Bukti Check-in OFFSITE"
-                                                    accentColor="#d97706"
-                                                />
-                                            )}
-                                        </>
-                                    )}
-                                </div>
-                            </div>
-                        )}
+                                            </div>
+                                        )}
+                                        {attendance.check_out_photo && (
+                                            <EvidenceThumb
+                                                src={getImageUrl(
+                                                    attendance.check_out_photo,
+                                                )}
+                                                alt="Foto Bukti Check-out OFFSITE"
+                                                caption="Foto Bukti Check-out"
+                                                onOpen={() =>
+                                                    openPhotoByKey("checkout")
+                                                }
+                                            />
+                                        )}
+                                    </>
+                                )}
 
-                        {/* â”€â”€ CHECK-OUT INFORMATION â”€â”€ */}
-                        {attendance.check_out_time && (
-                            <div style={{ marginBottom: "1.25rem" }}>
-                                <SectionTitle icon="box-arrow-right" label="Informasi Check-out" color="#dc2626" />
-                                <div
-                                    style={{
-                                        borderRadius: "0.875rem",
-                                        border: "1.5px solid #dc262625",
-                                        overflow: "hidden",
-                                    }}
-                                >
-                                    {isCheckOutOnsite ? (
-                                        <OnsiteNotice type="checkout" />
-                                    ) : (
-                                        <>
-                                            {attendance.checkout_offsite_reason && (
-                                                <div style={{ padding: "0.875rem 1rem", borderBottom: attendance.check_out_photo ? "1px solid var(--bs-border-color, rgba(0,0,0,0.08))" : "none" }}>
-                                                    <div style={{ fontSize: "0.75rem", color: "var(--text-secondary, #64748b)", fontWeight: 600, marginBottom: "0.4rem", textTransform: "uppercase", letterSpacing: "0.05em" }}>
-                                                        <i className="bi bi-chat-left-text me-1" />
-                                                        Keterangan OFFSITE Check-out
-                                                    </div>
-                                                    <div style={{ padding: "0.625rem 0.875rem", borderRadius: "0.5rem", background: "#dc262614", border: "1px solid #dc262640", fontSize: "0.9rem", whiteSpace: "pre-wrap", lineHeight: 1.6, color: "var(--text-primary, #1e293b)" }}>
-                                                        {attendance.checkout_offsite_reason}
-                                                    </div>
-                                                </div>
-                                            )}
-                                            {attendance.check_out_photo && (
-                                                <PhotoDisplay
-                                                    src={getImageUrl(attendance.check_out_photo)}
-                                                    alt="Foto Check-out OFFSITE"
-                                                    label="Foto Bukti Check-out OFFSITE"
-                                                    accentColor="#dc2626"
-                                                />
-                                            )}
-                                        </>
-                                    )}
-                                </div>
-                            </div>
-                        )}
+                                {checkoutState === "force_system" && (
+                                    <div className="att-notice-box tone-danger">
+                                        <span
+                                            className="att-notice-icon"
+                                            aria-hidden="true"
+                                        >
+                                            <i className="bi bi-exclamation-octagon-fill" />
+                                        </span>
+                                        <div>
+                                            <div className="fw-bold mb-1">
+                                                Tidak Melakukan Check-out
+                                            </div>
+                                            <div>
+                                                Karyawan tidak melakukan
+                                                check-out hingga akhir hari.
+                                                Sistem menutup sesi otomatis
+                                                pada{" "}
+                                                <strong className="tabular-nums">
+                                                    {attendance.check_out_time}
+                                                </strong>{" "}
+                                                (bukan presensi ONSITE).
+                                            </div>
+                                        </div>
+                                    </div>
+                                )}
 
-                        {/* â”€â”€ CATATAN â”€â”€ */}
-                        {attendance.notes && (
-                            <div style={{ marginBottom: "1.25rem" }}>
-                                <SectionTitle icon="sticky-fill" label="Catatan" />
-                                <div style={{ padding: "0.875rem 1rem", borderRadius: "0.875rem", border: "1.5px solid var(--border-color, rgba(0,0,0,0.1))", background: "var(--bg-body, #f8f9fa)", fontSize: "0.9rem", whiteSpace: "pre-wrap", lineHeight: 1.6 }}>
-                                    {attendance.notes}
-                                </div>
+                                {checkoutState === "auto_system" && (
+                                    <div className="att-notice-box tone-neutral">
+                                        <span
+                                            className="att-notice-icon"
+                                            aria-hidden="true"
+                                        >
+                                            <i className="bi bi-clock-history" />
+                                        </span>
+                                        <div>
+                                            <div className="fw-bold mb-1">
+                                                Check-out Otomatis Sistem
+                                            </div>
+                                            <div>
+                                                Check-out dicatat otomatis oleh
+                                                sistem sesuai jadwal admin tanpa
+                                                verifikasi lokasi karyawan.
+                                            </div>
+                                        </div>
+                                    </div>
+                                )}
+
+                                {checkoutState === "missed" && (
+                                    <div className="att-notice-box tone-danger">
+                                        <span
+                                            className="att-notice-icon"
+                                            aria-hidden="true"
+                                        >
+                                            <i className="bi bi-x-circle-fill" />
+                                        </span>
+                                        <div>
+                                            <div className="fw-bold mb-1">
+                                                Tidak Melakukan Check-out
+                                            </div>
+                                            <div>
+                                                Hari kerja ini telah berakhir
+                                                dan karyawan tidak tercatat
+                                                melakukan check-out.
+                                            </div>
+                                        </div>
+                                    </div>
+                                )}
+
+                                {checkoutState === "pending_today" && (
+                                    <div className="att-notice-box tone-neutral">
+                                        <span
+                                            className="att-notice-icon"
+                                            aria-hidden="true"
+                                        >
+                                            <i className="bi bi-hourglass-split" />
+                                        </span>
+                                        <div>
+                                            <div className="fw-bold mb-1">
+                                                Menunggu Check-out
+                                            </div>
+                                            <div>
+                                                Sesi kerja hari ini masih
+                                                berjalan. Data check-out akan
+                                                muncul setelah karyawan
+                                                melakukan check-out.
+                                            </div>
+                                        </div>
+                                    </div>
+                                )}
                             </div>
-                        )}
+                        </section>
                     </div>
+                )}
 
-                    {/* â”€â”€â”€ FOOTER â”€â”€â”€ */}
-                    <div
-                        style={{
-                            padding: "1rem 1.75rem",
-                            borderTop: "1px solid var(--border-color, rgba(0,0,0,0.08))",
-                            display: "flex",
-                            justifyContent: "flex-end",
-                            background: "var(--bg-body, #f8f9fa)",
-                        }}
-                    >
-                        <button
-                            onClick={onClose}
-                            style={{
-                                padding: "0.55rem 1.5rem",
-                                borderRadius: "0.625rem",
-                                border: "1px solid var(--border-color, rgba(0,0,0,0.15))",
-                                background: "var(--bg-card, #fff)",
-                                color: "var(--text-primary, #212529)",
-                                fontWeight: 600,
-                                fontSize: "0.9rem",
-                                cursor: "pointer",
-                                display: "flex",
-                                alignItems: "center",
-                                gap: "0.4rem",
-                                transition: "all 0.2s",
-                            }}
-                            onMouseOver={(e) => { e.currentTarget.style.background = "var(--bg-body, #e9ecef)"; }}
-                            onMouseOut={(e) => { e.currentTarget.style.background = "var(--bg-card, #fff)"; }}
+                {/* Catatan Sistem / Audit Trail */}
+                {attendance.notes && (
+                    <div>
+                        <div className="modal-section-title">
+                            <i
+                                className="bi bi-sticky-fill text-primary"
+                                aria-hidden="true"
+                            />
+                            Catatan Sistem
+                        </div>
+                        <div
+                            className="modal-target-box small"
+                            style={{ whiteSpace: "pre-wrap", lineHeight: 1.6 }}
                         >
-                            <i className="bi bi-x-circle" />
-                            Tutup
-                        </button>
+                            {attendance.notes}
+                        </div>
                     </div>
-                </div>
-            </div>
+                )}
+            </AppModal>
 
-            <style>{`
-                @keyframes slideUpModal {
-                    from { opacity: 0; transform: translateY(24px) scale(0.98); }
-                    to   { opacity: 1; transform: translateY(0) scale(1); }
-                }
-
-                :root {
-                    --color-present: #16a34a;
-                    --color-late: #d97706;
-                    --color-absent: #dc2626;
-                    --color-excused: #2563eb;
-                    --color-early: #0891b2;
-                    --color-leave: #7c3aed;
-                    --color-sick: #64748b;
-                    --color-unknown: #64748b;
-                    --color-onsite: #2563eb;
-                    --color-onsite-notice: #4f46e5;
-                    --bg-badge-info: #cffafe;
-                    --text-badge-info: #0891b2;
-                    --border-badge-info: #a5f3fc;
-                    --bg-badge-warning: #fef3c7;
-                    --text-badge-warning: #d97706;
-                    --border-badge-warning: #fde68a;
-                    --bg-badge-secondary: #f1f5f9;
-                    --text-badge-secondary: #475569;
-                    --border-badge-secondary: #e2e8f0;
-                }
-                
-                [data-theme="dark"] {
-                    --color-present: #4ade80;
-                    --color-late: #fbbf24;
-                    --color-absent: #f87171;
-                    --color-excused: #60a5fa;
-                    --color-early: #38bdf8;
-                    --color-leave: #a78bfa;
-                    --color-sick: #94a3b8;
-                    --color-unknown: #94a3b8;
-                    --color-onsite: #60a5fa;
-                    --color-onsite-notice: #818cf8;
-                    --bg-badge-info: #164e63;
-                    --text-badge-info: #67e8f9;
-                    --border-badge-info: #0891b2;
-                    --bg-badge-warning: #78350f;
-                    --text-badge-warning: #fcd34d;
-                    --border-badge-warning: #d97706;
-                    --bg-badge-secondary: #1e293b;
-                    --text-badge-secondary: #cbd5e1;
-                    --border-badge-secondary: #475569;
-                }
-            `}</style>
+            <PhotoLightbox
+                show={lightboxIndex !== null}
+                photos={evidencePhotos}
+                initialIndex={lightboxIndex ?? 0}
+                onClose={() => setLightboxIndex(null)}
+            />
         </>
     );
 };
 
-/* â”€â”€â”€ Sub-components â”€â”€â”€ */
+const StageLocationBox = ({ lat, lng, address, ip }) => {
+    const hasCoords = Boolean(lat && lng);
+    const mapUrl = hasCoords
+        ? `https://www.google.com/maps?q=${encodeURIComponent(`${lat},${lng}`)}`
+        : null;
 
-const SectionTitle = ({ icon, label, color }) => (
-    <div style={{ display: "flex", alignItems: "center", gap: "0.5rem", marginBottom: "0.625rem" }}>
-        <i className={`bi bi-${icon}`} style={{ color: color || "var(--text-primary, #1e293b)", fontSize: "1rem" }} />
-        <span style={{ fontWeight: 700, fontSize: "0.85rem", textTransform: "uppercase", letterSpacing: "0.06em", color: "var(--text-secondary, #64748b)" }}>
-            {label}
-        </span>
-    </div>
-);
+    return (
+        <div className="att-meta-box">
+            {address && (
+                <div className="att-meta-row">
+                    <i
+                        className="bi bi-geo-alt-fill text-primary"
+                        aria-hidden="true"
+                    />
+                    <span>{address}</span>
+                </div>
+            )}
+            {hasCoords && (
+                <div className="att-meta-row">
+                    <i
+                        className="bi bi-pin-map-fill text-secondary"
+                        aria-hidden="true"
+                    />
+                    <span className="tabular-nums">
+                        {Number(lat).toFixed(5)}, {Number(lng).toFixed(5)}
+                        <a
+                            href={mapUrl}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="att-map-link"
+                        >
+                            Buka Peta
+                            <i
+                                className="bi bi-arrow-up-right"
+                                aria-hidden="true"
+                            />
+                        </a>
+                    </span>
+                </div>
+            )}
+            {ip && (
+                <div className="att-meta-row">
+                    <i
+                        className="bi bi-hdd-network text-secondary"
+                        aria-hidden="true"
+                    />
+                    <span className="tabular-nums">IP: {ip}</span>
+                </div>
+            )}
+        </div>
+    );
+};
 
-const LocationCard = ({ color, icon, label, lat, lng, address, ip }) => (
-    <div
-        style={{
-            padding: "0.75rem 0.875rem",
-            borderRadius: "0.75rem",
-            border: `1.5px solid ${color}25`,
-            background: `${color}0a`,
-        }}
+const EvidenceThumb = ({ src, alt, caption, onOpen }) => (
+    <button
+        type="button"
+        className="att-photo-thumb-btn"
+        onClick={onOpen}
+        aria-label={`${caption} — klik untuk memperbesar dan zoom`}
     >
-        <div style={{ display: "flex", alignItems: "center", gap: "0.4rem", marginBottom: "0.4rem" }}>
-            <i className={`bi bi-${icon}`} style={{ color, fontSize: "0.85rem" }} />
-            <span style={{ fontSize: "0.75rem", fontWeight: 700, color, textTransform: "uppercase", letterSpacing: "0.05em" }}>{label}</span>
-        </div>
-        {lat && lng && (
-            <div style={{ fontSize: "0.8rem", color: "var(--text-secondary, #64748b)", marginBottom: "0.2rem" }}>
-                <i className="bi bi-pin-map-fill me-1" style={{ color }} />
-                {lat}, {lng}
-            </div>
-        )}
-        {address && (
-            <div style={{ fontSize: "0.8rem", color: "var(--text-primary, #1e293b)" }}>
-                <i className="bi bi-building me-1" style={{ color: "var(--text-secondary, #64748b)" }} />
-                {address}
-            </div>
-        )}
-        {ip && (
-            <div style={{ fontSize: "0.78rem", color: "var(--text-secondary, #64748b)", marginTop: "0.2rem" }}>
-                <i className="bi bi-hdd-network me-1" />
-                {ip}
-            </div>
-        )}
-    </div>
-);
-
-const OnsiteNotice = ({ type }) => (
-    <div
-        style={{
-            display: "flex",
-            flexDirection: "column",
-            alignItems: "center",
-            justifyContent: "center",
-            gap: "0.75rem",
-            padding: "1.5rem 1.25rem",
-            background: "linear-gradient(135deg, #2563eb08, #4f46e510)",
-            minHeight: "110px",
-        }}
-    >
-        <div
-            style={{
-                width: "48px",
-                height: "48px",
-                borderRadius: "50%",
-                background: "linear-gradient(135deg, #2563eb, #4f46e5)",
-                display: "flex",
-                alignItems: "center",
-                justifyContent: "center",
-                boxShadow: "0 4px 12px rgba(79,70,229,0.25)",
+        <img
+            src={src}
+            alt={alt}
+            className="att-photo-thumb-img"
+            onError={(e) => {
+                e.target.onerror = null;
+                e.target.src =
+                    "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='400' height='200'%3E%3Crect fill='%23e2e8f0' width='400' height='200'/%3E%3Ctext fill='%23475569' font-family='sans-serif' font-size='14' text-anchor='middle' x='200' y='105'%3EFoto tidak tersedia%3C/text%3E%3C/svg%3E";
             }}
-        >
-            <i className="bi bi-building-check" style={{ color: "#fff", fontSize: "1.25rem" }} />
-        </div>
-        <div style={{ textAlign: "center" }}>
-            <div style={{ fontWeight: 700, fontSize: "0.9rem", color: "var(--color-onsite-notice, #4f46e5)", marginBottom: "0.25rem" }}>
-                User melakukan presensi onsite
-            </div>
-            <div style={{ fontSize: "0.8rem", color: "var(--text-secondary, #64748b)" }}>
-                Presensi ONSITE tidak memerlukan bukti foto atau gambar
-            </div>
-        </div>
-    </div>
-);
-
-const PhotoDisplay = ({ src, alt, label, accentColor }) => (
-    <div style={{ padding: "0.875rem 1rem" }}>
-        <div style={{ fontSize: "0.75rem", color: "var(--text-secondary, #64748b)", fontWeight: 600, marginBottom: "0.6rem", textTransform: "uppercase", letterSpacing: "0.05em" }}>
-            <i className="bi bi-camera-fill me-1" style={{ color: accentColor }} />
-            {label}
-        </div>
-        <div
-            style={{
-                borderRadius: "0.75rem",
-                overflow: "hidden",
-                border: `1.5px solid ${accentColor}30`,
-                cursor: "pointer",
-                position: "relative",
-            }}
-            onClick={() => window.open(src, "_blank")}
-            title="Klik untuk memperbesar"
-        >
-            <img
-                src={src}
-                alt={alt}
-                style={{
-                    width: "100%",
-                    maxHeight: "280px",
-                    objectFit: "contain",
-                    background: "var(--bg-body, #f8f9fa)",
-                    display: "block",
-                }}
-                onError={(e) => {
-                    e.target.onerror = null;
-                    e.target.src = "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='400' height='200'%3E%3Crect fill='%23f3f4f6' width='400' height='200'/%3E%3Ctext fill='%239ca3af' font-family='sans-serif' font-size='14' text-anchor='middle' x='200' y='100'%3EFoto tidak tersedia%3C/text%3E%3C/svg%3E";
-                }}
-            />
-            <div
-                style={{
-                    position: "absolute",
-                    bottom: "0.5rem",
-                    right: "0.5rem",
-                    background: "rgba(0,0,0,0.6)",
-                    color: "#fff",
-                    borderRadius: "0.4rem",
-                    padding: "0.2rem 0.5rem",
-                    fontSize: "0.72rem",
-                    display: "flex",
-                    alignItems: "center",
-                    gap: "0.25rem",
-                    backdropFilter: "blur(4px)",
-                }}
-            >
-                <i className="bi bi-zoom-in" />
+        />
+        <div className="att-photo-thumb-overlay">
+            <span className="att-photo-zoom-chip">
+                <i className="bi bi-camera-fill" aria-hidden="true" />
+                {caption}
+            </span>
+            <span className="att-photo-zoom-chip">
+                <i className="bi bi-zoom-in" aria-hidden="true" />
                 Perbesar
-            </div>
+            </span>
         </div>
-    </div>
+    </button>
 );
 
 export default AttendanceDetailModal;
-
-

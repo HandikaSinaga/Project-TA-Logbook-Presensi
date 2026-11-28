@@ -1,141 +1,139 @@
 import React, { useState, useEffect } from "react";
 import { Navbar, Nav, Container, Button } from "react-bootstrap";
-import logo from "../../../assets/images/logo.png";
-import logoWhite from "../../../assets/images/logo-w.png";
 import { useLocation, useNavigate } from "react-router-dom";
 import ThemeToggle from "../../ui/ThemeToggle";
+import logoWhite from "../../../assets/images/logo-w.png";
 
 const MainNav = () => {
     const location = useLocation();
     const navigate = useNavigate();
     const [scrolled, setScrolled] = useState(false);
-
-    const handleScroll = () => {
-        if (window.scrollY > 80) {
-            setScrolled(true);
-        } else {
-            setScrolled(false);
-        }
-    };
+    const [expanded, setExpanded] = useState(false);
 
     useEffect(() => {
-        window.addEventListener("scroll", handleScroll);
-        return () => {
-            window.removeEventListener("scroll", handleScroll);
-        };
+        const handleScroll = () => setScrolled(window.scrollY > 24);
+        window.addEventListener("scroll", handleScroll, { passive: true });
+        return () => window.removeEventListener("scroll", handleScroll);
     }, []);
 
-    const getNavbarMenu = () => {
-        if (location.pathname === "/") {
-            return "d-block w-100";
-        } else {
-            return "d-none";
-        }
-    };
-
     const scrollToSection = (sectionId) => {
+        setExpanded(false);
         const element = document.getElementById(sectionId);
         if (element) {
             element.scrollIntoView({ behavior: "smooth", block: "start" });
         }
     };
 
+    const isLanding = location.pathname === "/";
+
     return (
         <Navbar
-            collapseOnSelect
-            expand="md"
-            className={`position-fixed w-100 ${scrolled ? "bg-blue" : "bg-blur"}`}
-            style={{ zIndex: "99", top: "0" }}
+            expanded={expanded}
+            onToggle={setExpanded}
+            expand="lg"
+            fixed="top"
+            className={`public-navbar ${scrolled ? "is-scrolled" : ""}`}
         >
             <Container>
-                <Navbar.Brand href="/" className="text-white">
+                <Navbar.Brand
+                    href="/"
+                    className="d-flex align-items-center text-white text-decoration-none"
+                >
                     <img
+                        src={logoWhite}
                         alt="Logo"
-                        src={
-                            location.pathname === "/" || scrolled
-                                ? logoWhite
-                                : logo
-                        }
                         height="32"
-                        className="d-inline-block align-top"
-                    />{" "}
+                        style={{ objectFit: "contain" }}
+                    />
                 </Navbar.Brand>
-                
-                {/* Theme Toggle centered on desktop */}
-                <div className="mx-auto order-0 d-flex">
-                    <ThemeToggle />
+
+                <div className="d-flex align-items-center gap-2 order-lg-3">
+                    <ThemeToggle onHero />
+                    {isLanding && (
+                        <Button
+                            type="button"
+                            onClick={() => {
+                                setExpanded(false);
+                                navigate("/login");
+                            }}
+                            variant="light"
+                            className="d-none d-lg-inline-flex px-4"
+                        >
+                            Masuk
+                        </Button>
+                    )}
+                    {isLanding && (
+                        <Navbar.Toggle
+                            aria-controls="public-navbar-nav"
+                            aria-label="Buka menu navigasi"
+                        >
+                            <i className="bi bi-list fs-4" aria-hidden="true"></i>
+                        </Navbar.Toggle>
+                    )}
                 </div>
-                <div className={getNavbarMenu()}>
-                    <Navbar.Toggle
-                        aria-controls="responsive-navbar-nav"
-                        className="border-0"
+
+                {isLanding && (
+                    <Navbar.Collapse
+                        id="public-navbar-nav"
+                        className="order-lg-2"
                     >
-                        <span
-                            className="navbar-toggler-icon"
-                            style={{ filter: "invert(1)" }}
-                        ></span>
-                    </Navbar.Toggle>
-                    <Navbar.Collapse id="responsive-navbar-nav">
-                        <Nav className="w-100 w-lg-75 justify-content-center">
+                        <Nav className="mx-auto align-items-lg-center gap-1">
                             <Nav.Link
                                 href="#hero"
-                                className="text-white me-3"
                                 onClick={(e) => {
                                     e.preventDefault();
                                     scrollToSection("hero");
                                 }}
                             >
-                                Home.
+                                Beranda
                             </Nav.Link>
                             <Nav.Link
                                 href="#whatis"
-                                className="text-white me-3"
                                 onClick={(e) => {
                                     e.preventDefault();
                                     scrollToSection("whatis");
                                 }}
                             >
-                                What Is.
+                                Tentang
                             </Nav.Link>
                             <Nav.Link
                                 href="#feature"
-                                className="text-white me-3"
                                 onClick={(e) => {
                                     e.preventDefault();
                                     scrollToSection("feature");
                                 }}
                             >
-                                Feature.
+                                Fitur
                             </Nav.Link>
                             <Nav.Link
                                 href="#youget"
-                                className="text-white me-3"
                                 onClick={(e) => {
                                     e.preventDefault();
                                     scrollToSection("youget");
                                 }}
                             >
-                                Benefits.
+                                Keunggulan
                             </Nav.Link>
-                            <Nav.Link
-                                onClick={() => navigate("/login")}
-                                className="text-white me-3 d-block d-md-none"
-                            >
-                                Login
-                            </Nav.Link>
-                        </Nav>
-                        <Nav className="d-none d-lg-flex">
-                            <Button
-                                onClick={() => navigate("/login")}
-                                variant="outline-white"
-                                className="btn-nav mx-1 rounded-4 py-2 fs-6"
-                                size="lg"
-                            >
-                                Login
-                            </Button>
+                            <div className="d-lg-none mt-2 pt-2 border-top border-secondary">
+                                <Button
+                                    type="button"
+                                    variant="light"
+                                    className="w-100"
+                                    onClick={() => {
+                                        setExpanded(false);
+                                        navigate("/login");
+                                    }}
+                                >
+                                    <i
+                                        className="bi bi-box-arrow-in-right me-1"
+                                        aria-hidden="true"
+                                    ></i>
+                                    Masuk
+                                </Button>
+                            </div>
                         </Nav>
                     </Navbar.Collapse>
-                </div>
+                )}
             </Container>
         </Navbar>
     );

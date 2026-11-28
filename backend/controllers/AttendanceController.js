@@ -6,7 +6,11 @@ import {
     createUploadMiddleware,
     getPublicPath,
 } from "../utils/uploadHelper.js";
-import { getJakartaDate, getTodayJakarta } from "../utils/dateHelper.js";
+import {
+    getJakartaDate,
+    getTodayJakarta,
+    formatDateToString,
+} from "../utils/dateHelper.js";
 import {
     validateCheckInTime,
     validateCheckOutTime,
@@ -21,64 +25,224 @@ const __dirname = path.dirname(__filename);
 
 const { Attendance, User, Logbook, Division, Holiday, AppSetting } = models;
 
+const ATT_DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
+const normalizeAttDateStr = (val) => {
+    if (!val) return null;
+    const str = String(val).trim().slice(0, 10);
+    return ATT_DATE_RE.test(str) ? str : null;
+};
+
+const buildAttDateWhere = ({ date_from, date_to, date, month, year }) => {
+    const fromStr = normalizeAttDateStr(date_from);
+    const toStr = normalizeAttDateStr(date_to);
+    if (fromStr || toStr) {
+        const filter = {};
+        if (fromStr) filter[Op.gte] = fromStr;
+        if (toStr) filter[Op.lte] = toStr;
+        return filter;
+    }
+    const singleStr = normalizeAttDateStr(date);
+    if (singleStr) {
+        return singleStr;
+    }
+    if (month && year) {
+        const y = Number(year);
+        const m = Number(month);
+        if (y && m >= 1 && m <= 12) {
+            const mm = String(m).padStart(2, "0");
+            const lastDay = String(new Date(y, m, 0).getDate()).padStart(2, "0");
+            return { [Op.between]: [`${y}-${mm}-01`, `${y}-${mm}-${lastDay}`] };
+        }
+    }
+    return null;
+};
+
 class AttendanceController {
     // Get user's attendance records
     async getUserAttendance(req, res) {
         try {
             const userId = req.user.id;
-            const { month, year, date_from, date_to, page = 1, limit = 20 } = req.query;
+            const {
+                month,
+                year,
+                date_from,
+                date_to,
+                work_type,
+                status,
+                page = 1,
+                limit = 20,
+            } = req.query;
 
-            const pageNum = parseInt(page) || 1;
-            const limitNum = parseInt(limit) || 20;
+            const pageNum = Math.max(1, parseInt(page, 10) || 1);
+            const limitNum = Math.min(100, Math.max(1, parseInt(limit, 10) || 20));
             const offset = (pageNum - 1) * limitNum;
+            const todayStr = formatDateToString(getTodayJakarta());
 
-            const whereClause = { user_id: userId };
+            const baseWhere = { user_id: userId };
 
-            // Priority: date_from/date_to over month/year
+            // Priority: date_from/date_to over month/year (DATEONLY string-safe)
+            let backfillStart = null;
+            let backfillEnd = null;
             if (date_from || date_to) {
-                whereClause.date = {};
+                baseWhere.date = {};
                 if (date_from) {
-                    whereClause.date[Op.gte] = new Date(date_from);
+                    baseWhere.date[Op.gte] = date_from;
+                    backfillStart = new Date(`${date_from}T00:00:00`);
                 }
                 if (date_to) {
-                    const endDate = new Date(date_to);
-                    endDate.setHours(23, 59, 59, 999);
-                    whereClause.date[Op.lte] = endDate;
+                    baseWhere.date[Op.lte] = date_to;
+                    backfillEnd = new Date(`${date_to}T23:59:59`);
+                } else {
+                    backfillEnd = new Date();
                 }
             } else if (month && year) {
-                const startDate = new Date(year, month - 1, 1);
-                const endDate = new Date(year, month, 0, 23, 59, 59, 999);
-                whereClause.date = { [Op.between]: [startDate, endDate] };
+                const m = String(parseInt(month, 10)).padStart(2, "0");
+                const lastDay = new Date(year, month, 0).getDate();
+                const startStr = `${year}-${m}-01`;
+                const endStr = `${year}-${m}-${String(lastDay).padStart(2, "0")}`;
+                baseWhere.date = { [Op.between]: [startStr, endStr] };
+                backfillStart = new Date(year, month - 1, 1);
+                backfillEnd = new Date(year, month, 0, 23, 59, 59, 999);
             }
 
             // Backfill missing absences for the requested range (before querying)
-            if (whereClause.date) {
-                const start = whereClause.date[Op.between] ? whereClause.date[Op.between][0] : whereClause.date[Op.gte];
-                const end = whereClause.date[Op.between] ? whereClause.date[Op.between][1] : whereClause.date[Op.lte] || new Date();
-                await AttendanceService.ensureAttendanceRecords(userId, start, end);
+            if (backfillStart && !Number.isNaN(backfillStart.getTime())) {
+                await AttendanceService.ensureAttendanceRecords(
+                    userId,
+                    backfillStart,
+                    backfillEnd && !Number.isNaN(backfillEnd.getTime())
+                        ? backfillEnd
+                        : new Date(),
+                );
             }
 
-            const { count, rows: attendances } = await Attendance.findAndCountAll({
-                where: whereClause,
-                order: [["date", "DESC"]],
-                limit: limitNum,
-                offset: offset,
-                raw: true // Get raw data to easily modify it
-            });
+            // Load active holidays & all user rows in the date scope in parallel
+            // (Per-user attendance is naturally bounded to ~250 rows/year, so classifying
+            //  in memory guarantees 100% consistency between summary pills, holiday mapping,
+            //  no_checkout detection, and paginated rows!)
+            const holidayWhere = { is_active: true };
+            if (baseWhere.date) {
+                holidayWhere.date = baseWhere.date;
+            }
 
-            // Note: Holiday records are now properly generated and saved in the DB
-            // by AttendanceService and autoCheckoutScheduler, so we don't need to
-            // dynamically override them here anymore.
+            const [allRows, activeHolidays] = await Promise.all([
+                Attendance.findAll({
+                    where: baseWhere,
+                    order: [
+                        ["date", "DESC"],
+                        ["id", "DESC"],
+                    ],
+                    raw: true,
+                }),
+                Holiday.findAll({
+                    where: holidayWhere,
+                    attributes: ["date", "name"],
+                    raw: true,
+                }),
+            ]);
 
-            const totalPages = Math.ceil(count / limitNum);
+            const holidayMap = new Map(
+                activeHolidays.map((h) => [String(h.date).slice(0, 10), h.name]),
+            );
+
+            // Normalize every record with holiday mapping + mutually exclusive category
+            const classifyRow = (row) => {
+                const dateStr = String(row.date || "").slice(0, 10);
+                const holidayName = holidayMap.get(dateStr);
+
+                if (row.status === "absent" && holidayName) {
+                    return {
+                        ...row,
+                        date: dateStr,
+                        status: "holiday",
+                        notes: holidayName,
+                        effective_category: "holiday",
+                    };
+                }
+
+                const isNoCheckout =
+                    row.status !== "absent" &&
+                    Boolean(row.check_in_time) &&
+                    !row.check_out_time &&
+                    dateStr < todayStr;
+
+                let effectiveCategory = "present";
+                if (row.status === "absent") {
+                    effectiveCategory = "absent";
+                } else if (isNoCheckout) {
+                    effectiveCategory = "no_checkout";
+                } else if (row.status === "late") {
+                    effectiveCategory = "late";
+                } else {
+                    effectiveCategory = "present";
+                }
+
+                return {
+                    ...row,
+                    date: dateStr,
+                    is_no_checkout: isNoCheckout,
+                    effective_category: effectiveCategory,
+                };
+            };
+
+            const normalizedAll = allRows.map(classifyRow);
+
+            // Count onsite/offsite across full date scope (so dropdown counts stay accurate)
+            let onsiteCount = 0;
+            let offsiteCount = 0;
+            for (const r of normalizedAll) {
+                if (r.work_type === "onsite") onsiteCount += 1;
+                else if (r.work_type === "offsite") offsiteCount += 1;
+            }
+
+            // Apply work_type filter
+            const workTypeFiltered =
+                work_type && work_type !== "all"
+                    ? normalizedAll.filter((r) => r.work_type === work_type)
+                    : normalizedAll;
+
+            // Compute mutually exclusive summary matching clickable status pills
+            const summary = {
+                total: workTypeFiltered.length,
+                present: 0,
+                late: 0,
+                no_checkout: 0,
+                absent: 0,
+                holiday: 0,
+                onsite: onsiteCount,
+                offsite: offsiteCount,
+            };
+
+            for (const r of workTypeFiltered) {
+                if (r.effective_category === "present") summary.present += 1;
+                else if (r.effective_category === "late") summary.late += 1;
+                else if (r.effective_category === "no_checkout") summary.no_checkout += 1;
+                else if (r.effective_category === "absent") summary.absent += 1;
+                else if (r.effective_category === "holiday") summary.holiday += 1;
+            }
+
+            // Apply status filter (100% matching summary categories)
+            const finalFiltered =
+                status && status !== "all"
+                    ? workTypeFiltered.filter(
+                          (r) =>
+                              r.effective_category === status ||
+                              (status === "early" && r.status === "early"),
+                      )
+                    : workTypeFiltered;
+
+            const totalRecords = finalFiltered.length;
+            const totalPages = Math.ceil(totalRecords / limitNum);
+            const paginatedRows = finalFiltered.slice(offset, offset + limitNum);
 
             res.json({
                 success: true,
-                data: attendances,
+                data: paginatedRows,
+                summary,
                 pagination: {
                     page: pageNum,
                     limit: limitNum,
-                    total_records: count,
+                    total_records: totalRecords,
                     total_pages: totalPages,
                     has_next: pageNum < totalPages,
                     has_prev: pageNum > 1,
@@ -97,12 +261,12 @@ class AttendanceController {
     async getTodayAttendance(req, res) {
         try {
             const userId = req.user.id;
-            const today = getTodayJakarta();
+            const todayStr = formatDateToString(getTodayJakarta());
 
             const attendance = await Attendance.findOne({
                 where: {
                     user_id: userId,
-                    date: today,
+                    date: todayStr,
                 },
             });
 
@@ -193,13 +357,16 @@ class AttendanceController {
             // Get comprehensive workday status
             const status = await WorkCalendarService.getTodayWorkdayStatus();
 
-            // Get user-specific check-in eligibility
+            // Get user-specific check-in eligibility (including approved leave)
             const eligibility = await WorkCalendarService.canUserCheckIn(user);
+            const isOnLeave = eligibility.reason === "on_leave";
 
             res.json({
                 success: true,
                 data: {
                     ...status,
+                    isOnLeave,
+                    leave: eligibility.leave || null,
                     canCheckIn: eligibility.canCheckIn,
                     eligibilityReason: eligibility.reason,
                     eligibilityMessage: eligibility.message,
@@ -224,11 +391,11 @@ class AttendanceController {
             const userId = req.user.id;
             const user = req.user; // Full user object from auth middleware
             const { latitude, longitude, address, offsite_reason } = req.body;
-            const today = getTodayJakarta();
+            const todayStr = formatDateToString(getTodayJakarta());
             const now = getJakartaDate();
 
             // ========== VALIDATE WORKING DAY & HOLIDAY (Using WorkCalendarService) ==========
-            // Comprehensive validation: future date, before join date, holiday, weekend
+            // Comprehensive validation: future date, before join date, holiday, weekend, approved leave
             const workdayValidation =
                 await WorkCalendarService.canUserCheckIn(user);
 
@@ -239,7 +406,8 @@ class AttendanceController {
                     error: {
                         code: "WORKDAY_VALIDATION_FAILED",
                         reason: workdayValidation.reason,
-                        holiday: workdayValidation.holiday,
+                        holiday: workdayValidation.holiday || null,
+                        leave: workdayValidation.leave || null,
                     },
                 });
             }
@@ -257,11 +425,11 @@ class AttendanceController {
                 });
             }
 
-            // Check if already checked in
+            // Check if already checked in (DATEONLY string-safe)
             const existing = await Attendance.findOne({
                 where: {
                     user_id: userId,
-                    date: today,
+                    date: todayStr,
                 },
             });
 
@@ -336,7 +504,7 @@ class AttendanceController {
             const attendanceData = {
                 user_id: userId,
                 division_id: user.division_id,
-                date: today,
+                date: todayStr,
                 check_in_time: checkInTime,
                 check_in_latitude: latitude,
                 check_in_longitude: longitude,
@@ -404,12 +572,12 @@ class AttendanceController {
                 hasFile: !!req.file,
             });
 
-            const today = getTodayJakarta();
+            const todayStr = formatDateToString(getTodayJakarta());
 
             const attendance = await Attendance.findOne({
                 where: {
                     user_id: userId,
-                    date: today,
+                    date: todayStr,
                 },
             });
 
@@ -427,30 +595,14 @@ class AttendanceController {
                 });
             }
 
-            // Validate logbook - user must have logbook entry today before checkout
-            const todayStart = getTodayJakarta();
-            const todayEnd = getTodayJakarta();
-            todayEnd.setHours(23, 59, 59, 999);
-
-            console.log(
-                `[Checkout Validation] User: ${userId}, Date range: ${todayStart} to ${todayEnd}`,
-            );
-
+            // Validate logbook - user must have a real (non-system) logbook entry today before checkout
             const todayLogbook = await Logbook.findOne({
                 where: {
                     user_id: userId,
-                    date: {
-                        [Op.between]: [todayStart, todayEnd],
-                    },
+                    date: todayStr,
+                    status: { [Op.ne]: "not_filled" },
                 },
             });
-
-            console.log(
-                `[Checkout Validation] Logbook found: ${todayLogbook ? "YES" : "NO"}`,
-                todayLogbook
-                    ? `ID: ${todayLogbook.id}, Date: ${todayLogbook.date}`
-                    : "",
-            );
 
             if (!todayLogbook) {
                 return res.status(400).json({
@@ -661,29 +813,25 @@ class AttendanceController {
                 ];
             }
 
-            // Priority: date_from/date_to over month/year
-            if (date_from || date_to) {
-                whereClause.date = {};
-                if (date_from) {
-                    whereClause.date[Op.gte] = new Date(date_from);
-                }
-                if (date_to) {
-                    // Add end of day to include the entire end date
-                    const endDate = new Date(date_to);
-                    endDate.setHours(23, 59, 59, 999);
-                    whereClause.date[Op.lte] = endDate;
-                }
-            } else if (month && year) {
-                const startDate = new Date(year, month - 1, 1);
-                const endDate = new Date(year, month, 0, 23, 59, 59, 999);
-                whereClause.date = { [Op.between]: [startDate, endDate] };
+            // Priority: date_from/date_to over month/year (safe YYYY-MM-DD strings)
+            const dateWhere = buildAttDateWhere({ date_from, date_to, month, year });
+            if (dateWhere) {
+                whereClause.date = dateWhere;
             }
 
-            // For supervisors, we don't backfill everyone on every request (too heavy)
-            // But we might want to backfill if a specific search or filter is applied
-            // Or better yet, just return what's in the DB and rely on the end-of-day scheduler.
-            // However, to satisfy the user's request for visibility, let's at least backfill for today's active users if they are not present.
+            // Preload active holidays in range for accurate holiday vs absent stats & display
+            const holidayQuery = { is_active: true };
+            if (dateWhere) holidayQuery.date = dateWhere;
+            const activeHolidays = await Holiday.findAll({
+                where: holidayQuery,
+                attributes: ["date", "name"],
+                raw: true,
+            });
+            const holidayMap = new Map(activeHolidays.map((h) => [String(h.date).slice(0, 10), h.name]));
+            const holidayDates = [...holidayMap.keys()];
 
+            // Base where (for accurate aggregated stats across ALL pages)
+            const statsBaseWhere = { ...whereClause };
 
             // Filter by work type
             if (work_type && work_type !== "all") {
@@ -693,28 +841,18 @@ class AttendanceController {
             // Filter by status
             if (status && status !== "all") {
                 if (status === "holiday") {
-                    const holidayQuery = { is_active: true };
-                    if (whereClause.date) holidayQuery.date = whereClause.date;
-                    const holidays = await Holiday.findAll({ where: holidayQuery, raw: true });
-                    const holidayDates = holidays.map(h => h.date);
-                    
                     if (holidayDates.length > 0) {
                         whereClause.status = "absent";
-                        whereClause.date = whereClause.date 
+                        whereClause.date = whereClause.date
                             ? { [Op.and]: [whereClause.date, { [Op.in]: holidayDates }] }
                             : { [Op.in]: holidayDates };
                     } else {
                         whereClause.status = "impossible_status_no_holiday_found";
                     }
                 } else if (status === "absent") {
-                    const holidayQuery = { is_active: true };
-                    if (whereClause.date) holidayQuery.date = whereClause.date;
-                    const holidays = await Holiday.findAll({ where: holidayQuery, raw: true });
-                    const holidayDates = holidays.map(h => h.date);
-                    
                     whereClause.status = "absent";
                     if (holidayDates.length > 0) {
-                        whereClause.date = whereClause.date 
+                        whereClause.date = whereClause.date
                             ? { [Op.and]: [whereClause.date, { [Op.notIn]: holidayDates }] }
                             : { [Op.notIn]: holidayDates };
                     }
@@ -728,18 +866,34 @@ class AttendanceController {
                 whereClause.approval_status = approval_status;
             }
 
-            // Get total count for pagination
-            const totalRecords = await Attendance.count({
-                where: whereClause,
-                include: [
-                    {
-                        model: User,
-                        as: "user",
-                        where: userWhereClause,
-                        attributes: [],
-                    },
-                ],
-            });
+            const userIncludeCount = {
+                model: User,
+                as: "user",
+                where: userWhereClause,
+                attributes: [],
+            };
+
+            const absentNonHolidayWhere =
+                holidayDates.length > 0
+                    ? {
+                          ...statsBaseWhere,
+                          status: "absent",
+                          date: statsBaseWhere.date
+                              ? { [Op.and]: [statsBaseWhere.date, { [Op.notIn]: holidayDates }] }
+                              : { [Op.notIn]: holidayDates },
+                      }
+                    : { ...statsBaseWhere, status: "absent" };
+
+            const [totalRecords, statTotal, statPresent, statLate, statAbsent, statOnsite, statOffsite] =
+                await Promise.all([
+                    Attendance.count({ where: whereClause, include: [userIncludeCount] }),
+                    Attendance.count({ where: statsBaseWhere, include: [userIncludeCount] }),
+                    Attendance.count({ where: { ...statsBaseWhere, status: "present" }, include: [userIncludeCount] }),
+                    Attendance.count({ where: { ...statsBaseWhere, status: "late" }, include: [userIncludeCount] }),
+                    Attendance.count({ where: absentNonHolidayWhere, include: [userIncludeCount] }),
+                    Attendance.count({ where: { ...statsBaseWhere, work_type: "onsite", check_in_time: { [Op.ne]: null } }, include: [userIncludeCount] }),
+                    Attendance.count({ where: { ...statsBaseWhere, work_type: "offsite", check_in_time: { [Op.ne]: null } }, include: [userIncludeCount] }),
+                ]);
 
             // Get paginated data
             const attendancesRaw = await Attendance.findAll({
@@ -788,16 +942,29 @@ class AttendanceController {
                 offset: offset,
             });
 
-            const attendances = attendancesRaw.map(a => a.toJSON());
-
-            // Note: Holiday records are now properly generated and saved in the DB
-            // by AttendanceService and autoCheckoutScheduler.
+            const attendances = attendancesRaw.map((a) => {
+                const json = a.toJSON();
+                const dKey = String(json.date || "").slice(0, 10);
+                if (json.status === "absent" && holidayMap.has(dKey)) {
+                    json.status = "holiday";
+                    json.holiday_name = holidayMap.get(dKey);
+                }
+                return json;
+            });
 
             const totalPages = Math.ceil(totalRecords / limitNum);
 
             res.json({
                 success: true,
                 data: attendances,
+                stats: {
+                    total: statTotal,
+                    present: statPresent,
+                    late: statLate,
+                    absent: statAbsent,
+                    onsite: statOnsite,
+                    offsite: statOffsite,
+                },
                 pagination: {
                     page: pageNum,
                     limit: limitNum,
@@ -827,7 +994,7 @@ class AttendanceController {
             const supervisorId = req.user.id;
 
             const supervisor = await User.findByPk(supervisorId);
-            const today = getTodayJakarta();
+            const today = formatDateToString(getTodayJakarta());
 
             // 1. Get all active members in division
             const members = await User.findAll({
@@ -942,61 +1109,47 @@ class AttendanceController {
                 ];
             }
 
-            // Priority: date_from/date_to > date > month/year
-            if (date_from || date_to) {
-                whereClause.date = {};
-                if (date_from) {
-                    whereClause.date[Op.gte] = new Date(date_from);
-                }
-                if (date_to) {
-                    const endDate = new Date(date_to);
-                    endDate.setHours(23, 59, 59, 999);
-                    whereClause.date[Op.lte] = endDate;
-                }
-            } else if (date) {
-                // Filter by specific date
-                const targetDate = new Date(date);
-                targetDate.setHours(0, 0, 0, 0);
-                const endTargetDate = new Date(date);
-                endTargetDate.setHours(23, 59, 59, 999);
-                whereClause.date = {
-                    [Op.between]: [targetDate, endTargetDate],
-                };
-            } else if (month && year) {
-                // Filter by month & year
-                const startDate = new Date(year, month - 1, 1);
-                const endDate = new Date(year, month, 0, 23, 59, 59, 999);
-                whereClause.date = { [Op.between]: [startDate, endDate] };
+            // Priority: date_from/date_to > date > month/year (safe YYYY-MM-DD strings)
+            const dateWhere = buildAttDateWhere({ date_from, date_to, date, month, year });
+            if (dateWhere) {
+                whereClause.date = dateWhere;
             }
 
             if (user_id) {
                 whereClause.user_id = user_id;
             }
 
+            // Filter by division if provided
+            if (division_id) {
+                userWhereClause.division_id = division_id;
+            }
+
+            const holidayQuery = { is_active: true };
+            if (dateWhere) holidayQuery.date = dateWhere;
+            const activeHolidays = await Holiday.findAll({
+                where: holidayQuery,
+                attributes: ["date", "name"],
+                raw: true,
+            });
+            const holidayMap = new Map(activeHolidays.map((h) => [String(h.date).slice(0, 10), h.name]));
+            const holidayDates = [...holidayMap.keys()];
+
+            const statsBaseWhere = { ...whereClause };
+
             if (status && status !== "all") {
                 if (status === "holiday") {
-                    const holidayQuery = { is_active: true };
-                    if (whereClause.date) holidayQuery.date = whereClause.date;
-                    const holidays = await Holiday.findAll({ where: holidayQuery, raw: true });
-                    const holidayDates = holidays.map(h => h.date);
-                    
                     if (holidayDates.length > 0) {
                         whereClause.status = "absent";
-                        whereClause.date = whereClause.date 
+                        whereClause.date = whereClause.date
                             ? { [Op.and]: [whereClause.date, { [Op.in]: holidayDates }] }
                             : { [Op.in]: holidayDates };
                     } else {
                         whereClause.status = "impossible_status_no_holiday_found";
                     }
                 } else if (status === "absent") {
-                    const holidayQuery = { is_active: true };
-                    if (whereClause.date) holidayQuery.date = whereClause.date;
-                    const holidays = await Holiday.findAll({ where: holidayQuery, raw: true });
-                    const holidayDates = holidays.map(h => h.date);
-                    
                     whereClause.status = "absent";
                     if (holidayDates.length > 0) {
-                        whereClause.date = whereClause.date 
+                        whereClause.date = whereClause.date
                             ? { [Op.and]: [whereClause.date, { [Op.notIn]: holidayDates }] }
                             : { [Op.notIn]: holidayDates };
                     }
@@ -1009,19 +1162,20 @@ class AttendanceController {
                 whereClause.work_type = work_type;
             }
 
-            // Filter by division if provided
-            if (division_id) {
-                userWhereClause.division_id = division_id;
-            }
+            const hasUserFilter = Object.keys(userWhereClause).length > 0;
+            const userIncludeCount = {
+                model: User,
+                as: "user",
+                where: hasUserFilter ? userWhereClause : undefined,
+                required: hasUserFilter,
+                attributes: [],
+            };
 
             const includeClause = [
                 {
                     model: User,
                     as: "user",
-                    where:
-                        Object.keys(userWhereClause).length > 0
-                            ? userWhereClause
-                            : undefined,
+                    where: hasUserFilter ? userWhereClause : undefined,
                     attributes: [
                         "id",
                         "name",
@@ -1043,11 +1197,27 @@ class AttendanceController {
                 },
             ];
 
-            // Get total count for pagination
-            const totalRecords = await Attendance.count({
-                where: whereClause,
-                include: includeClause,
-            });
+            const absentNonHolidayWhere =
+                holidayDates.length > 0
+                    ? {
+                          ...statsBaseWhere,
+                          status: "absent",
+                          date: statsBaseWhere.date
+                              ? { [Op.and]: [statsBaseWhere.date, { [Op.notIn]: holidayDates }] }
+                              : { [Op.notIn]: holidayDates },
+                      }
+                    : { ...statsBaseWhere, status: "absent" };
+
+            const [totalRecords, statTotal, statPresent, statLate, statAbsent, statOnsite, statOffsite] =
+                await Promise.all([
+                    Attendance.count({ where: whereClause, include: [userIncludeCount] }),
+                    Attendance.count({ where: statsBaseWhere, include: [userIncludeCount] }),
+                    Attendance.count({ where: { ...statsBaseWhere, status: "present" }, include: [userIncludeCount] }),
+                    Attendance.count({ where: { ...statsBaseWhere, status: "late" }, include: [userIncludeCount] }),
+                    Attendance.count({ where: absentNonHolidayWhere, include: [userIncludeCount] }),
+                    Attendance.count({ where: { ...statsBaseWhere, work_type: "onsite", check_in_time: { [Op.ne]: null } }, include: [userIncludeCount] }),
+                    Attendance.count({ where: { ...statsBaseWhere, work_type: "offsite", check_in_time: { [Op.ne]: null } }, include: [userIncludeCount] }),
+                ]);
 
             // Get paginated data
             const attendancesRaw = await Attendance.findAll({
@@ -1061,16 +1231,29 @@ class AttendanceController {
                 offset: offset,
             });
 
-            const attendances = attendancesRaw.map(a => a.toJSON());
-
-            // Note: Holiday records are now properly generated and saved in the DB
-            // by AttendanceService and autoCheckoutScheduler.
+            const attendances = attendancesRaw.map((a) => {
+                const json = a.toJSON();
+                const dKey = String(json.date || "").slice(0, 10);
+                if (json.status === "absent" && holidayMap.has(dKey)) {
+                    json.status = "holiday";
+                    json.holiday_name = holidayMap.get(dKey);
+                }
+                return json;
+            });
 
             const totalPages = Math.ceil(totalRecords / limitNum);
 
             res.json({
                 success: true,
                 data: attendances,
+                stats: {
+                    total: statTotal,
+                    present: statPresent,
+                    late: statLate,
+                    absent: statAbsent,
+                    onsite: statOnsite,
+                    offsite: statOffsite,
+                },
                 pagination: {
                     page: pageNum,
                     limit: limitNum,
@@ -1092,7 +1275,7 @@ class AttendanceController {
     // Get today all attendance (Admin)
     async getTodayAllAttendance(req, res) {
         try {
-            const today = getTodayJakarta();
+            const today = formatDateToString(getTodayJakarta());
 
             const attendances = await Attendance.findAll({
                 where: { date: today },
@@ -1141,10 +1324,9 @@ class AttendanceController {
             const { start_date, end_date, division_id, periode, sumber_magang } = req.query;
 
             const whereClause = {};
-            if (start_date && end_date) {
-                whereClause.date = {
-                    [Op.between]: [new Date(start_date), new Date(end_date)],
-                };
+            const dateWhere = buildAttDateWhere({ date_from: start_date, date_to: end_date });
+            if (dateWhere) {
+                whereClause.date = dateWhere;
             }
 
             const include = [

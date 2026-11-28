@@ -15,12 +15,17 @@ import LeaveController from "../controllers/LeaveController.js";
 import ProfileController from "../controllers/ProfileController.js";
 import HolidayController from "../controllers/HolidayController.js";
 import CalendarController from "../controllers/CalendarController.js";
+import BackupController from "../controllers/BackupController.js";
 import { uploadAvatar } from "../config/uploadConfig.js";
 
 const router = express.Router();
 
 // Configure multer for Excel file uploads (in-memory)
 const upload = multer({ storage: multer.memoryStorage() });
+const uploadSqlBackup = multer({
+    storage: multer.memoryStorage(),
+    limits: { fileSize: 50 * 1024 * 1024 }, // 50 MB max SQL/GZIP restore upload
+});
 
 // Apply auth middleware and admin role check
 router.use(authMiddleware);
@@ -192,5 +197,28 @@ router.patch("/holidays/:id/toggle", HolidayController.toggleHolidayStatus);
 // Work Calendar (Admin role)
 router.get("/calendar", CalendarController.getAdminCalendar);
 router.get("/calendar/date/:date", CalendarController.getAdminDateDetail);
+
+// Database Backup & Recovery Center (Admin role)
+router.get("/backups/overview", BackupController.getOverview);
+router.get("/backups/audit-logs", BackupController.getAuditLogs);
+router.get("/backups", BackupController.listBackups);
+router.post("/backups", BackupController.createBackup);
+router.put("/backups/schedule", BackupController.updateSchedule);
+router.post("/backups/run-scheduled-now", BackupController.runScheduledNow);
+router.post(
+    "/backups/upload",
+    uploadSqlBackup.single("file"),
+    BackupController.uploadBackup,
+);
+router.post(
+    "/backups/restore-upload",
+    uploadSqlBackup.single("file"),
+    BackupController.restoreUploadedBackup,
+);
+router.get("/backups/:filename/download", BackupController.downloadBackup);
+router.patch("/backups/:filename/rename", BackupController.renameBackup);
+router.post("/backups/:filename/verify", BackupController.verifyBackup);
+router.post("/backups/:filename/restore", BackupController.restoreBackup);
+router.delete("/backups/:filename", BackupController.deleteBackup);
 
 export default router;

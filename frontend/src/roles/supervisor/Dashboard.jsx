@@ -1,9 +1,11 @@
-import { useState, useEffect } from "react";
-import { Table, Row, Col, Spinner } from "react-bootstrap";
+import { useState, useEffect, useCallback } from "react";
+import { Table, Row, Col, Spinner, Form } from "react-bootstrap";
 import { NavLink } from "react-router-dom";
 import axiosInstance from "../../utils/axiosInstance";
 import toast from "react-hot-toast";
 import { getStorageUser } from "../../utils/storageHelper";
+import MonthlyAttendanceChart from "../../components/dashboard/MonthlyAttendanceChart";
+import RecentAttendanceTable from "../../components/dashboard/RecentAttendanceTable";
 
 function validName(text) {
     if (!text) return "Supervisor";
@@ -12,391 +14,376 @@ function validName(text) {
 }
 
 const SupervisorDashboard = () => {
+    const currentYear = new Date().getFullYear();
+    const [selectedYear, setSelectedYear] = useState(currentYear);
     const [loading, setLoading] = useState(true);
-    const [stats, setStats] = useState({
-        team_members: 0,
-        present_today: 0,
-        pending_approvals: 0,
-        active_tasks: 0,
+    const [error, setError] = useState(null);
+    const [dashboard, setDashboard] = useState({
+        division_name: "Divisi",
+        stats: {
+            team_members: 0,
+            present_today: 0,
+            pending_approvals: 0,
+            active_tasks: 0,
+        },
+        pending_approvals: [],
+        year: currentYear,
+        available_years: [currentYear],
+        attendance_summary: {
+            total: 0,
+            present: 0,
+            late: 0,
+            absent: 0,
+            no_checkout: 0,
+            present_pct: 0,
+            late_pct: 0,
+            absent_pct: 0,
+            no_checkout_pct: 0,
+        },
+        monthly_attendance: [],
+        top_on_time: [],
+        recent_attendances: [],
     });
-    const [recentActivities, setRecentActivities] = useState([]);
 
-    let userData = { name: "Supervisor" };
-    const storedUser = getStorageUser();
-    if (storedUser) {
-        userData = storedUser;
-    }
+    const userData = getStorageUser() || { name: "Supervisor" };
 
-    useEffect(() => {
-        fetchDashboardData();
-    }, []);
-
-    const fetchDashboardData = async () => {
+    const fetchDashboardData = useCallback(async (yearToLoad) => {
         try {
             setLoading(true);
-            const response = await axiosInstance.get("/supervisor/dashboard");
-            const data = response.data.data || response.data;
-
-            if (data && data.stats) {
-                setStats(data.stats);
-            } else {
-                setStats({
-                    team_members: 0,
-                    present_today: 0,
-                    pending_approvals: 0,
-                    active_tasks: 0,
-                });
-            }
-            setRecentActivities(data.pending_approvals || []);
-        } catch (error) {
-            console.error("Error fetching dashboard:", error);
+            setError(null);
+            const response = await axiosInstance.get("/supervisor/dashboard", {
+                params: { year: yearToLoad },
+            });
+            const data = response.data?.data || response.data || {};
+            setDashboard((prev) => ({
+                ...prev,
+                ...data,
+                stats: { ...prev.stats, ...(data.stats || {}) },
+                attendance_summary: {
+                    ...prev.attendance_summary,
+                    ...(data.attendance_summary || {}),
+                },
+                monthly_attendance: data.monthly_attendance || [],
+                top_on_time: data.top_on_time || [],
+                recent_attendances: data.recent_attendances || [],
+                pending_approvals: data.pending_approvals || [],
+                available_years:
+                    data.available_years?.length > 0
+                        ? data.available_years
+                        : [yearToLoad],
+                year: data.year || yearToLoad,
+            }));
+        } catch (err) {
+            console.error("Error fetching dashboard:", err);
+            setError("Gagal memuat data dashboard tim.");
             toast.error(
-                error.response?.data?.message || "Gagal memuat dashboard",
+                err.response?.data?.message || "Gagal memuat dashboard",
             );
         } finally {
             setLoading(false);
         }
-    };
+    }, []);
+
+    useEffect(() => {
+        fetchDashboardData(selectedYear);
+    }, [selectedYear, fetchDashboardData]);
 
     if (loading) {
         return (
             <div className="admin-dashboard supervisor-dashboard">
                 <div
-                    className="d-flex justify-content-center align-items-center"
-                    style={{ minHeight: "400px" }}
+                    className="d-flex flex-column justify-content-center align-items-center gap-2"
+                    style={{ minHeight: "360px" }}
                 >
-                    <Spinner
-                        animation="grow"
-                        variant="primary"
-                        className="me-2"
-                    />
-                    <Spinner
-                        animation="grow"
-                        variant="secondary"
-                        className="me-2"
-                    />
-                    <Spinner animation="grow" variant="success" />
+                    <Spinner animation="border" variant="primary" role="status" />
+                    <span className="text-secondary small">
+                        Memuat ringkasan tim...
+                    </span>
                 </div>
             </div>
         );
     }
 
+    if (error) {
+        return (
+            <div className="admin-dashboard supervisor-dashboard">
+                <div
+                    className="alert alert-danger d-flex flex-wrap align-items-center justify-content-between gap-2"
+                    role="alert"
+                >
+                    <div className="d-flex align-items-center gap-2">
+                        <i
+                            className="bi bi-exclamation-triangle-fill"
+                            aria-hidden="true"
+                        ></i>
+                        <span>{error}</span>
+                    </div>
+                    <button
+                        type="button"
+                        className="btn btn-sm btn-outline-danger"
+                        onClick={() => fetchDashboardData(selectedYear)}
+                    >
+                        <i
+                            className="bi bi-arrow-clockwise"
+                            aria-hidden="true"
+                        ></i>
+                        Coba Lagi
+                    </button>
+                </div>
+            </div>
+        );
+    }
+
+    const { stats, attendance_summary: summary } = dashboard;
+
     return (
         <div className="admin-dashboard supervisor-dashboard">
-            {/* Header */}
-            <div className="mb-4">
-                <h2 className="page-title mb-1">
-                    Hi, {validName(userData.name)}!
-                </h2>
-                <p className="page-desc text-muted">
-                    Monitor and manage your team effectively
-                </p>
+            {/* Breadcrumb & Header */}
+            <div className="d-flex flex-column flex-md-row justify-content-between align-items-md-center gap-2 gap-md-3 mb-3 mb-md-4">
+                <div>
+                    <nav aria-label="breadcrumb" className="mb-1">
+                        <span className="small text-primary fw-medium">
+                            Home <span className="mx-1">&raquo;</span> Dashboard
+                        </span>
+                    </nav>
+                    <h1 className="page-title mb-1">
+                        Halo, {validName(userData.name)}
+                    </h1>
+                    <p className="page-desc mb-0">
+                        Monitoring presensi, izin, dan logbook tim{" "}
+                        <strong>{dashboard.division_name}</strong>
+                    </p>
+                </div>
+                <div className="dashboard-header-actions">
+                    <Form.Select
+                        size="sm"
+                        aria-label="Filter tahun dashboard tim"
+                        value={selectedYear}
+                        onChange={(e) =>
+                            setSelectedYear(Number(e.target.value))
+                        }
+                        style={{ width: "auto", minWidth: "100px" }}
+                    >
+                        {dashboard.available_years.map((y) => (
+                            <option key={y} value={y}>
+                                Tahun {y}
+                            </option>
+                        ))}
+                    </Form.Select>
+                    <NavLink
+                        to="/supervisor/leaves"
+                        className="btn btn-sm btn-primary btn-compact-mobile text-nowrap"
+                    >
+                        <i
+                            className="bi bi-check2-square"
+                            aria-hidden="true"
+                        ></i>
+                        Approval ({stats.pending_approvals || 0})
+                    </NavLink>
+                </div>
             </div>
 
-            {/* Stats Cards */}
-            <Row className="g-3 mb-4">
-                <Col md={6} lg={3}>
-                    <div className="mini-cards h-100">
-                        <div className="d-flex justify-content-between align-items-start mb-3">
+            {/* Row 1: 4 Vivid Solid Interactive KPI Cards */}
+            <Row className="g-2 g-md-3 mb-3 mb-md-4">
+                <Col xs={6} xl={3}>
+                    <NavLink
+                        to="/supervisor/manage-division"
+                        className="kpi-card kpi-blue h-100"
+                    >
+                        <div className="kpi-card-body">
                             <div>
-                                <p className="text-white mb-1 small opacity-75">
-                                    Team Members
+                                <h2 className="kpi-card-value">
+                                    {summary.present}/{summary.total}
+                                </h2>
+                                <p className="kpi-card-label">
+                                    Presensi Tepat Waktu {summary.present_pct}%
                                 </p>
-                                <h3 className="mb-0 fw-bold text-white">
-                                    {stats.team_members || 0}
-                                </h3>
+                                <div className="kpi-card-meta">
+                                    Anggota tim: {stats.team_members || 0} ·
+                                    Hadir hari ini: {stats.present_today || 0}
+                                </div>
                             </div>
-                            <div className="rounded-circle bg-white bg-opacity-25 p-3">
-                                <i className="bi bi-people fs-4 text-primary"></i>
-                            </div>
+                            <span className="kpi-card-icon" aria-hidden="true">
+                                <i className="bi bi-people-fill"></i>
+                            </span>
                         </div>
-                        <NavLink
-                            to="/supervisor/manage-division"
-                            className="text-decoration-none text-white small d-block"
-                        >
-                            <i className="bi bi-arrow-right me-1"></i>Manage
-                            Team
-                        </NavLink>
-                    </div>
-                </Col>
-                <Col md={6} lg={3}>
-                    <div className="mini-cards h-100">
-                        <div className="d-flex justify-content-between align-items-start mb-3">
-                            <div>
-                                <p className="text-white mb-1 small opacity-75">
-                                    Present Today
-                                </p>
-                                <h3 className="mb-0 fw-bold text-white">
-                                    {stats.present_today || 0}
-                                </h3>
-                            </div>
-                            <div className="rounded-circle bg-white bg-opacity-25 p-3">
-                                <i className="bi bi-calendar-check fs-4 text-success"></i>
-                            </div>
+                        <div className="kpi-card-footer">
+                            <span>Kelola Tim</span>
+                            <span>{dashboard.year}</span>
                         </div>
-                        <NavLink
-                            to="/supervisor/attendance"
-                            className="text-decoration-none text-white small d-block"
-                        >
-                            <i className="bi bi-arrow-right me-1"></i>View
-                            Attendance
-                        </NavLink>
-                    </div>
+                    </NavLink>
                 </Col>
-                <Col md={6} lg={3}>
-                    <div className="mini-cards h-100">
-                        <div className="d-flex justify-content-between align-items-start mb-3">
+
+                <Col xs={6} xl={3}>
+                    <NavLink
+                        to="/supervisor/attendance"
+                        className="kpi-card kpi-green h-100"
+                    >
+                        <div className="kpi-card-body">
                             <div>
-                                <p className="text-white mb-1 small opacity-75">
-                                    Pending Approvals
+                                <h2 className="kpi-card-value">
+                                    {summary.late}/{summary.total}
+                                </h2>
+                                <p className="kpi-card-label">
+                                    Terlambat Masuk {summary.late_pct}%
                                 </p>
-                                <h3 className="mb-0 fw-bold text-white">
+                                <div className="kpi-card-meta">
+                                    Hadir hari ini: {stats.present_today || 0}{" "}
+                                    orang
+                                </div>
+                            </div>
+                            <span className="kpi-card-icon" aria-hidden="true">
+                                <i className="bi bi-calendar-check-fill"></i>
+                            </span>
+                        </div>
+                        <div className="kpi-card-footer">
+                            <span>Lihat Presensi Tim</span>
+                            <span>{dashboard.year}</span>
+                        </div>
+                    </NavLink>
+                </Col>
+
+                <Col xs={6} xl={3}>
+                    <NavLink
+                        to="/supervisor/leaves"
+                        className="kpi-card kpi-orange h-100"
+                    >
+                        <div className="kpi-card-body">
+                            <div>
+                                <h2 className="kpi-card-value">
+                                    {summary.no_checkout}/{summary.total}
+                                </h2>
+                                <p className="kpi-card-label">
+                                    Tidak Checkout {summary.no_checkout_pct}%
+                                </p>
+                                <div className="kpi-card-meta">
+                                    Izin menunggu:{" "}
                                     {stats.pending_approvals || 0}
-                                </h3>
+                                </div>
                             </div>
-                            <div className="rounded-circle bg-white bg-opacity-25 p-3">
-                                <i className="bi bi-exclamation-circle fs-4 text-warning"></i>
-                            </div>
+                            <span className="kpi-card-icon" aria-hidden="true">
+                                <i className="bi bi-box-arrow-right"></i>
+                            </span>
                         </div>
-                        <NavLink
-                            to="/supervisor/leaves"
-                            className="text-decoration-none text-white small d-block"
-                        >
-                            <i className="bi bi-arrow-right me-1"></i>Review
-                            Requests
-                        </NavLink>
-                    </div>
+                        <div className="kpi-card-footer">
+                            <span>Tinjau Pengajuan Izin</span>
+                            <span>{dashboard.year}</span>
+                        </div>
+                    </NavLink>
                 </Col>
-                <Col md={6} lg={3}>
-                    <div className="mini-cards h-100">
-                        <div className="d-flex justify-content-between align-items-start mb-3">
+
+                <Col xs={6} xl={3}>
+                    <NavLink
+                        to="/supervisor/logbooks"
+                        className="kpi-card kpi-rose h-100"
+                    >
+                        <div className="kpi-card-body">
                             <div>
-                                <p className="text-white mb-1 small opacity-75">
-                                    Active Tasks
+                                <h2 className="kpi-card-value">
+                                    {summary.absent}/{summary.total}
+                                </h2>
+                                <p className="kpi-card-label">
+                                    Tidak Absen {summary.absent_pct}%
                                 </p>
-                                <h3 className="mb-0 fw-bold text-white">
-                                    {stats.active_tasks || 0}
-                                </h3>
+                                <div className="kpi-card-meta">
+                                    Logbook pending: {stats.active_tasks || 0}
+                                </div>
                             </div>
-                            <div className="rounded-circle bg-white bg-opacity-25 p-3">
-                                <i className="bi bi-list-check fs-4 text-info"></i>
-                            </div>
+                            <span className="kpi-card-icon" aria-hidden="true">
+                                <i className="bi bi-person-x-fill"></i>
+                            </span>
                         </div>
-                        <NavLink
-                            to="/supervisor/logbooks"
-                            className="text-decoration-none text-white small d-block"
-                        >
-                            <i className="bi bi-arrow-right me-1"></i>View
-                            Logbooks
-                        </NavLink>
-                    </div>
+                        <div className="kpi-card-footer">
+                            <span>Tinjau Logbook Tim</span>
+                            <span>{dashboard.year}</span>
+                        </div>
+                    </NavLink>
                 </Col>
             </Row>
 
-            {/* Quick Actions */}
-            <Row className="g-3 mb-4">
-                <Col md={12}>
-                    <div className="cards">
-                        <div className="cards-body">
-                            <h5 className="mb-3">
-                                <i className="bi bi-lightning-charge me-2"></i>
-                                Quick Actions
-                            </h5>
-                            <Row className="g-2">
-                                <Col xs={6} md={3}>
-                                    <NavLink
-                                        to="/supervisor/attendance"
-                                        className="btn btn-outline-primary w-100"
-                                    >
-                                        <i className="bi bi-calendar-check me-2"></i>
-                                        Attendance
-                                    </NavLink>
-                                </Col>
-                                <Col xs={6} md={3}>
-                                    <NavLink
-                                        to="/supervisor/logbooks"
-                                        className="btn btn-outline-success w-100"
-                                    >
-                                        <i className="bi bi-journal-text me-2"></i>
-                                        Logbooks
-                                    </NavLink>
-                                </Col>
-                                <Col xs={6} md={3}>
-                                    <NavLink
-                                        to="/supervisor/leaves"
-                                        className="btn btn-outline-warning w-100"
-                                    >
-                                        <i className="bi bi-calendar-x me-2"></i>
-                                        Leave Requests
-                                    </NavLink>
-                                </Col>
-                                <Col xs={6} md={3}>
-                                    <NavLink
-                                        to="/supervisor/division"
-                                        className="btn btn-outline-info w-100"
-                                    >
-                                        <i className="bi bi-people me-2"></i>
-                                        Division Info
-                                    </NavLink>
-                                </Col>
-                            </Row>
-                        </div>
-                    </div>
-                </Col>
-            </Row>
+            {/* Row 2: Full-Width Presensi Perbulan Chart (Tanpa Presensi Pertahun) */}
+            <div className="mb-3 mb-md-4">
+                <MonthlyAttendanceChart
+                    data={dashboard.monthly_attendance}
+                    year={dashboard.year}
+                    title="Presensi Perbulan Tim"
+                    subtitle={`Rekap kehadiran bulanan divisi ${dashboard.division_name}`}
+                />
+            </div>
 
-            {/* Team Overview */}
-            <Row className="g-3">
-                <Col md={12}>
-                    <div className="cards">
-                        <div className="cards-title d-flex justify-content-between align-items-center">
-                            <h4>
-                                <i className="bi bi-list-check me-2"></i>
-                                Team Overview
-                            </h4>
-                            <NavLink
-                                to="/supervisor/attendance"
-                                className="text-blue text-decoration-none"
-                            >
-                                View All <i className="bi bi-arrow-right"></i>
-                            </NavLink>
+            {/* Row 3: Left (Presensi Tepat Waktu Tim) & Right (Presensi Terbaru Tim) */}
+            <Row className="g-3 g-md-4">
+                <Col lg={5} xl={4}>
+                    <div className="cards h-100">
+                        <div className="cards-title">
+                            <h3 className="h6 fw-bold mb-0">
+                                Presensi Tepat Waktu
+                            </h3>
                         </div>
-                        <div className="cards-body">
+                        <div className="cards-body d-flex flex-column justify-content-between">
                             <div className="table-responsive">
-                                <Table hover className="mb-0">
-                                    <thead className="table-light">
+                                <Table hover className="mb-0 align-middle">
+                                    <thead>
                                         <tr>
-                                            <th width="5%">#</th>
-                                            <th>Module</th>
-                                            <th
-                                                width="15%"
-                                                className="text-center"
-                                            >
-                                                Count
-                                            </th>
-                                            <th
-                                                width="15%"
-                                                className="text-center"
-                                            >
-                                                Status
-                                            </th>
-                                            <th
-                                                width="15%"
-                                                className="text-center"
-                                            >
-                                                Action
+                                            <th style={{ width: "44px" }}>No</th>
+                                            <th>Nama</th>
+                                            <th className="text-end">
+                                                Tepat Waktu
                                             </th>
                                         </tr>
                                     </thead>
                                     <tbody>
-                                        <tr>
-                                            <td>1</td>
-                                            <td>
-                                                <i className="bi bi-people me-2 text-primary"></i>
-                                                <strong>Team Members</strong>
-                                            </td>
-                                            <td className="text-center">
-                                                <span className="badge bg-primary">
-                                                    {stats.team_members || 0}
-                                                </span>
-                                            </td>
-                                            <td className="text-center">
-                                                <span className="badge bg-success">
-                                                    Active
-                                                </span>
-                                            </td>
-                                            <td className="text-center">
-                                                <NavLink
-                                                    to="/supervisor/manage-division"
-                                                    className="btn btn-sm btn-outline-primary"
+                                        {dashboard.top_on_time.length === 0 ? (
+                                            <tr>
+                                                <td
+                                                    colSpan={3}
+                                                    className="text-center text-muted py-3"
                                                 >
-                                                    <i className="bi bi-box-arrow-up-right"></i>
-                                                </NavLink>
-                                            </td>
-                                        </tr>
-                                        <tr>
-                                            <td>2</td>
-                                            <td>
-                                                <i className="bi bi-calendar-check me-2 text-success"></i>
-                                                <strong>Present Today</strong>
-                                            </td>
-                                            <td className="text-center">
-                                                <span className="badge bg-success">
-                                                    {stats.present_today || 0}
-                                                </span>
-                                            </td>
-                                            <td className="text-center">
-                                                <span className="badge bg-info">
-                                                    Updated
-                                                </span>
-                                            </td>
-                                            <td className="text-center">
-                                                <NavLink
-                                                    to="/supervisor/attendance"
-                                                    className="btn btn-sm btn-outline-success"
-                                                >
-                                                    <i className="bi bi-box-arrow-up-right"></i>
-                                                </NavLink>
-                                            </td>
-                                        </tr>
-                                        <tr>
-                                            <td>3</td>
-                                            <td>
-                                                <i className="bi bi-exclamation-circle me-2 text-warning"></i>
-                                                <strong>
-                                                    Pending Approvals
-                                                </strong>
-                                            </td>
-                                            <td className="text-center">
-                                                <span className="badge bg-warning text-dark">
-                                                    {stats.pending_approvals ||
-                                                        0}
-                                                </span>
-                                            </td>
-                                            <td className="text-center">
-                                                <span className="badge bg-warning text-dark">
-                                                    Pending
-                                                </span>
-                                            </td>
-                                            <td className="text-center">
-                                                <NavLink
-                                                    to="/supervisor/leaves"
-                                                    className="btn btn-sm btn-outline-warning"
-                                                >
-                                                    <i className="bi bi-box-arrow-up-right"></i>
-                                                </NavLink>
-                                            </td>
-                                        </tr>
-                                        <tr>
-                                            <td>4</td>
-                                            <td>
-                                                <i className="bi bi-list-check me-2 text-info"></i>
-                                                <strong>Active Tasks</strong>
-                                            </td>
-                                            <td className="text-center">
-                                                <span className="badge bg-info">
-                                                    {stats.active_tasks || 0}
-                                                </span>
-                                            </td>
-                                            <td className="text-center">
-                                                <span className="badge bg-success">
-                                                    Active
-                                                </span>
-                                            </td>
-                                            <td className="text-center">
-                                                <NavLink
-                                                    to="/supervisor/logbooks"
-                                                    className="btn btn-sm btn-outline-info"
-                                                >
-                                                    <i className="bi bi-box-arrow-up-right"></i>
-                                                </NavLink>
-                                            </td>
-                                        </tr>
+                                                    Belum ada data tepat waktu.
+                                                </td>
+                                            </tr>
+                                        ) : (
+                                            dashboard.top_on_time.map(
+                                                (row, i) => (
+                                                    <tr
+                                                        key={
+                                                            row.user_id || i
+                                                        }
+                                                    >
+                                                        <td>{i + 1}</td>
+                                                        <td className="fw-medium">
+                                                            {row.name}
+                                                        </td>
+                                                        <td className="text-end fw-bold">
+                                                            {row.on_time_count}
+                                                        </td>
+                                                    </tr>
+                                                ),
+                                            )
+                                        )}
                                     </tbody>
                                 </Table>
                             </div>
+                            <p className="small text-muted fst-italic mb-0 mt-3">
+                                *) Top 5 anggota divisi {dashboard.division_name}{" "}
+                                dengan presensi tepat waktu terbanyak tahun{" "}
+                                {dashboard.year}
+                            </p>
                         </div>
                     </div>
+                </Col>
+
+                <Col lg={7} xl={8}>
+                    <RecentAttendanceTable
+                        records={dashboard.recent_attendances}
+                        year={dashboard.year}
+                        availableYears={dashboard.available_years}
+                        onYearChange={setSelectedYear}
+                        showEmployeeName={true}
+                        viewAllLink="/supervisor/attendance"
+                        viewAllLabel="Lihat Semua"
+                        pageSize={5}
+                    />
                 </Col>
             </Row>
         </div>
