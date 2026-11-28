@@ -26,7 +26,7 @@ const AdminRoutes = () => {
                 <Route element={<ProtectedRoute role="admin" />}>
                     <Route
                         path="/"
-                        element={<Navigate to="dashboard" replace />}
+                        element={<Navigate to="/admin/dashboard" replace />}
                     />
                     <Route path="dashboard" element={<Dashboard />} />
                     <Route path="users" element={<Users />} />
@@ -48,9 +48,13 @@ const AdminRoutes = () => {
                     <Route path="database-backup" element={<DatabaseBackup />} />
                     <Route
                         path="settings"
-                        element={<Navigate to="system-settings" replace />}
+                        element={<Navigate to="/admin/system-settings" replace />}
                     />
                     <Route path="profile" element={<Profile />} />
+                    <Route
+                        path="*"
+                        element={<Navigate to="/admin/dashboard" replace />}
+                    />
                 </Route>
             </Routes>
         </AdminLayout>

@@ -20,7 +20,7 @@ const UserRoutes = () => {
                 <Route element={<ProtectedRoute role="user" />}>
                     <Route
                         path="/"
-                        element={<Navigate to="dashboard" replace />}
+                        element={<Navigate to="/user/dashboard" replace />}
                     />
                     <Route path="dashboard" element={<Dashboard />} />
                     <Route path="attendance" element={<Attendance />} />
@@ -29,6 +29,10 @@ const UserRoutes = () => {
                     <Route path="work-calendar" element={<WorkCalendar />} />
                     <Route path="division" element={<Division />} />
                     <Route path="profile" element={<Profile />} />
+                    <Route
+                        path="*"
+                        element={<Navigate to="/user/dashboard" replace />}
+                    />
                 </Route>
             </Routes>
         </UserLayout>

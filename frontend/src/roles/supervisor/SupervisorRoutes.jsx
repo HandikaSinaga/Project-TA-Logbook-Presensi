@@ -21,7 +21,7 @@ const SupervisorRoutes = () => {
                 <Route element={<ProtectedRoute role="supervisor" />}>
                     <Route
                         path="/"
-                        element={<Navigate to="dashboard" replace />}
+                        element={<Navigate to="/supervisor/dashboard" replace />}
                     />
                     <Route path="dashboard" element={<Dashboard />} />
                     <Route path="attendance" element={<Attendance />} />
@@ -36,6 +36,10 @@ const SupervisorRoutes = () => {
                         element={<ManageDivision />}
                     />
                     <Route path="profile" element={<Profile />} />
+                    <Route
+                        path="*"
+                        element={<Navigate to="/supervisor/dashboard" replace />}
+                    />
                 </Route>
             </Routes>
         </SupervisorLayout>
