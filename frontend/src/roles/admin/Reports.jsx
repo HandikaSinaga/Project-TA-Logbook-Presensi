@@ -917,10 +917,26 @@ const AdminReports = () => {
         );
     };
 
-    const renderExpandableNote = (noteText, meta) => {
-        if (!noteText || noteText === "-") return null;
-        const clean = String(noteText).trim();
-        if (!clean) return null;
+    const renderExpandableNote = (noteText, meta, status = null) => {
+        const clean = noteText && noteText !== "-" ? String(noteText).trim() : "";
+        if (!clean) {
+            const fallbackMap = {
+                not_filled: "Tidak ada pengisian logbook pada hari ini",
+                pending: "Menunggu review supervisor/admin",
+                approved: "Disetujui tanpa catatan tambahan",
+                rejected: "Ditolak tanpa catatan tambahan",
+            };
+            const fallback = status ? fallbackMap[status] : null;
+            if (!fallback) return null;
+            return (
+                <div
+                    className="text-muted fst-italic mt-1"
+                    style={{ fontSize: "0.74rem", maxWidth: "280px" }}
+                >
+                    {fallback}
+                </div>
+            );
+        }
         const isLong = clean.length > 90;
         return (
             <div className="text-secondary mt-1" style={{ fontSize: "0.75rem", maxWidth: "280px" }}>
@@ -1099,24 +1115,28 @@ const AdminReports = () => {
                                         <td>{renderApprovalPill(item.status)}</td>
                                         <td>
                                             {item.status === "not_filled" ? (
-                                                <span className="text-muted small">-</span>
+                                                renderExpandableNote(null, {}, "not_filled")
                                             ) : (
                                                 <>
                                                     {renderReviewerCell(
                                                         item.reviewer,
                                                         item.reviewed_at,
                                                     )}
-                                                    {renderExpandableNote(item.review_notes, {
-                                                        title:
-                                                            item.status === "rejected"
-                                                                ? "Alasan Penolakan Logbook"
-                                                                : "Catatan Review Logbook",
-                                                        reviewerName: item.reviewer?.name,
-                                                        reviewerRole: item.reviewer?.role,
-                                                        reviewedAt: item.reviewed_at,
-                                                        targetUser: item.user?.name,
-                                                        summary: `${item.activity || "Logbook"} (${formatDateDMY(item.date)})`,
-                                                    })}
+                                                    {renderExpandableNote(
+                                                        item.review_notes,
+                                                        {
+                                                            title:
+                                                                item.status === "rejected"
+                                                                    ? "Alasan Penolakan Logbook"
+                                                                    : "Catatan Review Logbook",
+                                                            reviewerName: item.reviewer?.name,
+                                                            reviewerRole: item.reviewer?.role,
+                                                            reviewedAt: item.reviewed_at,
+                                                            targetUser: item.user?.name,
+                                                            summary: `${item.activity || "Logbook"} (${formatDateDMY(item.date)})`,
+                                                        },
+                                                        item.status,
+                                                    )}
                                                 </>
                                             )}
                                         </td>
@@ -1205,21 +1225,25 @@ const AdminReports = () => {
                                         <td>{renderApprovalPill(item.status)}</td>
                                         <td>
                                             {renderReviewerCell(item.reviewer, item.reviewed_at)}
-                                            {renderExpandableNote(item.review_notes, {
-                                                title:
-                                                    item.status === "rejected"
-                                                        ? "Alasan Penolakan Izin / Cuti"
-                                                        : "Catatan Review Izin / Cuti",
-                                                reviewerName: item.reviewer?.name,
-                                                reviewerRole: item.reviewer?.role,
-                                                reviewedAt: item.reviewed_at,
-                                                targetUser: item.user?.name,
-                                                summary: `${
-                                                    item.type === "izin_sakit"
-                                                        ? "Izin Sakit"
-                                                        : "Izin Keperluan"
-                                                } (${formatDateDMY(item.start_date)} s/d ${formatDateDMY(item.end_date)})`,
-                                            })}
+                                            {renderExpandableNote(
+                                                item.review_notes,
+                                                {
+                                                    title:
+                                                        item.status === "rejected"
+                                                            ? "Alasan Penolakan Izin / Cuti"
+                                                            : "Catatan Review Izin / Cuti",
+                                                    reviewerName: item.reviewer?.name,
+                                                    reviewerRole: item.reviewer?.role,
+                                                    reviewedAt: item.reviewed_at,
+                                                    targetUser: item.user?.name,
+                                                    summary: `${
+                                                        item.type === "izin_sakit"
+                                                            ? "Izin Sakit"
+                                                            : "Izin Keperluan"
+                                                    } (${formatDateDMY(item.start_date)} s/d ${formatDateDMY(item.end_date)})`,
+                                                },
+                                                item.status,
+                                            )}
                                         </td>
                                     </tr>
                                 );

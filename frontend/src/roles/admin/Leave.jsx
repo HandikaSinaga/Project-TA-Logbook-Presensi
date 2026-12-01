@@ -155,7 +155,9 @@ const AdminLeave = () => {
                 ...prev,
                 ...(dl.hasDateFilter
                     ? { date_from: dl.dateFrom, date_to: dl.dateTo }
-                    : {}),
+                    : dl.status
+                      ? { date_from: "", date_to: "" }
+                      : {}),
                 ...(dl.divisionId ? { division_id: dl.divisionId } : {}),
                 ...(dl.status ? { status: dl.status } : {}),
             }));

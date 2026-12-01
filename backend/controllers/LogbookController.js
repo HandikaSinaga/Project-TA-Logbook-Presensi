@@ -554,6 +554,16 @@ class LogbookController {
                 status: "pending",
             });
 
+            // Notify division supervisor(s) and admin(s) (non-blocking)
+            NotificationService.notifyLogbookSubmitted(logbook, user).catch(
+                (notifyErr) => {
+                    console.error(
+                        "[LogbookController] Failed to notify logbook submission:",
+                        notifyErr,
+                    );
+                },
+            );
+
             res.status(201).json({
                 success: true,
                 message: "Logbook berhasil ditambahkan",
@@ -755,7 +765,14 @@ class LogbookController {
                     const owner = await User.findByPk(userId, {
                         attributes: ["id", "name", "email", "division_id"],
                     });
-                    NotificationService.notifyLogbookResubmitted(logbook, owner);
+                    NotificationService.notifyLogbookResubmitted(logbook, owner).catch(
+                        (notifyErr) => {
+                            console.error(
+                                "[LogbookController] Failed to notify resubmission:",
+                                notifyErr,
+                            );
+                        },
+                    );
                 } catch (notifyErr) {
                     console.error("[LogbookController] Failed to notify resubmission:", notifyErr);
                 }

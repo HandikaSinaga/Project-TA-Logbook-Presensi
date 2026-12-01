@@ -344,21 +344,15 @@ class LeaveController {
                 status: "pending",
             });
 
-            // Notify all active division supervisors (or escalate to Admin if none)
-            try {
-                const supervisors = await User.findAll({
-                    where: {
-                        division_id: user.division_id,
-                        role: "supervisor",
-                        is_active: true,
-                    },
-                    attributes: ["id", "name", "email", "role"],
-                });
-
-                NotificationService.notifyLeaveSubmitted(leave, user, supervisors);
-            } catch (notifyErr) {
-                console.error("[LeaveController] Failed to notify supervisor:", notifyErr);
-            }
+            // Notify all active division supervisors and admins (non-blocking)
+            NotificationService.notifyLeaveSubmitted(leave, user).catch(
+                (notifyErr) => {
+                    console.error(
+                        "[LeaveController] Failed to notify supervisor/admin:",
+                        notifyErr,
+                    );
+                },
+            );
 
             res.status(201).json({
                 success: true,
@@ -386,12 +380,12 @@ class LeaveController {
                     {
                         model: User,
                         as: "user",
-                        attributes: ["id", "name", "email", "avatar", "nip"],
+                        attributes: ["id", "name", "email", "avatar", "nip", "division_id"],
                     },
                     {
                         model: User,
                         as: "reviewer",
-                        attributes: ["id", "name"],
+                        attributes: ["id", "name", "role"],
                     },
                 ],
             });
@@ -403,12 +397,26 @@ class LeaveController {
                 });
             }
 
-            // Check permission
+            // Check permission (prevent IDOR across users and across supervisor divisions)
             if (req.user.role === "user" && leave.user_id !== req.user.id) {
                 return res.status(403).json({
                     success: false,
                     message: "Access denied",
                 });
+            }
+
+            if (req.user.role === "supervisor") {
+                const isOwnLeave = leave.user_id === req.user.id;
+                const isSameDivision =
+                    req.user.division_id &&
+                    leave.user?.division_id &&
+                    Number(leave.user.division_id) === Number(req.user.division_id);
+                if (!isOwnLeave && !isSameDivision) {
+                    return res.status(403).json({
+                        success: false,
+                        message: "Akses ditolak untuk divisi lain",
+                    });
+                }
             }
 
             res.json({
@@ -795,6 +803,10 @@ class LeaveController {
                 status: "approved",
                 reviewed_by: supervisorId,
                 reviewed_at: getJakartaDate(),
+                review_notes:
+                    req.body?.review_notes && String(req.body.review_notes).trim()
+                        ? String(req.body.review_notes).trim()
+                        : leave.review_notes || null,
             });
 
             // Clean up any auto-backfilled absent attendance / not_filled logbooks within approved leave dates

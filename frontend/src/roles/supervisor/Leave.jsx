@@ -70,7 +70,9 @@ const SupervisorLeave = () => {
                 ...prev,
                 ...(dl.hasDateFilter
                     ? { date_from: dl.dateFrom, date_to: dl.dateTo }
-                    : {}),
+                    : dl.status
+                      ? { date_from: "", date_to: "" }
+                      : {}),
                 ...(dl.status ? { status: dl.status } : {}),
             }));
             setPage(1);

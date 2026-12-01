@@ -1,7 +1,7 @@
+import "dotenv/config";
 import express from "express";
 import cors from "cors";
 import cookieParser from "cookie-parser";
-import dotenv from "dotenv";
 import { testConnection } from "./database/db.js";
 import router from "./routes/index.js";
 import { startAutoCheckoutScheduler } from "./utils/autoCheckoutScheduler.js";
@@ -9,8 +9,7 @@ import HolidaySyncService from "./services/HolidaySyncService.js";
 import NotificationService from "./services/NotificationService.js";
 import DatabaseBackupService from "./services/DatabaseBackupService.js";
 import { sanitizeBody } from "./middlewares/inputValidator.js";
-
-dotenv.config();
+import { apiRateLimiter } from "./middlewares/rateLimiter.js";
 
 const app = express();
 const PORT = process.env.APP_PORT || 3001;
@@ -23,6 +22,10 @@ app.use((req, res, next) => {
     res.setHeader("X-Content-Type-Options", "nosniff");
     res.setHeader("X-Frame-Options", "SAMEORIGIN");
     res.setHeader("Referrer-Policy", "strict-origin-when-cross-origin");
+    res.setHeader("Permissions-Policy", "camera=(self), geolocation=(self), microphone=()");
+    if (isProduction) {
+        res.setHeader("Strict-Transport-Security", "max-age=31536000; includeSubDomains");
+    }
     next();
 });
 
@@ -57,14 +60,54 @@ const corsOptions = {
 
 app.use(cors(corsOptions));
 app.use(cookieParser());
-app.use(express.json());
-app.use(express.urlencoded({ extended: true }));
+app.use(express.json({ limit: "2mb" }));
+app.use(express.urlencoded({ extended: true, limit: "2mb" }));
+
+// CSRF origin check for cookie-authenticated state-changing requests
+app.use((req, res, next) => {
+    const isStateChanging = !["GET", "HEAD", "OPTIONS"].includes(req.method);
+    const usesCookieOnly = Boolean(req.cookies?.token) && !req.header("Authorization");
+    if (isStateChanging && usesCookieOnly) {
+        const origin = req.header("Origin");
+        const allowed = [
+            !isProduction && "http://localhost:5173",
+            !isProduction && "http://localhost:3000",
+            process.env.CLIENT_URL,
+        ].filter(Boolean);
+        const isAllowedLocal = !isProduction && origin && origin.startsWith("http://localhost:");
+        if (origin && !isAllowedLocal && !allowed.includes(origin)) {
+            return res.status(403).json({
+                success: false,
+                message: "Permintaan ditolak (CSRF origin mismatch)",
+            });
+        }
+    }
+    next();
+});
+
+// Prevent internal error details from leaking in 5xx JSON responses in production
+app.use((req, res, next) => {
+    if (isProduction) {
+        const origJson = res.json.bind(res);
+        res.json = (body) => {
+            if (res.statusCode >= 500 && body && typeof body === "object") {
+                const safeBody = { ...body };
+                delete safeBody.error;
+                delete safeBody.detail;
+                delete safeBody.stack;
+                return origJson(safeBody);
+            }
+            return origJson(body);
+        };
+    }
+    next();
+});
 
 // Global body sanitization against XSS
 app.use(sanitizeBody);
 
-// Centralized routes
-app.use("/api", router);
+// Centralized routes with API rate limiting
+app.use("/api", apiRateLimiter, router);
 
 // Public folder for uploads (allow cross-origin image reads for avatar crop editor)
 app.use(

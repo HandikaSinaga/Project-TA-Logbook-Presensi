@@ -59,6 +59,8 @@ class SettingsController {
             // Merge defaults with database settings
             const finalSettings = { ...defaults, ...settings };
 
+            await NotificationService.waitUntilReady();
+
             res.json({
                 success: true,
                 data: finalSettings,

@@ -1,47 +1,50 @@
-export const setAuthData = (token, user, remember) => {
-    if (remember) {
-        localStorage.setItem("token", token);
-        localStorage.setItem("user", JSON.stringify(user));
-        // Remove any old session storage just in case
+// Store auth in localStorage so opening any menu in a new tab stays logged in.
+// Session lifetime (1d vs 30d) is enforced by the JWT exp claim from the backend.
+const migrateLegacySessionAuth = () => {
+    const legacyToken = sessionStorage.getItem("token");
+    const legacyUser = sessionStorage.getItem("user");
+    if (legacyToken && !localStorage.getItem("token")) {
+        localStorage.setItem("token", legacyToken);
+        if (legacyUser) {
+            localStorage.setItem("user", legacyUser);
+        }
         sessionStorage.removeItem("token");
         sessionStorage.removeItem("user");
-    } else {
-        sessionStorage.setItem("token", token);
-        sessionStorage.setItem("user", JSON.stringify(user));
-        // Remove any old local storage just in case
-        localStorage.removeItem("token");
-        localStorage.removeItem("user");
     }
 };
 
+export const setAuthData = (token, user) => {
+    localStorage.setItem("token", token);
+    localStorage.setItem("user", JSON.stringify(user));
+    sessionStorage.removeItem("token");
+    sessionStorage.removeItem("user");
+};
+
 export const getStorageToken = () => {
+    migrateLegacySessionAuth();
     return localStorage.getItem("token") || sessionStorage.getItem("token");
 };
 
 export const getStorageUser = () => {
+    migrateLegacySessionAuth();
     const userStr = localStorage.getItem("user") || sessionStorage.getItem("user");
     return userStr ? JSON.parse(userStr) : null;
 };
 
 // Raw string user for backward compatibility in some files
 export const getStorageUserString = () => {
+    migrateLegacySessionAuth();
     return localStorage.getItem("user") || sessionStorage.getItem("user");
 };
 
 export const updateStorageToken = (token) => {
-    if (localStorage.getItem("token")) {
-        localStorage.setItem("token", token);
-    } else if (sessionStorage.getItem("token")) {
-        sessionStorage.setItem("token", token);
-    }
+    localStorage.setItem("token", token);
+    sessionStorage.removeItem("token");
 };
 
 export const updateStorageUser = (user) => {
-    if (localStorage.getItem("user")) {
-        localStorage.setItem("user", JSON.stringify(user));
-    } else if (sessionStorage.getItem("user")) {
-        sessionStorage.setItem("user", JSON.stringify(user));
-    }
+    localStorage.setItem("user", JSON.stringify(user));
+    sessionStorage.removeItem("user");
 };
 
 export const syncStorageUserProfile = (patch) => {

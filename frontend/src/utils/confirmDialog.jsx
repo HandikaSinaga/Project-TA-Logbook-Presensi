@@ -101,6 +101,14 @@ export const confirmDialog = (message, options = {}) => {
 
         modal.onclick = (e) => e.stopPropagation();
 
+        const escapeHtml = (str) =>
+            String(str ?? "")
+                .replace(/&/g, "&amp;")
+                .replace(/</g, "&lt;")
+                .replace(/>/g, "&gt;")
+                .replace(/"/g, "&quot;")
+                .replace(/'/g, "&#39;");
+
         modal.innerHTML = `
             <div style="
                 width: 48px;
@@ -119,13 +127,13 @@ export const confirmDialog = (message, options = {}) => {
                 font-weight: 700;
                 color: var(--text-primary, #111c33);
                 font-size: 1.15rem;
-            ">${title}</h4>
+            ">${escapeHtml(title)}</h4>
             <p style="
                 margin: 0 0 1.5rem;
                 color: var(--text-secondary, #475874);
                 font-size: 0.92rem;
                 line-height: 1.55;
-            ">${message}</p>
+            ">${escapeHtml(message)}</p>
             <div style="
                 width: 100%;
                 display: flex;

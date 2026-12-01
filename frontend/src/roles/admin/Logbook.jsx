@@ -90,15 +90,16 @@ const AdminLogbook = () => {
     ]);
     const openedLogbookRef = useRef(null);
     const [activePreset, setActivePreset] = useState(
-        initialDeepLink.hasDateFilter ? "custom" : "thisMonth",
+        initialDeepLink.hasDateFilter ? "custom" : "all",
     );
+    // Default to "Semua" (empty dates) so pending & historical logbooks from notifications are never hidden
     const [filters, setFilters] = useState({
         start_date: initialDeepLink.hasDateFilter
             ? initialDeepLink.dateFrom
-            : getJakartaFirstDayOfMonth(),
+            : "",
         end_date: initialDeepLink.hasDateFilter
             ? initialDeepLink.dateTo
-            : getJakartaDate(),
+            : "",
         division_id: initialDeepLink.divisionId,
         periode: "",
         sumber_magang: "",
@@ -121,11 +122,17 @@ const AdminLogbook = () => {
                 ...prev,
                 ...(dl.hasDateFilter
                     ? { start_date: dl.dateFrom, end_date: dl.dateTo }
-                    : {}),
+                    : dl.status
+                      ? { start_date: "", end_date: "" }
+                      : {}),
                 ...(dl.divisionId ? { division_id: dl.divisionId } : {}),
                 ...(dl.status ? { status: dl.status } : {}),
             }));
-            if (dl.hasDateFilter) setActivePreset("custom");
+            if (dl.hasDateFilter) {
+                setActivePreset("custom");
+            } else if (dl.status) {
+                setActivePreset("all");
+            }
             setPage(1);
         }
         if (dl.userIds.length > 0) {

@@ -58,24 +58,27 @@ export const validateParamDate = (req, res, next, date) => {
  */
 export const sanitizeBody = (req, res, next) => {
     if (req.body && typeof req.body === "object") {
+        const SKIP_KEYS = new Set([
+            "password",
+            "current_password",
+            "new_password",
+            "confirm_password",
+        ]);
+
         const sanitizeString = (str) => {
             if (typeof str !== "string") return str;
-            // Cegah script tag injection basic
-            if (
-                /<script\b[^<]*(?:(?!<\/script>)<[^<]*)*<\/script>/gi.test(str)
-            ) {
-                return str
-                    .replace(
-                        /<script\b[^<]*(?:(?!<\/script>)<[^<]*)*<\/script>/gi,
-                        "",
-                    )
-                    .replace(/[<>]/g, "");
-            }
-            return str;
+            let clean = str
+                .replace(/<script\b[^<]*(?:(?!<\/script>)<[^<]*)*<\/script>/gi, "")
+                .replace(/<(iframe|object|embed)\b[^>]*>[\s\S]*?<\/\1>/gi, "")
+                .replace(/<(iframe|object|embed)\b[^>]*\/?>/gi, "")
+                .replace(/\b(javascript|vbscript)\s*:/gi, "")
+                .replace(/(<[^>]+)\s+on[a-z]+\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+)/gi, "$1");
+            return clean;
         };
 
         const traverse = (obj) => {
-            for (let key in obj) {
+            for (const key of Object.keys(obj)) {
+                if (SKIP_KEYS.has(key)) continue;
                 if (typeof obj[key] === "string") {
                     obj[key] = sanitizeString(obj[key]);
                 } else if (typeof obj[key] === "object" && obj[key] !== null) {

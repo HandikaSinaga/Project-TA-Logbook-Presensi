@@ -1467,7 +1467,7 @@ const AdminSettings = () => {
                                                 </div>
                                             </div>
                                         </div>
-                                    ) : (
+                                    ) : notifStatus?.smtp_ready ? (
                                         <div
                                             className="rounded-3 p-3 small d-flex align-items-start gap-2"
                                             style={{
@@ -1489,7 +1489,7 @@ const AdminSettings = () => {
                                                 )}
                                             </div>
                                         </div>
-                                    )}
+                                    ) : null}
                                 </div>
                             </div>
                         </div>

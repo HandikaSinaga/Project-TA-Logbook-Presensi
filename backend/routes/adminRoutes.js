@@ -20,8 +20,11 @@ import { uploadAvatar } from "../config/uploadConfig.js";
 
 const router = express.Router();
 
-// Configure multer for Excel file uploads (in-memory)
-const upload = multer({ storage: multer.memoryStorage() });
+// Configure multer for Excel file uploads (in-memory, max 10 MB)
+const upload = multer({
+    storage: multer.memoryStorage(),
+    limits: { fileSize: 10 * 1024 * 1024 },
+});
 const uploadSqlBackup = multer({
     storage: multer.memoryStorage(),
     limits: { fileSize: 50 * 1024 * 1024 }, // 50 MB max SQL/GZIP restore upload

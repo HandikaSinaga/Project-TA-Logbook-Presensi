@@ -265,11 +265,52 @@ export const documentFileFilter = (req, file, cb) => {
 };
 
 /**
- * Create configured multer upload middleware
+ * Verify uploaded file magic bytes match its declared MIME type.
+ * Prevents spoofed Content-Type uploads (e.g., PHP/HTML disguised as JPG/PDF).
+ */
+const verifyFileMagicBytes = (filePath, mimetype) => {
+    try {
+        const fd = fs.openSync(filePath, "r");
+        const buf = Buffer.alloc(12);
+        const bytesRead = fs.readSync(fd, buf, 0, 12, 0);
+        fs.closeSync(fd);
+        if (bytesRead < 4) return false;
+
+        if (mimetype === "image/jpeg" || mimetype === "image/jpg") {
+            return buf[0] === 0xff && buf[1] === 0xd8 && buf[2] === 0xff;
+        }
+        if (mimetype === "image/png") {
+            return (
+                buf[0] === 0x89 &&
+                buf[1] === 0x50 &&
+                buf[2] === 0x4e &&
+                buf[3] === 0x47
+            );
+        }
+        if (mimetype === "image/gif") {
+            const sig = buf.subarray(0, 6).toString("ascii");
+            return sig === "GIF87a" || sig === "GIF89a";
+        }
+        if (mimetype === "image/webp") {
+            return (
+                buf.subarray(0, 4).toString("ascii") === "RIFF" &&
+                buf.subarray(8, 12).toString("ascii") === "WEBP"
+            );
+        }
+        if (mimetype === "application/pdf") {
+            return buf.subarray(0, 4).toString("ascii") === "%PDF";
+        }
+        return false;
+    } catch {
+        return false;
+    }
+};
+
+/**
+ * Create configured multer upload middleware with magic-byte scanning
  * @param {string} type - Upload type
  * @param {string} fieldName - Form field name
  * @param {object} options - Additional options
- * @returns {multer.Multer}
  */
 export const createUploadMiddleware = (type, fieldName, options = {}) => {
     const defaultOptions = {
@@ -279,22 +320,52 @@ export const createUploadMiddleware = (type, fieldName, options = {}) => {
 
     const mergedOptions = { ...defaultOptions, ...options };
 
-    return multer({
+    const singleUpload = multer({
         storage: createOrganizedStorage(type),
         ...mergedOptions,
     }).single(fieldName);
+
+    return (req, res, next) => {
+        singleUpload(req, res, (err) => {
+            if (err) {
+                return res.status(400).json({
+                    success: false,
+                    message: err.message || "Gagal mengunggah file.",
+                });
+            }
+
+            if (req.file?.path && !verifyFileMagicBytes(req.file.path, req.file.mimetype)) {
+                try {
+                    fs.unlinkSync(req.file.path);
+                } catch {
+                    // Ignore unlink error
+                }
+                return res.status(400).json({
+                    success: false,
+                    message: "Konten file tidak sesuai dengan format yang diizinkan.",
+                });
+            }
+
+            next();
+        });
+    };
 };
 
 /**
- * Delete old file when updating
+ * Delete old file when updating (with path-traversal containment guard)
  * @param {string} filePath - File path to delete
  */
 export const deleteOldFile = (filePath) => {
     if (!filePath) return;
 
     try {
-        // Convert URL path to file system path
-        const fullPath = path.join("public", filePath.replace(/^\//, ""));
+        const uploadsRoot = path.resolve("public", "uploads");
+        const fullPath = path.resolve("public", String(filePath).replace(/^\/+/, ""));
+
+        if (!fullPath.startsWith(uploadsRoot + path.sep)) {
+            console.warn(`[Upload] Blocked path traversal delete attempt: ${filePath}`);
+            return;
+        }
 
         if (fs.existsSync(fullPath)) {
             fs.unlinkSync(fullPath);

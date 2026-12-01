@@ -723,30 +723,21 @@ class ExportService {
             }
 
             // Center align specific columns
-            row.getCell("no").alignment = {
-                horizontal: "center",
-                vertical: "middle",
-            };
-            row.getCell("type").alignment = {
-                horizontal: "center",
-                vertical: "middle",
-            };
-            row.getCell("start_date").alignment = {
-                horizontal: "center",
-                vertical: "middle",
-            };
-            row.getCell("end_date").alignment = {
-                horizontal: "center",
-                vertical: "middle",
-            };
-            row.getCell("duration").alignment = {
-                horizontal: "center",
-                vertical: "middle",
-            };
-            row.getCell("status").alignment = {
-                horizontal: "center",
-                vertical: "middle",
-            };
+            [
+                "no",
+                "type",
+                "start_date",
+                "end_date",
+                "duration",
+                "status",
+                "reviewer_role",
+                "reviewed_at",
+            ].forEach((k) => {
+                row.getCell(k).alignment = {
+                    horizontal: "center",
+                    vertical: "middle",
+                };
+            });
 
             // Color code status
             const statusCell = row.getCell("status");

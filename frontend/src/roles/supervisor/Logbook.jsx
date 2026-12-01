@@ -111,10 +111,16 @@ const SupervisorLogbook = () => {
                 ...prev,
                 ...(dl.hasDateFilter
                     ? { date_from: dl.dateFrom, date_to: dl.dateTo }
-                    : {}),
+                    : dl.status
+                      ? { date_from: "", date_to: "" }
+                      : {}),
                 ...(dl.status ? { status: dl.status } : {}),
             }));
-            if (dl.hasDateFilter) setActivePreset("custom");
+            if (dl.hasDateFilter) {
+                setActivePreset("custom");
+            } else if (dl.status) {
+                setActivePreset("all");
+            }
             setPage(1);
         }
         if (dl.userIds.length > 0) {

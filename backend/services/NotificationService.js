@@ -1,8 +1,9 @@
+import dotenv from "dotenv";
 import nodemailer from "nodemailer";
 import { Op } from "sequelize";
 import models from "../models/index.js";
 
-const { AppSetting, User, Logbook, Leave, Notification } = models;
+const { AppSetting, User, Division, Logbook, Leave, Notification } = models;
 
 const getRoleLabel = (role) => (role === "admin" ? "Admin" : "Supervisor");
 
@@ -18,7 +19,49 @@ class NotificationService {
         this.isReady = false;
         this.tableReady = false;
         this.lastError = null;
-        this.init();
+        this.initPromise = this.init();
+    }
+
+    getSmtpConfig() {
+        const host = String(
+            process.env.EMAIL_HOST || process.env.SMTP_HOST || "smtp.gmail.com",
+        ).trim();
+        const rawPort = String(
+            process.env.EMAIL_PORT || process.env.SMTP_PORT || "",
+        ).trim();
+        const parsedPort = rawPort ? parseInt(rawPort, 10) : 465;
+        const port = Number.isInteger(parsedPort) && parsedPort > 0 ? parsedPort : 465;
+
+        const rawSecure = String(
+            process.env.EMAIL_SECURE || process.env.SMTP_SECURE || "",
+        )
+            .trim()
+            .toLowerCase();
+        const secure =
+            rawSecure === "true" || rawSecure === "1"
+                ? true
+                : rawSecure === "false" || rawSecure === "0"
+                  ? false
+                  : port === 465;
+
+        const user = String(
+            process.env.EMAIL_USER || process.env.SMTP_USER || "",
+        ).trim();
+        const rawPass = String(
+            process.env.EMAIL_PASS || process.env.SMTP_PASS || "",
+        ).trim();
+        // Gmail App Passwords are displayed in 4-char groups with spaces; strip spaces for Gmail SMTP
+        const pass = host.toLowerCase().includes("gmail.com")
+            ? rawPass.replace(/\s+/g, "")
+            : rawPass;
+
+        return { host, port, secure, user, pass };
+    }
+
+    async waitUntilReady() {
+        if (this.initPromise) {
+            await this.initPromise;
+        }
     }
 
     async ensureTable() {
@@ -44,34 +87,40 @@ class NotificationService {
                 raw: true,
             });
 
-            const isEnabled =
-                setting && (setting.value === "true" || setting.value === true || setting.value === "1");
+            const isEnabled = !setting
+                ? true
+                : setting.value === "true" || setting.value === true || setting.value === "1";
 
             if (!isEnabled) {
                 console.log("[NotificationService] Email notifications are disabled in AppSetting.");
                 return;
             }
 
-            if (!process.env.EMAIL_USER || !process.env.EMAIL_PASS) {
+            const { host, port, secure, user, pass } = this.getSmtpConfig();
+
+            if (!user || !pass) {
                 this.lastError = "EMAIL_USER atau EMAIL_PASS belum diatur di file .env server";
                 console.warn("[NotificationService] EMAIL_USER or EMAIL_PASS not set in .env (in-app notifications still active).");
                 return;
             }
 
             this.transporter = nodemailer.createTransport({
-                host: process.env.EMAIL_HOST || "smtp.gmail.com",
-                port: process.env.EMAIL_PORT ? parseInt(process.env.EMAIL_PORT, 10) : 465,
-                secure: process.env.EMAIL_PORT === "465" || !process.env.EMAIL_PORT,
+                host,
+                port,
+                secure,
                 auth: {
-                    user: process.env.EMAIL_USER,
-                    pass: process.env.EMAIL_PASS,
+                    user,
+                    pass,
                 },
+                connectionTimeout: 10000,
+                greetingTimeout: 10000,
+                socketTimeout: 15000,
             });
 
             await this.transporter.verify();
             this.isReady = true;
             this.lastError = null;
-            console.log("[NotificationService] Email transporter ready.");
+            console.log(`[NotificationService] Email transporter ready (${host}:${port}).`);
         } catch (error) {
             this.transporter = null;
             this.isReady = false;
@@ -81,12 +130,14 @@ class NotificationService {
     }
 
     async reload() {
-        await this.init();
+        dotenv.config({ override: true });
+        this.initPromise = this.init();
+        await this.initPromise;
     }
 
     getStatus() {
-        const rawUser = process.env.EMAIL_USER || "";
-        const hasPass = Boolean(process.env.EMAIL_PASS);
+        const { host, port, user: rawUser, pass } = this.getSmtpConfig();
+        const hasPass = Boolean(pass);
         const configured = Boolean(rawUser && hasPass);
         const maskedUser = rawUser
             ? rawUser.replace(/^(..).*(@.*)$/, "$1***$2")
@@ -96,8 +147,8 @@ class NotificationService {
             in_app_enabled: true,
             smtp_configured: configured,
             smtp_ready: this.isReady,
-            smtp_host: process.env.EMAIL_HOST || "smtp.gmail.com",
-            smtp_port: String(process.env.EMAIL_PORT || "465"),
+            smtp_host: host,
+            smtp_port: String(port),
             smtp_user_masked: maskedUser,
             smtp_error: this.lastError,
         };
@@ -164,14 +215,41 @@ class NotificationService {
 
     async getActiveDivisionSupervisors(divisionId) {
         if (!divisionId) return [];
-        return User.findAll({
-            where: {
-                division_id: divisionId,
-                role: "supervisor",
-                is_active: true,
-            },
-            attributes: ["id", "name", "email", "role"],
-        });
+        const [byDivision, division] = await Promise.all([
+            User.findAll({
+                where: {
+                    division_id: divisionId,
+                    role: "supervisor",
+                    is_active: true,
+                },
+                attributes: ["id", "name", "email", "role"],
+            }),
+            Division.findByPk(divisionId, {
+                attributes: ["id", "supervisor_id"],
+                raw: true,
+            }),
+        ]);
+
+        const map = new Map();
+        for (const s of byDivision) {
+            map.set(Number(s.id), s);
+        }
+
+        if (division?.supervisor_id && !map.has(Number(division.supervisor_id))) {
+            const assigned = await User.findOne({
+                where: {
+                    id: division.supervisor_id,
+                    role: "supervisor",
+                    is_active: true,
+                },
+                attributes: ["id", "name", "email", "role"],
+            });
+            if (assigned) {
+                map.set(Number(assigned.id), assigned);
+            }
+        }
+
+        return Array.from(map.values());
     }
 
     async getActiveAdmins() {
@@ -193,8 +271,9 @@ class NotificationService {
         }
 
         try {
+            const { user: fromUser } = this.getSmtpConfig();
             const mailOptions = {
-                from: `"Sistem Presensi" <${process.env.EMAIL_USER}>`,
+                from: `"Sistem Presensi" <${fromUser}>`,
                 to,
                 subject,
                 html: htmlContent,
@@ -233,23 +312,24 @@ class NotificationService {
             supervisors = await this.getActiveDivisionSupervisors(user.division_id);
         }
 
+        const admins = await this.getActiveAdmins();
+        const adminIds = admins
+            .map((a) => a.id)
+            .filter((id) => Number(id) !== Number(user?.id));
+
         // Escalate to Admin if division has no active supervisor
         if (supervisors.length === 0) {
-            const admins = await this.getActiveAdmins();
-            if (admins.length === 0) return;
+            if (adminIds.length === 0) return;
 
-            await this.createInAppMany(
-                admins.map((a) => a.id),
-                {
-                    actorId: user?.id,
-                    type: "escalation_no_supervisor",
-                    severity: "warning",
-                    title: `Eskalasi Izin Baru — ${user?.name || "Karyawan"}`,
-                    message: `Divisi belum memiliki supervisor aktif. ${user?.name || "Karyawan"} mengajukan ${leaveType} (${leave.start_date} s/d ${leave.end_date}).`,
-                    link: "/admin/leave?status=pending",
-                    metadata: { entity: "leave", entity_id: leave.id, escalation: true },
-                },
-            );
+            await this.createInAppMany(adminIds, {
+                actorId: user?.id,
+                type: "escalation_no_supervisor",
+                severity: "warning",
+                title: `Eskalasi Izin Baru - ${user?.name || "Karyawan"}`,
+                message: `Divisi belum memiliki supervisor aktif. ${user?.name || "Karyawan"} mengajukan ${leaveType} (${leave.start_date} s/d ${leave.end_date}).`,
+                link: "/admin/leave?status=pending",
+                metadata: { entity: "leave", entity_id: leave.id, escalation: true },
+            });
 
             for (const admin of admins) {
                 if (!admin.email) continue;
@@ -266,19 +346,31 @@ class NotificationService {
             return;
         }
 
-        // Normal flow: notify all active division supervisors (In-App + Email)
-        await this.createInAppMany(
-            supervisors.map((s) => s.id),
-            {
+        // Normal flow: notify all active division supervisors (In-App + Email) AND Admins (In-App)
+        const supervisorIds = supervisors
+            .map((s) => s.id)
+            .filter((id) => Number(id) !== Number(user?.id));
+
+        await Promise.all([
+            this.createInAppMany(supervisorIds, {
                 actorId: user?.id,
                 type: "leave_submitted",
                 severity: "warning",
-                title: `Pengajuan Izin Baru — ${user?.name || "Karyawan"}`,
+                title: `Pengajuan Izin Baru - ${user?.name || "Karyawan"}`,
                 message: `${leaveType} (${leave.start_date} s/d ${leave.end_date}, ${leave.duration || 1} hari): ${truncate(leave.reason, 90)}`,
                 link: "/supervisor/leaves?status=pending",
                 metadata: { entity: "leave", entity_id: leave.id },
-            },
-        );
+            }),
+            this.createInAppMany(adminIds, {
+                actorId: user?.id,
+                type: "leave_submitted",
+                severity: "info",
+                title: `Pengajuan Izin Baru - ${user?.name || "Karyawan"}`,
+                message: `${leaveType} (${leave.start_date} s/d ${leave.end_date}, ${leave.duration || 1} hari): ${truncate(leave.reason, 90)}`,
+                link: "/admin/leave?status=pending",
+                metadata: { entity: "leave", entity_id: leave.id },
+            }),
+        ]);
 
         const subject = `[Presensi] Pengajuan Izin Baru - ${user.name}`;
         for (const supervisor of supervisors) {
@@ -421,45 +513,127 @@ class NotificationService {
     }
 
     /**
-     * Notify Supervisor (or escalate to Admin if no supervisor) when user resubmits a rejected logbook.
+     * Notify division Supervisors and Admins when a user submits a new logbook.
+     * In-App only (high signal, zero email spam).
+     */
+    async notifyLogbookSubmitted(logbook, user) {
+        if (!user) return;
+
+        const [supervisors, admins] = await Promise.all([
+            this.getActiveDivisionSupervisors(user.division_id),
+            this.getActiveAdmins(),
+        ]);
+
+        const supervisorIds = supervisors
+            .map((s) => s.id)
+            .filter((id) => Number(id) !== Number(user.id));
+        const adminIds = admins
+            .map((a) => a.id)
+            .filter((id) => Number(id) !== Number(user.id));
+
+        const tasks = [];
+
+        if (supervisorIds.length > 0) {
+            tasks.push(
+                this.createInAppMany(supervisorIds, {
+                    actorId: user.id,
+                    type: "logbook_submitted",
+                    severity: "info",
+                    title: `Logbook Baru - ${user.name}`,
+                    message: `${user.name} mengisi logbook tanggal ${logbook.date} ("${truncate(logbook.activity, 75)}") dan menunggu review.`,
+                    link: "/supervisor/logbooks?status=pending",
+                    metadata: { entity: "logbook", entity_id: logbook.id, date: logbook.date },
+                }),
+            );
+        }
+
+        if (adminIds.length > 0) {
+            const isEscalation = supervisorIds.length === 0;
+            tasks.push(
+                this.createInAppMany(adminIds, {
+                    actorId: user.id,
+                    type: isEscalation ? "escalation_no_supervisor" : "logbook_submitted",
+                    severity: isEscalation ? "warning" : "info",
+                    title: isEscalation
+                        ? `Eskalasi Logbook Baru - ${user.name}`
+                        : `Logbook Baru - ${user.name}`,
+                    message: isEscalation
+                        ? `Divisi tanpa supervisor aktif. ${user.name} mengisi logbook ${logbook.date} ("${truncate(logbook.activity, 65)}").`
+                        : `${user.name} mengisi logbook tanggal ${logbook.date} ("${truncate(logbook.activity, 75)}") dan menunggu review.`,
+                    link: "/admin/logbook?status=pending",
+                    metadata: {
+                        entity: "logbook",
+                        entity_id: logbook.id,
+                        date: logbook.date,
+                        ...(isEscalation ? { escalation: true } : {}),
+                    },
+                }),
+            );
+        }
+
+        await Promise.all(tasks);
+    }
+
+    /**
+     * Notify Supervisor and Admin when user resubmits a rejected logbook.
      * In-App only (high signal, zero email spam).
      */
     async notifyLogbookResubmitted(logbook, user) {
         if (!user) return;
 
-        const supervisors = await this.getActiveDivisionSupervisors(user.division_id);
-        if (supervisors.length > 0) {
-            await this.createInAppMany(
-                supervisors.map((s) => s.id),
-                {
+        const [supervisors, admins] = await Promise.all([
+            this.getActiveDivisionSupervisors(user.division_id),
+            this.getActiveAdmins(),
+        ]);
+
+        const supervisorIds = supervisors
+            .map((s) => s.id)
+            .filter((id) => Number(id) !== Number(user.id));
+        const adminIds = admins
+            .map((a) => a.id)
+            .filter((id) => Number(id) !== Number(user.id));
+
+        const tasks = [];
+
+        if (supervisorIds.length > 0) {
+            tasks.push(
+                this.createInAppMany(supervisorIds, {
                     actorId: user.id,
                     type: "logbook_resubmitted",
                     severity: "info",
-                    title: `Revisi Logbook Diajukan Ulang — ${user.name}`,
+                    title: `Revisi Logbook Diajukan Ulang - ${user.name}`,
                     message: `${user.name} memperbaiki logbook tanggal ${logbook.date} ("${truncate(logbook.activity, 70)}") dan siap ditinjau ulang.`,
                     link: "/supervisor/logbooks?status=pending",
                     metadata: { entity: "logbook", entity_id: logbook.id, date: logbook.date },
-                },
+                }),
             );
-            return;
         }
 
-        // Escalate to Admin if division has no active supervisor
-        const admins = await this.getActiveAdmins();
-        if (admins.length > 0) {
-            await this.createInAppMany(
-                admins.map((a) => a.id),
-                {
+        if (adminIds.length > 0) {
+            const isEscalation = supervisorIds.length === 0;
+            tasks.push(
+                this.createInAppMany(adminIds, {
                     actorId: user.id,
-                    type: "escalation_no_supervisor",
-                    severity: "warning",
-                    title: `Eskalasi Revisi Logbook — ${user.name}`,
-                    message: `Divisi tanpa supervisor aktif. ${user.name} mengajukan ulang logbook ${logbook.date} ("${truncate(logbook.activity, 65)}").`,
+                    type: isEscalation ? "escalation_no_supervisor" : "logbook_resubmitted",
+                    severity: isEscalation ? "warning" : "info",
+                    title: isEscalation
+                        ? `Eskalasi Revisi Logbook - ${user.name}`
+                        : `Revisi Logbook Diajukan Ulang - ${user.name}`,
+                    message: isEscalation
+                        ? `Divisi tanpa supervisor aktif. ${user.name} mengajukan ulang logbook ${logbook.date} ("${truncate(logbook.activity, 65)}").`
+                        : `${user.name} memperbaiki logbook tanggal ${logbook.date} ("${truncate(logbook.activity, 70)}") dan siap ditinjau ulang.`,
                     link: "/admin/logbook?status=pending",
-                    metadata: { entity: "logbook", entity_id: logbook.id, escalation: true },
-                },
+                    metadata: {
+                        entity: "logbook",
+                        entity_id: logbook.id,
+                        date: logbook.date,
+                        ...(isEscalation ? { escalation: true } : {}),
+                    },
+                }),
             );
         }
+
+        await Promise.all(tasks);
     }
 
     /**
