@@ -959,7 +959,7 @@ a:hover {
     border-top: 1px solid var(--border-subtle) !important;
 }
 
-/* Vivid Solid KPI Cards — Inspired Directly by Reference Image 1 */
+/* Vivid Solid KPI Cards - Uniform Sizing Across Desktop & Mobile */
 .kpi-card {
     border-radius: var(--radius-lg);
     color: #ffffff;
@@ -967,9 +967,15 @@ a:hover {
     display: flex;
     flex-direction: column;
     justify-content: space-between;
+    width: 100%;
+    height: 100%;
+    min-height: 112px;
     box-shadow: var(--shadow-sm);
     border: 1px solid rgba(255, 255, 255, 0.12);
     transition: transform 0.16s ease, box-shadow 0.16s ease;
+}
+.kpi-card:has(.kpi-card-footer) {
+    min-height: 152px;
 }
 .kpi-card:hover {
     transform: translateY(-2px);
@@ -1031,11 +1037,17 @@ button.stat-card:focus-visible,
 .kpi-card.kpi-slate  { background-color: var(--kpi-slate) !important; }
 
 .kpi-card-body {
+    flex: 1 1 auto;
     padding: 1.15rem 1.25rem 1rem;
     display: flex;
     align-items: flex-start;
     justify-content: space-between;
     gap: 0.75rem;
+}
+
+.kpi-card-body > :first-child {
+    min-width: 0;
+    flex: 1 1 auto;
 }
 
 .kpi-card-value {
@@ -1044,19 +1056,29 @@ button.stat-card:focus-visible,
     color: #ffffff !important;
     line-height: 1.15;
     margin: 0 0 0.25rem;
+    font-variant-numeric: tabular-nums;
 }
 
 .kpi-card-label {
     font-size: 0.86rem;
     font-weight: 500;
+    line-height: 1.35;
     color: rgba(255, 255, 255, 0.92);
     margin: 0;
+    display: -webkit-box;
+    -webkit-line-clamp: 2;
+    -webkit-box-orient: vertical;
+    overflow: hidden;
 }
 
 .kpi-card-meta {
     font-size: 0.76rem;
+    line-height: 1.3;
     color: rgba(255, 255, 255, 0.84);
     margin-top: 0.35rem;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
 }
 
 .kpi-card-icon {
@@ -1074,15 +1096,26 @@ button.stat-card:focus-visible,
 
 .kpi-card-footer {
     background-color: rgba(0, 0, 0, 0.1);
-    padding: 0.55rem 1.25rem;
+    min-height: 36px;
+    padding: 0.5rem 1.25rem;
     display: flex;
     align-items: center;
     justify-content: space-between;
+    gap: 0.5rem;
     font-size: 0.8rem;
     font-weight: 600;
     color: #ffffff !important;
     text-decoration: none;
     transition: background-color 0.15s ease;
+}
+.kpi-card-footer > span:first-child {
+    min-width: 0;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+.kpi-card-footer > span:last-child {
+    flex-shrink: 0;
 }
 .kpi-card-footer:hover {
     background-color: rgba(0, 0, 0, 0.18);
@@ -2142,9 +2175,13 @@ div.modal-header .btn-close,
 }
 
 @media (max-width: 575.98px) {
-    /* 2x2 Compact Vivid KPI Grid on Phones */
+    /* 2x2 Compact Uniform Vivid KPI Grid on Phones */
     .kpi-card {
         border-radius: var(--radius-md);
+        min-height: 88px;
+    }
+    .kpi-card:has(.kpi-card-footer) {
+        min-height: 120px;
     }
     .kpi-card-body {
         padding: 0.72rem 0.75rem 0.62rem;
@@ -2157,7 +2194,8 @@ div.modal-header .btn-close,
     }
     .kpi-card-label {
         font-size: 0.72rem;
-        line-height: 1.25;
+        line-height: 1.28;
+        min-height: 2.56em;
     }
     .kpi-card-meta {
         display: none;
@@ -2168,15 +2206,17 @@ div.modal-header .btn-close,
         font-size: 0.85rem;
     }
     .kpi-card-footer {
-        padding: 0.4rem 0.75rem;
+        min-height: 30px;
+        padding: 0.38rem 0.75rem;
         font-size: 0.7rem;
         gap: 0.35rem;
     }
     .kpi-card-footer > span:first-child {
         min-width: 0;
-        white-space: normal;
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
         line-height: 1.25;
-        overflow-wrap: anywhere;
     }
     .kpi-card-footer > span:last-child {
         flex-shrink: 0;
