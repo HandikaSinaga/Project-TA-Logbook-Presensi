@@ -1,572 +1,235 @@
-# 🚀 Deployment Guide — Sistem Presensi & Logbook
+# Deployment Guide - Sistem Presensi & Logbook
 
-> Panduan ini mencakup setup lokal untuk development hingga deployment ke server production.
-
----
-
-## 📋 Daftar Isi
-
-- [Prerequisites](#-prerequisites)
-- [Setup Lokal (Development)](#-setup-lokal-development)
-- [Konfigurasi Environment](#️-konfigurasi-environment)
-- [Google OAuth Setup](#-google-oauth-setup-opsional)
-- [Deploy ke Production](#-deploy-ke-production)
-  - [Option A: VPS/Dedicated Server](#option-a-vpsdedicated-server)
-  - [Option B: Railway / Render](#option-b-railway--render)
-  - [Option C: AWS (EC2 + RDS)](#option-c-aws-ec2--rds)
-- [Konfigurasi Nginx](#-konfigurasi-nginx)
-- [SSL Certificate](#-ssl-certificate)
-- [Monitoring & Maintenance](#-monitoring--maintenance)
-- [Troubleshooting](#-troubleshooting)
+> Panduan setup lokal (development) hingga deployment dan hardening server production.
 
 ---
 
-## 📋 Prerequisites
+## Prerequisites
 
-| Kebutuhan | Versi Minimum | Download |
-|-----------|--------------|---------|
-| Node.js | 22.x LTS | [nodejs.org](https://nodejs.org/) |
-| MySQL | 8.0 | [mysql.com](https://www.mysql.com/downloads/) |
-| Git | Latest | [git-scm.com](https://git-scm.com/) |
-| npm | 10.x (bundled with Node) | — |
+| Kebutuhan | Versi Minimum |
+|-----------|---------------|
+| Node.js | 22.x LTS |
+| MySQL | 8.0 |
+| Git | Latest |
+| npm | 10.x |
 
-Untuk production tambahan:
-- **PM2**: Process manager (`npm install -g pm2`)
-- **Nginx**: Reverse proxy & static file server
-- **Certbot**: SSL certificate (Let's Encrypt)
+Tambahan untuk production: **PM2**, **Nginx**, dan **Certbot** (Let's Encrypt SSL).
 
 ---
 
-## 💻 Setup Lokal (Development)
+## Setup Lokal (Development)
 
-### 1. Clone Repository
+### 1. Clone & Buat Database
 
 ```bash
 git clone https://github.com/HandikaSinaga/Project-TA-Logbook-Presensi.git
 cd Project-TA-Logbook-Presensi
 ```
 
-### 2. Setup Database
-
-```bash
-# Login MySQL
-mysql -u root -p
-
-# Buat database
+```sql
 CREATE DATABASE db_presensi_ta CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
-EXIT;
 ```
 
-### 3. Setup Backend
+### 2. Setup Backend
 
 ```bash
 cd backend
-
-# Install dependencies
 npm install
-
-# Copy dan edit file environment
 cp .env.example .env
-# Edit .env sesuai konfigurasi lokal Anda
-
-# Jalankan migrasi database
+# Edit backend/.env
 npx sequelize-cli db:migrate
-
-# (Opsional) Isi sample data
-npx sequelize-cli db:seed:all
-
-# Jalankan development server
+npx sequelize-cli db:seed:all   # Opsional
 npm run dev
 ```
 
-✅ Backend berjalan di: `http://localhost:3001`
+Backend berjalan di `http://localhost:3001`.
 
-### 4. Setup Frontend
+### 3. Setup Frontend
 
 ```bash
 cd frontend
-
-# Install dependencies
 npm install
-
-# Jalankan development server
 npm run dev
 ```
 
-✅ Frontend berjalan di: `http://localhost:5173`
-
-### 5. Verifikasi
-
-Buka `http://localhost:5173` dan login dengan:
-- Admin: `admin@presensi.com` / `admin123`
-- Supervisor: `supervisor@presensi.com` / `super123`
-- User: `user@presensi.com` / `user123`
+Frontend berjalan di `http://localhost:5173`.
 
 ---
 
-## ⚙️ Konfigurasi Environment
-
-Buat file `backend/.env` berdasarkan `backend/.env.example`:
+## Konfigurasi Environment (`backend/.env`)
 
 ```env
-# ─── Application ───────────────────────────────────────────
+# Application
 APP_PORT=3001
 NODE_ENV=development        # development | production
 
-# ─── Database ──────────────────────────────────────────────
+# Database
 DB_HOST=localhost
 DB_PORT=3306
 DB_USER=root
 DB_PASSWORD=your_db_password
 DB_NAME=db_presensi_ta
 
-# ─── JWT Authentication ────────────────────────────────────
+# JWT Authentication
 # Generate: node -e "console.log(require('crypto').randomBytes(64).toString('hex'))"
 JWT_SECRET=your_jwt_secret_minimum_32_chars
-JWT_EXPIRES_IN=24h
 
-# ─── CORS ──────────────────────────────────────────────────
-# URL frontend (tanpa trailing slash)
-CORS_ORIGIN=http://localhost:5173
+# CORS (URL frontend production tanpa trailing slash)
+CLIENT_URL=http://localhost:5173
 
-# ─── Google OAuth (Opsional) ───────────────────────────────
+# Google OAuth (Opsional)
 GOOGLE_CLIENT_ID=
 GOOGLE_CLIENT_SECRET=
-GOOGLE_REDIRECT_URI=http://localhost:3001/api/auth/google/callback
-```
 
-### Generate JWT Secret
-
-```bash
-node -e "console.log(require('crypto').randomBytes(64).toString('hex'))"
+# Email SMTP (Opsional - Notifikasi In-App tetap aktif tanpa SMTP)
+EMAIL_HOST=smtp.gmail.com
+EMAIL_PORT=465
+EMAIL_USER=
+EMAIL_PASS=
 ```
 
 ### Nilai Wajib untuk Production
 
 ```env
 NODE_ENV=production
-DB_HOST=<ip-atau-hostname-server-db>
+DB_HOST=127.0.0.1
+DB_USER=presensi_user
 DB_PASSWORD=<password-kuat-minimal-20-karakter>
 JWT_SECRET=<random-64-hex-chars>
-CORS_ORIGIN=https://yourdomain.com
+CLIENT_URL=https://yourdomain.com
 ```
 
----
-
-## 🔐 Google OAuth Setup (Opsional)
-
-Jika ingin mengaktifkan login dengan Google:
-
-1. Buka [Google Cloud Console](https://console.cloud.google.com/)
-2. Buat project baru atau pilih project yang ada
-3. Aktifkan **Google+ API** dan **Google OAuth 2.0**
-4. Buka **Credentials** → **Create Credentials** → **OAuth 2.0 Client IDs**
-5. Application type: **Web application**
-6. Tambahkan **Authorized redirect URIs**:
-   - Development: `http://localhost:3001/api/auth/google/callback`
-   - Production: `https://yourdomain.com/api/auth/google/callback`
-7. Copy **Client ID** dan **Client Secret** ke `backend/.env`
+> **Penting:** Variabel CORS yang dibaca oleh `backend/index.js` adalah `CLIENT_URL` (bukan `CORS_ORIGIN`).
 
 ---
 
-## 🌐 Deploy ke Production
+## Google OAuth Setup (Opsional)
 
-### Option A: VPS/Dedicated Server
+1. Buka [Google Cloud Console](https://console.cloud.google.com/) -> **APIs & Services** -> **Credentials**.
+2. Buat **OAuth 2.0 Client ID** (tipe **Web application**).
+3. Tambahkan **Authorized JavaScript origins**:
+   - Development: `http://localhost:5173`
+   - Production: `https://yourdomain.com`
+4. Masukkan **Client ID** ke `GOOGLE_CLIENT_ID` di `backend/.env`.
 
-**Rekomendasi untuk:** Kontrol penuh, skala menengah.
+---
 
-**Provider:** DigitalOcean ($12/bln), Vultr ($12/bln), Linode ($12/bln), IDCloudHost (lokal)
+## Deploy ke Production (VPS Ubuntu 22.04)
 
-#### 1. Persiapan Server (Ubuntu 22.04)
+### 1. Persiapan Server
 
 ```bash
-# Update sistem
 sudo apt update && sudo apt upgrade -y
-
-# Install Node.js 22.x
 curl -fsSL https://deb.nodesource.com/setup_22.x | sudo -E bash -
-sudo apt-get install -y nodejs
-
-# Install MySQL
-sudo apt install mysql-server -y
+sudo apt-get install -y nodejs mysql-server nginx
 sudo mysql_secure_installation
-
-# Install PM2 & Nginx
 sudo npm install -g pm2
-sudo apt install nginx -y
 ```
 
-#### 2. Setup Database
+### 2. Buat User MySQL Khusus (Jangan Pakai `root`)
 
-```bash
-sudo mysql -u root -p
-
+```sql
 CREATE DATABASE db_presensi_ta CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
-CREATE USER 'presensi_user'@'localhost' IDENTIFIED BY 'StrongPassword123!';
-GRANT ALL PRIVILEGES ON db_presensi_ta.* TO 'presensi_user'@'localhost';
+CREATE USER 'presensi_user'@'localhost' IDENTIFIED BY 'GantiDenganPasswordKuat20+Karakter!';
+GRANT SELECT, INSERT, UPDATE, DELETE, CREATE, ALTER, INDEX, DROP, REFERENCES
+  ON db_presensi_ta.* TO 'presensi_user'@'localhost';
 FLUSH PRIVILEGES;
-EXIT;
 ```
 
-#### 3. Upload & Setup Aplikasi
+### 3. Deploy Backend & Build Frontend
 
 ```bash
-# Clone repository
 git clone https://github.com/HandikaSinaga/Project-TA-Logbook-Presensi.git /var/www/presensi
-cd /var/www/presensi
-
-# Setup backend
-cd backend
-npm install --production
+cd /var/www/presensi/backend
+npm install --omit=dev
 cp .env.example .env
-nano .env   # Edit dengan konfigurasi production
-
-# Jalankan migrasi
+nano .env
 npx sequelize-cli db:migrate
-
-# Setup permissions untuk uploads
 mkdir -p public/uploads
 chmod -R 755 public/uploads
-```
 
-#### 4. Build Frontend
-
-```bash
-# Di mesin lokal atau di server
-cd frontend
+cd /var/www/presensi/frontend
 npm install
 npm run build
-# Hasilnya ada di frontend/dist/
 ```
 
-Upload folder `dist/` ke `/var/www/presensi/frontend/dist/` di server.
-
-#### 5. Jalankan dengan PM2
+### 4. Jalankan Backend dengan PM2
 
 ```bash
 cd /var/www/presensi/backend
-
-# Start aplikasi
 pm2 start index.js --name "presensi-backend"
-
-# Auto-start saat server reboot
 pm2 startup
 pm2 save
 ```
 
-**Perintah PM2 berguna:**
-```bash
-pm2 status            # Lihat status semua proses
-pm2 logs presensi-backend   # Lihat log
-pm2 restart presensi-backend  # Restart
-pm2 stop presensi-backend     # Stop
-```
-
 ---
 
-### Option B: Railway / Render
-
-**Rekomendasi untuk:** Deploy cepat, tidak mau urus server.
-
-**Harga:** Railway ~$5-20/bln, Render ~$7-25/bln
-
-#### Railway
-
-1. Buat akun di [railway.app](https://railway.app)
-2. New Project → Deploy from GitHub repo
-3. Tambah **MySQL Plugin**
-4. Set environment variables di Railway dashboard
-5. Railway otomatis deploy saat push ke main branch
-
-#### Render
-
-1. Buat akun di [render.com](https://render.com)
-2. New → Web Service → Connect GitHub
-3. Build Command: `cd backend && npm install`
-4. Start Command: `cd backend && node index.js`
-5. Add environment variables
-6. Tambah **PostgreSQL** atau gunakan external MySQL
-
-> **Note:** Frontend bisa di-deploy terpisah ke **Vercel** atau **Netlify** (gratis untuk static sites).
-
----
-
-### Option C: AWS (EC2 + RDS)
-
-**Rekomendasi untuk:** Skala enterprise, kebutuhan tinggi.
-
-#### Komponen AWS
-
-| Komponen | Service AWS | Fungsi |
-|----------|-------------|--------|
-| Backend | EC2 (t3.micro) | Node.js server |
-| Database | RDS MySQL | Managed database |
-| File storage | S3 (opsional) | User uploads |
-| Frontend | S3 + CloudFront | Static hosting |
-| DNS + SSL | Route 53 + ACM | Domain & certificate |
-
-#### Setup Singkat EC2
-
-```bash
-# EC2 instance: Ubuntu 22.04 t3.micro (free tier eligible)
-# Security Group: Port 22 (SSH), 80 (HTTP), 443 (HTTPS), 3001 (API)
-
-# SSH ke EC2
-ssh -i your-key.pem ubuntu@your-ec2-ip
-
-# Install dependencies (sama dengan Option A)
-```
-
-#### Setup RDS
-
-1. RDS Console → Create database → MySQL 8.0
-2. Template: Free tier
-3. DB identifier: `presensi-db`
-4. Credentials: username + strong password
-5. Connectivity: same VPC sebagai EC2
-6. Update `DB_HOST` di `.env` dengan RDS endpoint
-
-#### Upload ke S3 (Opsional untuk file storage)
-
-Jika menggunakan S3, modifikasi `backend/utils/uploadHelper.js` untuk menggunakan AWS SDK:
-
-```bash
-npm install @aws-sdk/client-s3 @aws-sdk/lib-storage
-```
-
-Tambah ke `.env`:
-```env
-AWS_ACCESS_KEY_ID=your_access_key
-AWS_SECRET_ACCESS_KEY=your_secret_key
-AWS_S3_BUCKET=presensi-uploads
-AWS_REGION=ap-southeast-1
-```
-
----
-
-## 🔧 Konfigurasi Nginx
-
-Gunakan Nginx sebagai reverse proxy untuk backend dan serve static files untuk frontend.
-
-### File Konfigurasi
-
-```bash
-sudo nano /etc/nginx/sites-available/presensi
-```
+## Konfigurasi Nginx
 
 ```nginx
 server {
     listen 80;
     server_name yourdomain.com www.yourdomain.com;
+    client_max_body_size 55M;
 
-    # Frontend (React build)
     root /var/www/presensi/frontend/dist;
     index index.html;
 
     location / {
-        try_files $uri $uri/ /index.html;  # SPA routing
+        try_files $uri $uri/ /index.html;
     }
 
-    # Backend API proxy
     location /api/ {
-        proxy_pass http://localhost:3001;
+        proxy_pass http://127.0.0.1:3001;
         proxy_http_version 1.1;
-        proxy_set_header Upgrade $http_upgrade;
-        proxy_set_header Connection 'upgrade';
         proxy_set_header Host $host;
         proxy_set_header X-Real-IP $remote_addr;
         proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
         proxy_set_header X-Forwarded-Proto $scheme;
-        proxy_cache_bypass $http_upgrade;
     }
 
-    # Upload files (served directly)
     location /uploads/ {
         alias /var/www/presensi/backend/public/uploads/;
         expires 30d;
         add_header Cache-Control "public, immutable";
     }
-
-    # Socket.io
-    location /socket.io/ {
-        proxy_pass http://localhost:3001;
-        proxy_http_version 1.1;
-        proxy_set_header Upgrade $http_upgrade;
-        proxy_set_header Connection "upgrade";
-    }
 }
 ```
 
+Aktifkan SSL dengan Certbot:
 ```bash
-# Aktifkan site
-sudo ln -s /etc/nginx/sites-available/presensi /etc/nginx/sites-enabled/
-
-# Test konfigurasi
-sudo nginx -t
-
-# Reload Nginx
-sudo systemctl reload nginx
-```
-
----
-
-## 🔒 SSL Certificate
-
-Gunakan Let's Encrypt (gratis):
-
-```bash
-# Install Certbot
 sudo apt install certbot python3-certbot-nginx -y
-
-# Generate certificate
 sudo certbot --nginx -d yourdomain.com -d www.yourdomain.com
-
-# Auto-renew (sudah otomatis dengan systemd timer)
-sudo certbot renew --dry-run
-```
-
-Certbot otomatis update konfigurasi Nginx untuk menggunakan HTTPS.
-
----
-
-## 📊 Monitoring & Maintenance
-
-### Log Aplikasi
-
-```bash
-# PM2 logs real-time
-pm2 logs presensi-backend
-
-# Simpan logs ke file
-pm2 logs presensi-backend --lines 200 > app.log
-
-# Nginx logs
-sudo tail -f /var/log/nginx/access.log
-sudo tail -f /var/log/nginx/error.log
-```
-
-### Backup Database
-
-```bash
-# Manual backup
-mysqldump -u presensi_user -p db_presensi_ta > backup_$(date +%Y%m%d).sql
-
-# Cron job backup otomatis harian jam 02:00
-echo "0 2 * * * mysqldump -u presensi_user -p'password' db_presensi_ta > /backups/backup_\$(date +\%Y\%m\%d).sql" | crontab -
-```
-
-### Cleanup File Upload
-
-Jalankan secara berkala untuk hapus file orphan:
-
-```bash
-# Preview dulu
-node /var/www/presensi/backend/scripts/cleanupUploads.js --dry-run
-
-# Eksekusi jika sudah yakin
-node /var/www/presensi/backend/scripts/cleanupUploads.js
-
-# Cron bulanan
-echo "0 3 1 * * node /var/www/presensi/backend/scripts/cleanupUploads.js" | crontab -
-```
-
-### Update Aplikasi
-
-```bash
-cd /var/www/presensi
-
-# Pull perubahan terbaru
-git pull origin main
-
-# Update dependencies backend
-cd backend && npm install --production
-
-# Jalankan migrasi jika ada
-npx sequelize-cli db:migrate
-
-# Build frontend baru (jika ada perubahan frontend)
-cd ../frontend && npm install && npm run build
-
-# Restart backend
-pm2 restart presensi-backend
 ```
 
 ---
 
-## 🐛 Troubleshooting
+## Monitoring & Maintenance
 
-### Backend tidak bisa start
-
-```bash
-# Cek error log
-pm2 logs presensi-backend --err
-
-# Cek koneksi database
-mysql -h localhost -u presensi_user -p db_presensi_ta
-
-# Cek port tidak konflik
-netstat -tlnp | grep 3001
-```
-
-### Error 502 Bad Gateway
-
-- Backend tidak berjalan → `pm2 status` dan `pm2 restart presensi-backend`
-- Port salah di Nginx config → pastikan `proxy_pass http://localhost:3001`
-
-### Upload file gagal
-
-```bash
-# Cek permission folder uploads
-ls -la /var/www/presensi/backend/public/uploads/
-
-# Perbaiki permission
-chmod -R 755 /var/www/presensi/backend/public/uploads/
-chown -R www-data:www-data /var/www/presensi/backend/public/uploads/
-```
-
-### Database connection error di production
-
-```bash
-# Cek MySQL berjalan
-sudo systemctl status mysql
-
-# Cek RDS reachable (AWS)
-mysql -h <rds-endpoint> -u admin -p
-```
-
-### CORS error di production
-
-Update `backend/.env`:
-```env
-CORS_ORIGIN=https://yourdomain.com
-```
-
-Restart backend:
-```bash
-pm2 restart presensi-backend
-```
+- **Log Backend:** `pm2 logs presensi-backend`
+- **Backup Database:** Tersedia langsung dari Portal Admin -> **Backup Database** (manual maupun terjadwal otomatis).
+- **Cleanup Upload Orphan:**
+  ```bash
+  node /var/www/presensi/backend/scripts/cleanupUploads.js --dry-run
+  node /var/www/presensi/backend/scripts/cleanupUploads.js
+  ```
 
 ---
 
-## 📋 Deployment Checklist
+## Production Security & Go-Live Checklist
 
-Sebelum go-live, pastikan semua item ini sudah dilakukan:
-
-- [ ] `NODE_ENV=production` di `.env`
-- [ ] Database credentials production sudah diset
-- [ ] `JWT_SECRET` yang kuat (64+ karakter random hex)
-- [ ] `CORS_ORIGIN` sesuai domain production
-- [ ] Google OAuth redirect URI sudah diupdate
-- [ ] SSL certificate aktif (HTTPS)
-- [ ] Firewall hanya buka port 22, 80, 443
-- [ ] PM2 startup sudah dikonfigurasi
-- [ ] Backup database otomatis terjadwal
-- [ ] Folder uploads punya permission yang benar
-- [ ] `npm run build` frontend sudah dijalankan
-- [ ] Akun admin default sudah diganti passwordnya
-- [ ] Coba login dengan semua role
+- [ ] `NODE_ENV=production` di `backend/.env` (mengaktifkan HSTS, cookie `secure`, dan menyembunyikan detail error `5xx`)
+- [ ] User MySQL khusus non-`root` dengan hak akses hanya pada `db_presensi_ta`
+- [ ] Port `3306` MySQL ditutup dari publik (hanya `localhost` / VPC internal)
+- [ ] `JWT_SECRET` acak minimal 64 karakter hex
+- [ ] `CLIENT_URL` sesuai domain HTTPS production (tanpa trailing slash)
+- [ ] SSL certificate aktif (HTTPS) agar kamera & GPS presensi berjalan di browser
+- [ ] Firewall hanya membuka port `22`, `80`, dan `443`
+- [ ] Backup database otomatis aktif di Portal Admin
+- [ ] Password akun admin default sudah diganti
+- [ ] Konfigurasi SMTP diisi di `backend/.env` jika notifikasi email dibutuhkan
 
 ---
 
-**Last Updated:** Mei 2026  
+**Last Updated:** Desember 2026  
 **Maintainer:** Handika Sinaga

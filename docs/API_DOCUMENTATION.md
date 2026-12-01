@@ -1,38 +1,38 @@
-# 🔌 API Documentation — Sistem Presensi & Logbook
+# API Documentation - Sistem Presensi & Logbook
 
 **Base URL:** `http://localhost:3001/api`  
 **Format:** JSON  
-**Auth:** `Authorization: Bearer <token>`
+**Auth:** `Authorization: Bearer <token>`  
+**Rate Limiting:** `apiRateLimiter` (300 req/menit per sesi user) & `authRateLimiter` (20 req/15 menit per IP+email)
 
 ---
 
-## 📋 Daftar Isi
+## Daftar Isi
 
-- [Authentication](#-authentication)
-- [Public Config](#-public-config)
-- [User Endpoints](#-user-endpoints-apituser)
-- [Supervisor Endpoints](#-supervisor-endpoints-apisupervisor)
-- [Admin Endpoints](#-admin-endpoints-apiadmin)
-- [Response Format](#-response-format-standar)
-- [Error Codes](#-error-codes)
+- [Authentication](#authentication)
+- [Public Config](#public-config)
+- [In-App Notifications (`/api/notifications`)](#in-app-notifications-apinotifications)
+- [User Endpoints (`/api/user`)](#user-endpoints-apiuser)
+- [Supervisor Endpoints (`/api/supervisor`)](#supervisor-endpoints-apisupervisor)
+- [Admin Endpoints (`/api/admin`)](#admin-endpoints-apiadmin)
+- [Admin Reports & Database Backup](#admin-reports--database-backup-terbaru)
+- [Response Format](#response-format-standar)
+- [Error Codes](#error-codes)
 
 ---
 
-## 🔐 Authentication
+## Authentication
 
-**Base path:** `/api/auth`  
 **Prefix routes:** langsung di `/api` (tanpa `/auth`)
 
-| Method | Endpoint | Auth | Deskripsi |
-|--------|----------|------|-----------|
-| POST | `/api/login` | ❌ | Login email + password |
-| POST | `/api/register` | ❌ | Register user baru |
-| POST | `/api/google-idtoken` | ❌ | Login dengan Google ID Token |
-| GET | `/api/google` | ❌ | Redirect Google OAuth |
-| GET | `/api/google/callback` | ❌ | Google OAuth callback |
-| POST | `/api/logout` | ✅ | Logout & invalidate session |
-| GET | `/api/me` | ✅ | Ambil data user saat ini |
-| POST | `/api/refresh` | ❌ | Refresh access token |
+| Method | Endpoint | Auth | Rate Limit | Deskripsi |
+|--------|----------|------|------------|-----------|
+| POST | `/api/login` | Tidak | 20/15m (IP+email) | Login email + password (`remember: true` = 30d, `false` = 1d) |
+| POST | `/api/register` | Tidak | 20/15m (IP+email) | Register user baru |
+| POST | `/api/google-idtoken` | Tidak | 20/15m (IP) | Login dengan Google ID Token |
+| POST | `/api/logout` | Ya | API default | Logout & hapus cookie sesi |
+| GET | `/api/me` | Ya | API default | Ambil data user saat ini |
+| POST | `/api/refresh` | Tidak | 20/15m (IP) | Refresh access token |
 
 ### POST `/api/login`
 
@@ -677,6 +677,73 @@ Field: file (Excel .xlsx/.xls)
 {
   "success": true,
   "data": [ ... ],
+---
+
+## In-App Notifications (`/api/notifications`)
+
+**Guard:** `authMiddleware` (berlaku untuk `user`, `supervisor`, dan `admin`)
+
+| Method | Endpoint | Deskripsi |
+|--------|----------|-----------|
+| GET | `/notifications` | Daftar notifikasi user (`?page=1&limit=25&unread_only=true`) |
+| GET | `/notifications/unread-count` | Jumlah notifikasi belum dibaca |
+| PATCH | `/notifications/read-all` | Tandai semua notifikasi sudah dibaca |
+| PATCH | `/notifications/:id/read` | Tandai satu notifikasi sudah dibaca |
+| DELETE | `/notifications/:id` | Hapus satu notifikasi |
+
+> **Retensi Otomatis:** Notifikasi yang sudah dibaca (`is_read = true`) dan berusia lebih dari 30 hari dihapus otomatis setiap hari pukul `08:00 WIB`. Notifikasi belum dibaca tidak dihapus otomatis.
+
+---
+
+## Admin Reports & Database Backup (Terbaru)
+
+### Laporan & Export Excel (`/api/admin/reports`)
+
+Mendukung query filter `start_date`, `end_date`, `division_id`, `user_ids` (multi-user), `periode`, `sumber_magang`, dan `status`.
+
+| Method | Endpoint | Deskripsi |
+|--------|----------|-----------|
+| GET | `/admin/reports/attendance` | Laporan presensi (smart GPS/IP location fallback) |
+| GET | `/admin/reports/logbook` | Laporan logbook lengkap (termasuk `not_filled`, `reviewer` + role, catatan review) |
+| GET | `/admin/reports/izin` | Laporan izin (`izin_sakit`, `izin_keperluan`, `reviewer` + role) |
+| GET | `/admin/reports/division` | Laporan performa per divisi |
+| GET | `/admin/reports/supervisor` | Laporan performa review per supervisor |
+| GET | `/admin/reports/summary` | Ringkasan eksekutif lintas modul |
+| GET | `/admin/reports/{attendance,logbook,izin,division,supervisor,summary}/export` | Unduh file Excel (`.xlsx`), termasuk 5-sheet untuk `summary` |
+
+### Database Backup & Restore (`/api/admin/backup`)
+
+Seluruh operasi destruktif/restore mewajibkan verifikasi ulang password admin (`password`).
+
+| Method | Endpoint | Deskripsi |
+|--------|----------|-----------|
+| GET | `/admin/backup` | Daftar file backup & konfigurasi scheduler |
+| POST | `/admin/backup/create` | Buat backup database manual (`.sql.gz`) |
+| GET | `/admin/backup/download/:filename` | Unduh file backup |
+| POST | `/admin/backup/restore` | Restore database dari file backup atau upload `.sql`/`.sql.gz` (maks 50 MB) |
+| DELETE | `/admin/backup/:filename` | Hapus file backup |
+| PUT | `/admin/backup/schedule` | Atur jadwal backup otomatis |
+
+---
+
+## Response Format Standar
+
+### Sukses (Single Object)
+
+```json
+{
+  "success": true,
+  "data": { ... },
+  "message": "Optional success message"
+}
+```
+
+### Sukses (Paginated List)
+
+```json
+{
+  "success": true,
+  "data": [ ... ],
   "pagination": {
     "page": 1,
     "limit": 20,
@@ -700,33 +767,32 @@ Field: file (Excel .xlsx/.xls)
 
 ---
 
-## ❌ Error Codes
+## Error Codes
 
 | HTTP | Code | Penyebab | Solusi |
 |------|------|----------|--------|
-| 400 | — | Request tidak valid / field wajib kosong | Cek body request |
-| 401 | — | Token tidak ada atau tidak valid | Login ulang |
-| 401 | — | Token expired | Login ulang |
+| 400 | - | Request tidak valid / konten file tidak sesuai magic bytes | Cek body request / format file |
+| 401 | - | Token tidak ada, tidak valid, atau expired | Login ulang |
 | 403 | `ACCOUNT_DEACTIVATED` | Akun user dinonaktifkan | Hubungi admin |
 | 403 | `DIVISION_DEACTIVATED` | Divisi dinonaktifkan | Hubungi admin |
 | 403 | `DIVISION_PERIODE_ENDED` | Periode divisi sudah berakhir | Hubungi admin |
-| 403 | — | Role tidak cukup | Gunakan akun dengan role yang sesuai |
-| 404 | — | Resource tidak ditemukan | Cek ID yang digunakan |
-| 409 | — | Konflik data (email duplikat, dll) | Cek data yang dikirim |
-| 422 | — | Validasi gagal | Cek format field |
-| 429 | — | Rate limit terlampaui | Tunggu beberapa menit |
-| 500 | — | Error server | Cek log backend |
+| 403 | - | Role tidak cukup / akses lintas divisi / CSRF origin mismatch | Gunakan akun & origin yang valid |
+| 404 | - | Resource tidak ditemukan | Cek ID yang digunakan |
+| 409 | - | Konflik data (email/divisi duplikat, logbook tanggal sama) | Cek data yang dikirim |
+| 422 | - | Validasi gagal | Cek format field |
+| 429 | - | Rate limit terlampaui (cek header `Retry-After`) | Tunggu sesuai `Retry-After` |
+| 500 | - | Error server (detail internal disembunyikan di production) | Cek log backend |
 
 ---
 
-## 🧪 Contoh Testing dengan cURL
+## Contoh Testing dengan cURL
 
 ### Login
 
 ```bash
 curl -X POST http://localhost:3001/api/login \
   -H "Content-Type: application/json" \
-  -d '{"email":"admin@presensi.com","password":"admin123"}'
+  -d '{"email":"admin@example.com","password":"Password123!","remember":true}'
 ```
 
 ### Gunakan Token
@@ -734,15 +800,15 @@ curl -X POST http://localhost:3001/api/login \
 ```bash
 TOKEN="eyJhbGciOiJIUzI1NiIsInR..."
 
-# Ambil daftar user
-curl http://localhost:3001/api/admin/users \
+# Cek notifikasi belum dibaca
+curl http://localhost:3001/api/notifications/unread-count \
   -H "Authorization: Bearer $TOKEN"
 
 # Buat logbook
 curl -X POST http://localhost:3001/api/user/logbook \
   -H "Authorization: Bearer $TOKEN" \
   -H "Content-Type: application/json" \
-  -d '{"date":"2026-05-21","activity":"Testing API","progress":80}'
+  -d '{"date":"2026-12-01","activity":"Testing API","description":"Verifikasi endpoint"}'
 ```
 
 ### Upload File (Check-in dengan foto)
@@ -751,12 +817,11 @@ curl -X POST http://localhost:3001/api/user/logbook \
 curl -X POST http://localhost:3001/api/user/attendance/check-in \
   -H "Authorization: Bearer $TOKEN" \
   -F "photo=@/path/to/selfie.jpg" \
-  -F "work_type=offsite" \
-  -F "reason=WFH hari ini"
+  -F "offsite_reason=WFH hari ini"
 ```
 
 ---
 
-**Last Updated:** Mei 2026  
+**Last Updated:** Desember 2026  
 **Maintainer:** Handika Sinaga  
 **Base URL Production:** Sesuaikan dengan domain deployment

@@ -1,4 +1,4 @@
-# 🚀 Sistem Presensi & Logbook
+# Sistem Presensi & Logbook
 
 [![Node.js](https://img.shields.io/badge/Node.js-22.x-339933?logo=node.js&logoColor=white)](https://nodejs.org/)
 [![React](https://img.shields.io/badge/React-18.3.1-61DAFB?logo=react&logoColor=black)](https://reactjs.org/)
@@ -6,113 +6,123 @@
 [![MySQL](https://img.shields.io/badge/MySQL-8.0-4479A1?logo=mysql&logoColor=white)](https://www.mysql.com/)
 [![License](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 
-Sistem manajemen presensi dan logbook modern berbasis web untuk organisasi/instansi magang. Dibangun dengan **React 18** (Frontend) dan **Express.js** (Backend), dengan kontrol akses berbasis role, notifikasi real-time, dan pelaporan komprehensif.
+Sistem manajemen presensi, logbook harian, dan perizinan berbasis web untuk organisasi/instansi magang. Dibangun dengan **React 18 + Vite** (Frontend) dan **Express.js + Sequelize + MySQL** (Backend), dilengkapi kontrol akses berbasis role, notifikasi in-app dan email SMTP, backup database terjadwal, serta pelaporan & ekspor Excel multi-sheet.
 
 ---
 
-## 📋 Daftar Isi
+## Daftar Isi
 
-- [Fitur Utama](#-fitur-utama)
-- [Teknologi](#-teknologi)
-- [Struktur Project](#-struktur-project)
-- [Quick Start](#-quick-start)
-- [Konfigurasi Environment](#️-konfigurasi-environment)
-- [Development](#-development)
-- [Dokumentasi Lengkap](#-dokumentasi-lengkap)
-- [Lisensi](#-lisensi)
-
----
-
-## ✨ Fitur Utama
-
-### 👥 Manajemen User & Divisi
-- **Multi-role System**: Admin, Supervisor, dan User dengan permission granular
-- **Lifecycle Management**: Aktivasi/nonaktivasi user dan divisi — data terhenti otomatis saat nonaktif
-- **Import/Export User**: Manajemen massal via Excel template
-- **Manajemen Divisi**: Organisasi per divisi dengan periode/batch
-- **Reset Password**: Admin dapat reset password user
-
-### 📅 Sistem Presensi
-- **Check-in/Check-out**: Verifikasi lokasi berbasis GPS + IP/WiFi
-- **Deteksi Tipe Kerja**: Onsite (di kantor) atau Offsite otomatis
-- **Capture Foto**: Selfie untuk verifikasi identitas
-- **Auto Checkout**: Checkout otomatis di akhir hari kerja
-- **Kalender Kerja**: Hari libur nasional, cuti bersama, jadwal custom
-
-### 📝 Manajemen Logbook
-- **Tracking Aktivitas Harian**: Deskripsi aktivitas dengan progress persentase
-- **Attachment File**: Upload dokumen pendukung
-- **Sistem Review**: Supervisor dapat review dan approve logbook
-
-### 🏖️ Manajemen Izin
-- **Multiple Leave Types**: Sakit, cuti, keperluan pribadi, dan lainnya
-- **Durasi Multi-hari**: Support izin beberapa hari sekaligus
-- **Workflow Approval**: Request → Supervisor Review → Keputusan
-- **Upload Dokumen**: Lampirkan surat keterangan
-
-### 📊 Laporan & Analitik
-- **Dashboard Real-time**: Statistik terkini per role
-- **Multiple Report Types**: Laporan presensi, logbook, dan izin
-- **Advanced Filters**: Filter divisi (searchable), periode, tanggal range, dan user spesifik
-- **Export ke Excel**: Format profesional dengan data lengkap
-
-### 🔒 Keamanan
-- **JWT + DB Validation**: Token diverifikasi ke DB setiap request — akun nonaktif langsung ditolak
-- **Google OAuth 2.0**: Login dengan akun Google
-- **Password Hashing**: Bcrypt dengan salt rounds
-- **Role-based Access Control**: Permission granular per role
-- **Division Active Guard**: Operasi data diblokir jika divisi sedang nonaktif
+- [Fitur Utama](#fitur-utama)
+- [Teknologi](#teknologi)
+- [Struktur Project](#struktur-project)
+- [Quick Start](#quick-start)
+- [Konfigurasi Environment](#konfigurasi-environment)
+- [Development](#development)
+- [Dokumentasi Lengkap](#dokumentasi-lengkap)
+- [Troubleshooting](#troubleshooting)
+- [Lisensi](#lisensi)
 
 ---
 
-## 🛠 Teknologi
+## Fitur Utama
+
+### Manajemen User & Divisi
+- **Multi-role System**: Admin, Supervisor, dan User (Karyawan) dengan permission ketat per role.
+- **Lifecycle Management**: Aktivasi/nonaktivasi user dan divisi; operasi tulis terhenti otomatis saat nonaktif sementara data historis tetap aman.
+- **Import/Export Excel**: Manajemen massal user dan divisi lewat template Excel (`.xlsx`) lengkap dengan pratinjau perubahan.
+- **Manajemen Divisi**: Modal tambah/edit divisi dengan validasi nama unik, aturan 1 supervisor per divisi, periode/batch, serta riwayat penuh saat serah-terima supervisor.
+- **Reset Password**: Admin dapat mereset password user; user dapat mengganti password dengan verifikasi password lama.
+
+### Sistem Presensi
+- **Check-in / Check-out**: Verifikasi lokasi berbasis GPS + IP/WiFi kantor.
+- **Deteksi Tipe Kerja**: Otomatis menentukan `onsite` (kantor) atau `offsite` (luar kantor).
+- **Capture Foto**: Wajib foto selfie untuk presensi offsite (disimpan terorganisir & tervalidasi magic bytes).
+- **Auto Checkout & Backfill**: Checkout otomatis akhir hari kerja dan backfill absen untuk hari kerja terlewat.
+- **Kalender Kerja & Sinkronisasi Libur**: Hari libur nasional (sinkron otomatis via `HolidaySyncService`), cuti bersama, dan kalender kerja interaktif lintas role.
+
+### Manajemen Logbook
+- **Aktivitas Harian**: Pencatatan aktivitas harian lengkap dengan lampiran pendukung dan deteksi otomatis `not_filled` pada hari kerja yang tidak diisi.
+- **Workflow Review**: Supervisor divisi dan Admin dapat menyetujui atau menolak logbook beserta catatan review; karyawan dapat memperbaiki dan mengajukan ulang logbook yang ditolak.
+
+### Manajemen Izin
+- **Tipe Izin**: Izin Sakit (`izin_sakit`) dan Izin Keperluan (`izin_keperluan`) dengan dukungan multi-hari, validasi kuota tahunan, dan batas pengajuan (H-1).
+- **Workflow Approval**: Pengajuan -> Review Supervisor/Admin -> Persetujuan/Penolakan lengkap dengan lampiran surat (JPG/PNG/PDF) dan catatan review.
+
+### Notifikasi In-App & Email (SMTP)
+- **Notifikasi In-App (Always-On)**: Lonceng notifikasi aktif untuk **User**, **Supervisor**, dan **Admin** (pengajuan logbook baru, revisi logbook, pengajuan izin, hasil review, serta eskalasi SLA).
+- **Auto-Retention**: Notifikasi yang sudah dibaca dan berumur lebih dari 30 hari dibersihkan otomatis setiap hari pukul 08:00 WIB.
+- **Email SMTP (Opsional)**: Terintegrasi Nodemailer dengan dukungan hot-reload `.env` dari Pengaturan Admin, auto-trim Gmail App Password, timeout aman, dan status koneksi jujur di UI.
+
+### Laporan, Analitik, & Backup Database
+- **6 Jenis Laporan Admin**: Presensi, Logbook, Izin, Performa Divisi, Performa Supervisor, dan Ringkasan Eksekutif.
+- **Filter Lanjutan**: Rentang tanggal (termasuk preset Semua Periode), divisi, multi-user, periode, sumber magang, dan status.
+- **Export Excel Profesional**: Format `.xlsx` (termasuk Ringkasan Eksekutif 5-sheet) lengkap dengan nama & role reviewer serta catatan review informatif.
+- **Backup & Restore Database**: Backup manual/terjadwal (`.sql` / `.sql.gz`) dan restore dengan verifikasi ulang password admin.
+
+### Keamanan
+- **JWT + DB Active Check**: Setiap request memverifikasi JWT dan status `is_active` langsung ke database; sesi tersimpan lintas tab baru dengan masa berlaku JWT (`1d` / `30d`).
+- **Rate Limiting Ramah Wi-Fi Kantor**: `authRateLimiter` (20 percobaan / 15 menit per IP+email) dan `apiRateLimiter` (300 req/menit per sesi user) agar karyawan yang berbagi 1 IP Wi-Fi kantor tidak saling memblokir.
+- **Proteksi XSS, SQLi, CSRF, IDOR, & Path Traversal**: ORM Sequelize terparameterisasi, `sanitizeBody` global, escape HTML di frontend, validasi `Origin` CSRF, pembatasan akses lintas divisi untuk Supervisor, serta verifikasi magic bytes pada file upload.
+- **Google OAuth 2.0**: Opsi login cepat menggunakan akun Google.
+
+---
+
+## Teknologi
 
 ### Backend
 
 | Teknologi | Versi | Fungsi |
 |-----------|-------|--------|
-| **Node.js** | 22.x | Runtime environment |
-| **Express.js** | 4.19.2 | Web framework |
+| **Node.js** | 22.x | Runtime environment (ESM) |
+| **Express.js** | 4.19.2 | REST API web framework |
 | **MySQL** | 8.0+ | Relational database |
-| **Sequelize** | 6.37.3 | ORM |
-| **JWT** | 9.0.2 | Authentication |
-| **Bcrypt** | 5.1.1 | Password hashing |
+| **Sequelize** | 6.37.3 | ORM & migrasi |
+| **jsonwebtoken** | 9.0.2 | JWT authentication |
+| **bcryptjs** | 3.0.3 | Password hashing |
 | **Multer** | 1.4.5 | File upload handling |
-| **Sharp** | latest | Image optimization (WebP) |
-| **ExcelJS** | 4.4.0 | Excel export |
-| **Node-cron** | 3.0.3 | Scheduled tasks |
-| **Socket.io** | latest | Real-time notifications |
+| **Sharp** | 0.34.5 | Image optimization (WebP) |
+| **ExcelJS** | 4.4.0 | Export & import Excel |
+| **PDFKit** | 0.17.2 | PDF generation |
+| **Nodemailer** | 6.9.14 | Email SMTP notifications |
+| **node-cron** | 4.2.1 | Scheduled jobs (auto-checkout, digest, backup, cleanup) |
+| **google-auth-library** | 10.5.0 | Google OAuth 2.0 verification |
 
 ### Frontend
 
 | Teknologi | Versi | Fungsi |
 |-----------|-------|--------|
 | **React** | 18.3.1 | UI library |
-| **Vite** | 5.3.4 | Build tool & dev server |
+| **Vite** | 5.4.x | Build tool & dev server |
 | **React Router** | 6.26.0 | Client-side routing |
-| **Axios** | 1.7.7 | HTTP client |
-| **Bootstrap** | 5.3.3 | CSS framework |
+| **Axios** | 1.7.7 | HTTP client + auth interceptors |
+| **Bootstrap** | 5.3.3 | CSS framework (Light & Dark mode) |
 | **React Bootstrap** | 2.10.4 | React UI components |
 | **React Hot Toast** | 2.4.1 | Toast notifications |
 
 ---
 
-## 📁 Struktur Project
+## Struktur Project
 
-```
+```text
 Project-TA-Logbook-Presensi/
 ├── backend/                         # Express.js API Server (Port 3001)
 │   ├── config/
 │   │   ├── config.js                # Sequelize DB config
 │   │   └── uploadConfig.js          # Multer upload config
 │   ├── controllers/                 # Business logic handlers
-│   │   ├── AuthController.js
 │   │   ├── AttendanceController.js
+│   │   ├── AuthController.js
+│   │   ├── BackupController.js
 │   │   ├── CalendarController.js
+│   │   ├── ConfigController.js
 │   │   ├── DashboardController.js
 │   │   ├── DivisionController.js
+│   │   ├── HolidayController.js
 │   │   ├── LeaveController.js
+│   │   ├── LocationController.js
 │   │   ├── LogbookController.js
+│   │   ├── NotificationController.js
+│   │   ├── OfficeNetworkController.js
 │   │   ├── ProfileController.js
 │   │   ├── ReportController.js
 │   │   ├── SettingsController.js
@@ -125,117 +135,92 @@ Project-TA-Logbook-Presensi/
 │   │   ├── auth.js                  # JWT + DB is_active validation
 │   │   ├── checkDivisionActive.js   # Division lifecycle guard
 │   │   ├── divisionAccessControl.js # Division access control
-│   │   ├── roleCheck.js             # Role-based access
-│   │   ├── validateWorkday.js       # Workday validation
-│   │   └── uploadAvatar.js          # Avatar upload handler
-│   ├── models/
-│   │   ├── index.js                 # Model associations
-│   │   ├── attendanceModels/
-│   │   ├── divisionsModels/
-│   │   ├── leaveModels/
-│   │   ├── logbookModels/
-│   │   ├── officeNetworkModels/
-│   │   ├── settingsModels/
-│   │   └── usersModels/
+│   │   ├── inputValidator.js        # Param validation & XSS sanitization
+│   │   ├── rateLimiter.js           # NAT-friendly auth & API rate limiter
+│   │   ├── roleCheck.js             # Role-based access control
+│   │   ├── uploadAvatar.js          # Avatar upload handler
+│   │   └── validateWorkday.js       # Workday validation
+│   ├── models/                      # Sequelize models & associations
 │   ├── routes/
 │   │   ├── index.js
 │   │   ├── adminRoutes.js
 │   │   ├── authRoutes.js
+│   │   ├── notificationRoutes.js
 │   │   ├── supervisorRoutes.js
 │   │   └── userRoutes.js
-│   ├── scripts/
-│   │   └── cleanupUploads.js        # Storage cleanup utility
 │   ├── services/
-│   │   ├── AttendanceService.js     # Attendance backfill logic
-│   │   ├── ExportService.js         # Excel export
+│   │   ├── AttendanceService.js
+│   │   ├── DatabaseBackupService.js
+│   │   ├── ExportService.js
+│   │   ├── HolidaySyncService.js
 │   │   ├── ImportExportUserService.js
+│   │   ├── NotificationService.js
 │   │   └── WorkCalendarService.js
 │   ├── utils/
+│   │   ├── autoCheckoutScheduler.js # Daily cron (auto-checkout, digest, escalation, cleanup)
 │   │   ├── dateHelper.js
 │   │   ├── locationHelper.js
 │   │   ├── timeValidationHelper.js
-│   │   └── uploadHelper.js          # Organized file storage
-│   ├── public/
-│   │   └── uploads/                 # File storage (lihat struktur di docs/)
-│   │       ├── attendance/
-│   │       ├── avatars/
-│   │       ├── leave/
-│   │       └── logbook/
+│   │   └── uploadHelper.js          # Organized storage + magic-byte scan
+│   ├── public/uploads/
 │   ├── .env.example
-│   ├── index.js                     # Server entry point
+│   ├── index.js
 │   └── package.json
 │
 ├── frontend/                        # React SPA (Port 5173)
 │   ├── src/
-│   │   ├── assets/styles/           # CSS (index.css, darkmode.css)
-│   │   ├── components/layout/       # Layout components per role
-│   │   ├── context/                 # React Context (Theme, Auth, etc.)
-│   │   ├── hooks/                   # Custom React hooks
-│   │   ├── roles/                   # Pages per role
-│   │   │   ├── admin/
-│   │   │   ├── supervisor/
-│   │   │   ├── user/
-│   │   │   └── public/              # Login & public pages
-│   │   ├── utils/
-│   │   │   ├── axiosInstance.jsx    # Axios with interceptors
-│   │   │   ├── Constant.jsx         # App constants
-│   │   │   └── ProtectedRoute.jsx   # Route guard
-│   │   ├── App.jsx
-│   │   └── main.jsx
-│   ├── index.html
+│   │   ├── assets/styles/           # theme.css, admin.css, supervisor.css, user.css
+│   │   ├── components/              # Common UI, NotificationBell, Layout per role
+│   │   ├── context/                 # Theme & Auth context
+│   │   ├── roles/                   # Pages per role (admin, supervisor, user, public)
+│   │   ├── services/                # API service wrappers
+│   │   └── utils/                   # axiosInstance, storageHelper, ProtectedRoute
 │   ├── vite.config.js
 │   └── package.json
 │
 ├── docs/                            # Dokumentasi teknis
-│   ├── README.md                    # Docs index (file ini)
-│   ├── DEPLOYMENT_GUIDE.md          # Panduan deployment
-│   └── ARCHITECTURE.md              # Arsitektur sistem
-│
-├── .gitignore
-├── LICENSE
-└── README.md                        # File ini
+│   ├── README.md                    # Index dokumentasi & quick reference
+│   ├── ARCHITECTURE.md              # Arsitektur, security model, & storage
+│   ├── API_DOCUMENTATION.md         # Referensi endpoint REST API
+│   └── DEPLOYMENT_GUIDE.md          # Panduan setup & deployment production
+└── README.md
 ```
 
 ---
 
-## 🚀 Quick Start
+## Quick Start
 
 ### Prerequisites
+- **Node.js** >= 22.x
+- **MySQL** >= 8.0
+- **Git**
 
-- **Node.js** ≥ 22.x → [nodejs.org](https://nodejs.org/)
-- **MySQL** ≥ 8.0 → [mysql.com](https://www.mysql.com/downloads/)
-- **Git** → [git-scm.com](https://git-scm.com/)
-
-### 1. Clone Repository
+### 1. Clone & Buat Database
 
 ```bash
 git clone https://github.com/HandikaSinaga/Project-TA-Logbook-Presensi.git
 cd Project-TA-Logbook-Presensi
 ```
 
-### 2. Setup Database
-
-```bash
-mysql -u root -p
+```sql
 CREATE DATABASE db_presensi_ta CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
-EXIT;
 ```
 
-### 3. Setup Backend
+### 2. Setup Backend
 
 ```bash
 cd backend
 npm install
 cp .env.example .env
-# Edit .env dengan konfigurasi Anda
+# Edit backend/.env sesuai konfigurasi lokal
 npx sequelize-cli db:migrate
-npx sequelize-cli db:seed:all  # Opsional: sample data
+npx sequelize-cli db:seed:all   # Opsional: data awal
 npm run dev
 ```
 
-✅ Backend berjalan di `http://localhost:3001`
+Backend berjalan di `http://localhost:3001`.
 
-### 4. Setup Frontend
+### 3. Setup Frontend
 
 ```bash
 cd frontend
@@ -243,23 +228,15 @@ npm install
 npm run dev
 ```
 
-✅ Frontend berjalan di `http://localhost:5173`
+Frontend berjalan di `http://localhost:5173`.
 
-> **Note:** Frontend **tidak memerlukan** file `.env`. Semua konfigurasi (Google Client ID, API URL) diambil dari backend melalui endpoint `/api/config`.
-
-### 5. Akun Default
-
-| Role | Email | Password |
-|------|-------|----------|
-| Admin | `admin@presensi.com` | `admin123` |
-| Supervisor | `supervisor@presensi.com` | `super123` |
-| User | `user@presensi.com` | `user123` |
+> **Catatan:** Frontend tidak memerlukan file `.env`. Konfigurasi publik (Google Client ID, nama aplikasi) diambil otomatis dari `GET /api/config`.
 
 ---
 
-## ⚙️ Konfigurasi Environment
+## Konfigurasi Environment
 
-Buat file `backend/.env` berdasarkan template `backend/.env.example`:
+Salin `backend/.env.example` menjadi `backend/.env`:
 
 ```env
 # Application
@@ -276,103 +253,75 @@ DB_NAME=db_presensi_ta
 # JWT
 JWT_SECRET=your_jwt_secret_key_minimum_32_characters
 
-# Google OAuth (Opsional)
-GOOGLE_CLIENT_ID=your_google_client_id
-GOOGLE_CLIENT_SECRET=your_google_client_secret
+# CORS (URL frontend production tanpa trailing slash)
+CLIENT_URL=http://localhost:5173
 
-# CORS
-CORS_ORIGIN=http://localhost:5173
+# Google OAuth (Opsional)
+GOOGLE_CLIENT_ID=
+GOOGLE_CLIENT_SECRET=
+
+# Email SMTP (Opsional - In-App Notification tetap aktif tanpa SMTP)
+EMAIL_HOST=smtp.gmail.com
+EMAIL_PORT=465
+EMAIL_USER=
+EMAIL_PASS=
 ```
 
-Generate JWT secret yang aman:
+Generate `JWT_SECRET` aman:
 ```bash
 node -e "console.log(require('crypto').randomBytes(64).toString('hex'))"
 ```
 
 ---
 
-## 👨‍💻 Development
-
-### Available Scripts
+## Development
 
 **Backend:**
 ```bash
-npm run dev     # Development mode (nodemon auto-reload)
+npm run dev     # Development mode (nodemon)
 npm start       # Production mode
 ```
 
 **Frontend:**
 ```bash
-npm run dev     # Development server (Vite HMR)
-npm run build   # Production build → dist/
+npm run dev     # Vite dev server
+npm run build   # Production build -> dist/
 npm run preview # Preview production build
 ```
 
 **Utility:**
 ```bash
-# Cleanup orphaned upload files (tidak ada di DB)
 cd backend
-node scripts/cleanupUploads.js --dry-run  # Preview dulu
-node scripts/cleanupUploads.js            # Eksekusi
-
-# Database management
-npx sequelize-cli db:migrate              # Run migrations
-npx sequelize-cli db:migrate:undo         # Rollback migration
-npx sequelize-cli db:seed:all             # Run all seeders
+node scripts/cleanupUploads.js --dry-run  # Preview file orphan
+node scripts/cleanupUploads.js            # Hapus file orphan
 ```
 
 ---
 
-## 📚 Dokumentasi Lengkap
-
-Dokumentasi teknis tersedia di folder [`docs/`](./docs/README.md):
+## Dokumentasi Lengkap
 
 | Dokumen | Deskripsi |
 |---------|-----------|
-| [docs/README.md](./docs/README.md) | Index dokumentasi & Quick Reference |
-| [docs/ARCHITECTURE.md](./docs/ARCHITECTURE.md) | Arsitektur sistem, security model, storage |
-| [docs/DEPLOYMENT_GUIDE.md](./docs/DEPLOYMENT_GUIDE.md) | Panduan deployment production |
+| [docs/README.md](./docs/README.md) | Index dokumentasi, quick reference, & skema tabel utama |
+| [docs/ARCHITECTURE.md](./docs/ARCHITECTURE.md) | Arsitektur sistem, model keamanan 30-poin, notifikasi, & storage |
+| [docs/API_DOCUMENTATION.md](./docs/API_DOCUMENTATION.md) | Daftar lengkap endpoint REST API |
+| [docs/DEPLOYMENT_GUIDE.md](./docs/DEPLOYMENT_GUIDE.md) | Panduan deployment & checklist keamanan production |
+| [frontend/BUILD_INSTRUCTIONS.md](./frontend/BUILD_INSTRUCTIONS.md) | Solusi build frontend di Windows / PowerShell |
 
 ---
 
-## 🐛 Troubleshooting
+## Troubleshooting
 
-**Database Connection Error:**
-```bash
-# Verifikasi MySQL berjalan
-mysql -u root -p
-# Cek DB_HOST, DB_USER, DB_PASSWORD di .env
-```
-
-**Port Already In Use:**
-```bash
-# Windows
-netstat -ano | findstr :3001
-taskkill /PID <PID> /F
-```
-
-**CORS Error:**
-- Pastikan `CORS_ORIGIN` di `backend/.env` sesuai dengan URL frontend (tanpa trailing slash)
-
-**Akun Tidak Bisa Login:**
-- Pastikan `is_active = true` di tabel `users`
-- Cek apakah divisi user juga masih aktif (`is_active = true` di tabel `divisions`)
+- **Database Connection Error:** Pastikan MySQL aktif dan kredensial `DB_*` di `backend/.env` benar.
+- **CORS Error di Production:** Pastikan `CLIENT_URL` di `backend/.env` sesuai domain frontend tanpa trailing slash.
+- **Akun Tidak Bisa Login:** Cek `is_active = 1` pada tabel `users` dan `divisions`.
+- **SMTP Belum Terhubung:** Cek status koneksi di Portal Admin -> Pengaturan -> Tab Izin & Notifikasi. Setelah `EMAIL_USER`/`EMAIL_PASS` diisi di `backend/.env`, simpan pengaturan agar SMTP otomatis reload.
 
 ---
 
-## 📝 Lisensi
+## Lisensi
 
 Project ini dilisensikan di bawah **[MIT License](LICENSE)**.
 
----
-
-## 👨‍💻 Author
-
-**Handika Sinaga**
-
-- GitHub: [@HandikaSinaga](https://github.com/HandikaSinaga)
-- Repository: [Project-TA-Logbook-Presensi](https://github.com/HandikaSinaga/Project-TA-Logbook-Presensi)
-
----
-
-**Made with ❤️ for Tugas Akhir**
+**Last Updated:** Desember 2026  
+**Maintainer:** Handika Sinaga
