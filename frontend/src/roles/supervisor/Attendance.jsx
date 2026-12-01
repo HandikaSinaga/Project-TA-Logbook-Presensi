@@ -60,6 +60,7 @@ const Attendance = () => {
     const [pagination, setPagination] = useState(null);
     const [searchTerm, setSearchTerm] = useState("");
     const debouncedSearch = useDebounce(searchTerm, 320);
+    const fetchReqIdRef = useRef(0);
 
     // Stats
     const [stats, setStats] = useState({
@@ -127,6 +128,7 @@ const Attendance = () => {
     ]);
 
     const fetchAttendances = async () => {
+        const reqId = ++fetchReqIdRef.current;
         try {
             setLoading(true);
             const params = {
@@ -162,6 +164,7 @@ const Attendance = () => {
             const response = await axiosInstance.get("/supervisor/attendance", {
                 params,
             });
+            if (reqId !== fetchReqIdRef.current) return;
 
             const data = response.data.data || [];
             setAttendances(data);
@@ -188,10 +191,13 @@ const Attendance = () => {
                 });
             }
         } catch (error) {
+            if (reqId !== fetchReqIdRef.current) return;
             console.error("Error fetching attendances:", error);
             toast.error("Gagal memuat data presensi");
         } finally {
-            setLoading(false);
+            if (reqId === fetchReqIdRef.current) {
+                setLoading(false);
+            }
         }
     };
 
@@ -375,11 +381,6 @@ const Attendance = () => {
             {/* Header */}
             <div className="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-4">
                 <div>
-                    <nav aria-label="breadcrumb" className="mb-1">
-                        <span className="small text-primary fw-medium">
-                            Home <span className="mx-1">&raquo;</span> Presensi Tim
-                        </span>
-                    </nav>
                     <h1 className="page-title mb-1">Riwayat Presensi</h1>
                     <p className="page-desc mb-0">
                         Monitor riwayat presensi anggota divisi Anda

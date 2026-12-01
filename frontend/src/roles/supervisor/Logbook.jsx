@@ -143,6 +143,7 @@ const SupervisorLogbook = () => {
 
     const [page, setPage] = useState(1);
     const [pagination, setPagination] = useState(null);
+    const fetchReqIdRef = useRef(0);
     const [stats, setStats] = useState({
         total: 0,
         pending: 0,
@@ -157,6 +158,7 @@ const SupervisorLogbook = () => {
     }, [searchTerm]);
 
     const fetchLogbooks = useCallback(async () => {
+        const reqId = ++fetchReqIdRef.current;
         try {
             setLoading(true);
             const params = { page, limit: 20 };
@@ -180,6 +182,7 @@ const SupervisorLogbook = () => {
                 axiosInstance.get("/supervisor/logbook", { params }),
                 axiosInstance.get("/supervisor/logbook/stats", { params: statsParams }),
             ]);
+            if (reqId !== fetchReqIdRef.current) return;
 
             const data = dataRes.data.data || [];
             setLogbooks(Array.isArray(data) ? data : []);
@@ -194,10 +197,13 @@ const SupervisorLogbook = () => {
                 not_filled: s.not_filled ?? 0,
             });
         } catch (error) {
+            if (reqId !== fetchReqIdRef.current) return;
             console.error("Error fetching logbooks:", error);
             toast.error("Gagal memuat logbook tim");
         } finally {
-            setLoading(false);
+            if (reqId === fetchReqIdRef.current) {
+                setLoading(false);
+            }
         }
     }, [
         page,
@@ -398,13 +404,13 @@ const SupervisorLogbook = () => {
             {/* Header */}
             <div className="d-flex flex-column flex-sm-row justify-content-between align-items-sm-center gap-2 mb-4">
                 <div>
-                    <h2 className="mb-1 fs-4 fs-md-2 fw-bold">
+                    <h1 className="page-title mb-1">
                         <i
                             className="bi bi-journal-check text-primary me-2"
                             aria-hidden="true"
                         />
                         Audit Logbook Tim
-                    </h2>
+                    </h1>
                     <p className="text-muted mb-0 small">
                         Tinjau, setujui, atau berikan catatan perbaikan pada
                         logbook anggota divisi Anda.
@@ -657,7 +663,7 @@ const SupervisorLogbook = () => {
                                             <th className="text-center py-3" style={{ width: "54px" }}>No</th>
                                             <th className="px-3 py-3">Karyawan</th>
                                             <th className="py-3">Tanggal</th>
-                                            <th className="py-3">
+                                            <th className="py-3 col-desc-fixed">
                                                 Aktivitas &amp; Deskripsi
                                             </th>
                                             <th className="py-3 text-center">
@@ -760,7 +766,7 @@ const SupervisorLogbook = () => {
                                                             </div>
                                                         )}
                                                     </td>
-                                                    <td className="py-3" style={{ maxWidth: "280px" }}>
+                                                    <td className="py-3 col-desc-fixed">
                                                         <div
                                                             className="fw-semibold text-clamp-2"
                                                             title={logbook.activity || ""}
@@ -768,21 +774,14 @@ const SupervisorLogbook = () => {
                                                             {logbook.activity ||
                                                                 "-"}
                                                         </div>
-                                                        <div
-                                                            className="text-muted small"
-                                                            style={{
-                                                                maxWidth: "280px",
-                                                                display:
-                                                                    "-webkit-box",
-                                                                WebkitLineClamp: 2,
-                                                                WebkitBoxOrient:
-                                                                    "vertical",
-                                                                overflow:
-                                                                    "hidden",
-                                                            }}
-                                                        >
-                                                            {logbook.description}
-                                                        </div>
+                                                        {logbook.description && (
+                                                            <div
+                                                                className="text-muted small text-clamp-2"
+                                                                title={logbook.description}
+                                                            >
+                                                                {logbook.description}
+                                                            </div>
+                                                        )}
                                                     </td>
                                                     <td className="py-3 text-center">
                                                         <Badge bg={statusBadge.bg}>

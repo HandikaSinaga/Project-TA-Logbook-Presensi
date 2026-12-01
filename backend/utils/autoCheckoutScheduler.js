@@ -320,10 +320,11 @@ const markAbsences = async () => {
             return;
         }
 
-        // Find all active users with active divisions
+        // Find all active users (role: "user" ONLY — never supervisor/admin) with active divisions
         // Only those who were assigned to a division on or before today
         const users = await User.findAll({
             where: {
+                role: "user",
                 is_active: true,
                 division_id: { [Op.ne]: null },
                 [Op.or]: [
@@ -452,9 +453,10 @@ const markMissingLogbooks = async () => {
             return;
         }
 
-        // Find all active users with active divisions
+        // Find all active users (role: "user" ONLY — never supervisor/admin) with active divisions
         const users = await User.findAll({
             where: {
+                role: "user",
                 is_active: true,
                 division_id: { [Op.ne]: null },
                 [Op.or]: [

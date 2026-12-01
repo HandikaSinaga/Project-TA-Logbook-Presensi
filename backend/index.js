@@ -66,7 +66,15 @@ app.use(sanitizeBody);
 // Centralized routes
 app.use("/api", router);
 
-// Public folder for uploads
+// Public folder for uploads (allow cross-origin image reads for avatar crop editor)
+app.use(
+    "/uploads",
+    (req, res, next) => {
+        res.setHeader("Cross-Origin-Resource-Policy", "cross-origin");
+        next();
+    },
+    express.static("public/uploads"),
+);
 app.use(express.static("public"));
 
 // Health check

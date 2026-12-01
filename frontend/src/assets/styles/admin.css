@@ -434,21 +434,113 @@
     margin: 0 auto;
 }
 
+.page-title,
 .admin-page .page-title,
 .supervisor-page .page-title,
 .user-page .page-title {
     font-size: clamp(1.35rem, 2.2vw, 1.75rem);
     font-weight: 700;
+    line-height: 1.25;
     color: var(--text-primary);
-    margin-bottom: 0.25rem;
+    margin-top: 0 !important;
+    margin-bottom: 0.35rem !important;
 }
 
+.page-desc,
 .admin-page .page-desc,
 .supervisor-page .page-desc,
-.user-page .page-desc {
-    font-size: 0.92rem;
+.user-page .page-desc,
+.admin-content .page-title + p {
+    font-size: 0.9rem !important;
+    line-height: 1.45 !important;
+    color: var(--text-secondary) !important;
+    margin-top: 0 !important;
+    margin-bottom: 0 !important;
+}
+
+/* Remove duplicate outer padding/top-margin on page root wrappers inside .admin-content
+   so every page header starts at the exact same distance below AppBreadcrumb */
+.admin-content > :not(.app-breadcrumb-nav) {
+    padding: 0 !important;
+    margin-top: 0 !important;
+}
+
+/* Uniform vertical gap between page header block and main content across all roles */
+.admin-content > :not(.app-breadcrumb-nav) > :first-child:has(.page-title),
+.admin-content > :not(.app-breadcrumb-nav) > .page-title:first-child {
+    margin-top: 0 !important;
+    margin-bottom: 1.25rem !important;
+}
+
+@media (max-width: 575.98px) {
+    .page-title,
+    .admin-page .page-title,
+    .supervisor-page .page-title,
+    .user-page .page-title {
+        font-size: 1.25rem;
+    }
+    .page-desc,
+    .admin-page .page-desc,
+    .supervisor-page .page-desc,
+    .user-page .page-desc,
+    .admin-content .page-title + p {
+        font-size: 0.82rem !important;
+    }
+}
+
+/* ==========================================================================
+   UNIFIED BREADCRUMB NAVIGATION (All Roles, Light & Dark Theme Ready)
+   ========================================================================== */
+.app-breadcrumb-nav {
+    margin-bottom: 0.65rem;
+}
+
+.app-breadcrumb-list {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.25rem;
+    list-style: none;
+    margin: 0;
+    padding: 0;
+    font-size: 0.8125rem;
+    line-height: 1.4;
+}
+
+.app-breadcrumb-item {
+    display: inline-flex;
+    align-items: center;
+    min-width: 0;
+}
+
+.app-breadcrumb-sep {
+    font-size: 0.68rem;
+    color: var(--text-muted);
+    margin: 0 0.35rem;
+    flex-shrink: 0;
+}
+
+.app-breadcrumb-link {
+    display: inline-flex;
+    align-items: center;
     color: var(--text-secondary);
-    margin-bottom: 1.25rem;
+    font-weight: 500;
+    text-decoration: none;
+    border-radius: 6px;
+    padding: 0.1rem 0.25rem;
+    margin-left: -0.25rem;
+    transition: color 0.15s ease, background-color 0.15s ease;
+}
+
+.app-breadcrumb-link:hover {
+    color: var(--primary);
+    background-color: var(--primary-soft);
+    text-decoration: none;
+}
+
+.app-breadcrumb-current {
+    color: var(--text-primary);
+    font-weight: 600;
 }
 
 /* Vivid Table Action Buttons (Reference Image 2 Style) */

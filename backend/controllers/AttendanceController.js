@@ -791,8 +791,13 @@ class AttendanceController {
             const limitNum = parseInt(limit) || 20;
             const offset = (pageNum - 1) * limitNum;
 
-            const whereClause = {};
-            const userWhereClause = { division_id: supervisor.division_id };
+            const whereClause = {
+                division_id: { [Op.or]: [supervisor.division_id, null] },
+            };
+            const userWhereClause = {
+                division_id: supervisor.division_id,
+                role: "user",
+            };
 
             // Apply user filters
             if (periode) userWhereClause.periode = periode;
@@ -955,9 +960,11 @@ class AttendanceController {
                 order: [
                     ["date", "DESC"],
                     ["check_in_time", "DESC"],
+                    ["id", "DESC"],
                 ],
                 limit: limitNum,
                 offset: offset,
+                subQuery: false,
             });
 
             const attendances = attendancesRaw.map((a) => {
@@ -1099,7 +1106,7 @@ class AttendanceController {
             const offset = (pageNum - 1) * limitNum;
 
             const whereClause = {};
-            const userWhereClause = {};
+            const userWhereClause = { role: "user" };
 
             if (periode) userWhereClause.periode = periode;
             if (sumber_magang) userWhereClause.sumber_magang = sumber_magang;
@@ -1190,12 +1197,11 @@ class AttendanceController {
                 whereClause.check_in_time = { [Op.ne]: null };
             }
 
-            const hasUserFilter = Object.keys(userWhereClause).length > 0;
             const userIncludeCount = {
                 model: User,
                 as: "user",
-                where: hasUserFilter ? userWhereClause : undefined,
-                required: hasUserFilter,
+                where: userWhereClause,
+                required: true,
                 attributes: [],
             };
 
@@ -1203,7 +1209,8 @@ class AttendanceController {
                 {
                     model: User,
                     as: "user",
-                    where: hasUserFilter ? userWhereClause : undefined,
+                    where: userWhereClause,
+                    required: true,
                     attributes: [
                         "id",
                         "name",
@@ -1254,9 +1261,11 @@ class AttendanceController {
                 order: [
                     ["date", "DESC"],
                     ["check_in_time", "DESC"],
+                    ["id", "DESC"],
                 ],
                 limit: limitNum,
                 offset: offset,
+                subQuery: false,
             });
 
             const attendances = attendancesRaw.map((a) => {
@@ -1311,6 +1320,8 @@ class AttendanceController {
                     {
                         model: User,
                         as: "user",
+                        where: { role: "user" },
+                        required: true,
                         attributes: [
                             "id",
                             "name",
@@ -1382,19 +1393,21 @@ class AttendanceController {
                 },
             ];
 
-            const userWhereClause = {};
+            const userWhereClause = { role: "user" };
             if (division_id) userWhereClause.division_id = division_id;
             if (periode) userWhereClause.periode = periode;
             if (sumber_magang) userWhereClause.sumber_magang = sumber_magang;
-            
-            if (Object.keys(userWhereClause).length > 0) {
-                include[0].where = userWhereClause;
-            }
+
+            include[0].where = userWhereClause;
+            include[0].required = true;
 
             const attendances = await Attendance.findAll({
                 where: whereClause,
                 include,
-                order: [["date", "DESC"]],
+                order: [
+                    ["date", "DESC"],
+                    ["id", "DESC"],
+                ],
             });
 
             res.json({

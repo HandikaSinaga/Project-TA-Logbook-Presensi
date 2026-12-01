@@ -85,6 +85,7 @@ const AdminAttendance = () => {
     // Pagination state
     const [page, setPage] = useState(1);
     const [pagination, setPagination] = useState(null);
+    const fetchReqIdRef = useRef(0);
 
     // View mode
     const [viewMode, setViewMode] = useState("table"); // table or grid
@@ -200,6 +201,7 @@ const AdminAttendance = () => {
     };
 
     const fetchAttendances = async (silent = false) => {
+        const reqId = ++fetchReqIdRef.current;
         try {
             if (!silent) setLoading(true);
             else setRefreshing(true);
@@ -224,6 +226,7 @@ const AdminAttendance = () => {
             const response = await axiosInstance.get("/admin/attendances", {
                 params,
             });
+            if (reqId !== fetchReqIdRef.current) return;
 
             const raw = response.data.data || [];
             const data = Array.isArray(raw) ? raw : [];
@@ -278,13 +281,16 @@ const AdminAttendance = () => {
                 });
             }
         } catch (error) {
+            if (reqId !== fetchReqIdRef.current) return;
             console.error("Error fetching attendances:", error);
             if (!silent) {
                 toast.error("Gagal memuat data presensi");
             }
         } finally {
-            setLoading(false);
-            setRefreshing(false);
+            if (reqId === fetchReqIdRef.current) {
+                setLoading(false);
+                setRefreshing(false);
+            }
         }
     };
 
@@ -602,11 +608,6 @@ const AdminAttendance = () => {
             {/* Header */}
             <div className="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-4">
                 <div>
-                    <nav aria-label="breadcrumb" className="mb-1">
-                        <span className="small text-primary fw-medium">
-                            Home <span className="mx-1">&raquo;</span> Monitoring Presensi
-                        </span>
-                    </nav>
                     <h1 className="page-title mb-1">Monitoring Presensi</h1>
                     <p className="page-desc mb-0">
                         Kelola dan monitor data presensi karyawan

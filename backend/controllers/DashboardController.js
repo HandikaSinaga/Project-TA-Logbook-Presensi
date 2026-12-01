@@ -656,8 +656,30 @@ class DashboardController {
                         },
                     ],
                 }),
-                Leave.count({ where: { status: "pending" } }),
-                Logbook.count({ where: { status: "pending" } }),
+                Leave.count({
+                    where: { status: "pending" },
+                    include: [
+                        {
+                            model: User,
+                            as: "user",
+                            attributes: [],
+                            where: { role: "user" },
+                            required: true,
+                        },
+                    ],
+                }),
+                Logbook.count({
+                    where: { status: "pending" },
+                    include: [
+                        {
+                            model: User,
+                            as: "user",
+                            attributes: [],
+                            where: { role: "user" },
+                            required: true,
+                        },
+                    ],
+                }),
                 Attendance.findAll({
                     where: {
                         date: { [Op.between]: [todayStart, todayEnd] },

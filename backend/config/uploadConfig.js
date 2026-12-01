@@ -15,7 +15,8 @@
  * - Performant: Prevents filesystem slowdown from too many files in one folder
  */
 
-import { createUploadMiddleware } from "../utils/uploadHelper.js";
+import multer from "multer";
+import { createUploadMiddleware, imageFileFilter } from "../utils/uploadHelper.js";
 
 // Attendance photo uploads (check-in/check-out photos)
 export const uploadAttendancePhoto = createUploadMiddleware(
@@ -44,10 +45,38 @@ export const uploadLogbookAttachment = createUploadMiddleware(
     }
 );
 
-// User avatar/profile photo uploads
-export const uploadProfilePhoto = createUploadMiddleware("avatar", "avatar", {
-    limits: { fileSize: 2 * 1024 * 1024 }, // 2MB
-});
+// User avatar/profile photo uploads (in-memory so ProfileController validates & optimizes with Sharp)
+const avatarMulter = multer({
+    storage: multer.memoryStorage(),
+    limits: { fileSize: 5 * 1024 * 1024 }, // 5MB raw upload before optimization
+    fileFilter: imageFileFilter,
+}).single("avatar");
+
+export const uploadProfilePhoto = (req, res, next) => {
+    avatarMulter(req, res, (err) => {
+        if (!err) return next();
+
+        if (err instanceof multer.MulterError) {
+            if (err.code === "LIMIT_FILE_SIZE") {
+                return res.status(400).json({
+                    success: false,
+                    message: "Ukuran file foto maksimal 5MB.",
+                });
+            }
+            return res.status(400).json({
+                success: false,
+                message: `Gagal mengunggah file: ${err.message}`,
+            });
+        }
+
+        return res.status(400).json({
+            success: false,
+            message:
+                err.message ||
+                "Format file tidak didukung. Gunakan JPG, PNG, GIF, atau WEBP.",
+        });
+    });
+};
 
 // Alias for consistency
 export const uploadAvatar = uploadProfilePhoto;

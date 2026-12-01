@@ -95,10 +95,10 @@ const AdminSystemSettings = () => {
         <div className="admin-system-settings p-4">
             <div className="d-flex justify-content-between align-items-center mb-4">
                 <div>
-                    <h2 className="mb-1">
+                    <h1 className="page-title mb-1">
                         <i className="bi bi-gear-fill me-2"></i>
                         Pengaturan Sistem
-                    </h2>
+                    </h1>
                     <p className="text-muted mb-0">
                         Konfigurasi sistem untuk attendance dan logbook user
                     </p>

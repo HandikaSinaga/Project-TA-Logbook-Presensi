@@ -21,8 +21,8 @@ class AttendanceService {
                 include: [{ model: Division, as: 'division', attributes: ['id', 'is_active', 'is_active_periode'] }],
             });
 
-            // Skip jika user tidak ditemukan atau tidak punya divisi
-            if (!user || !user.division_id) return;
+            // Skip jika user tidak ditemukan, bukan role user, atau tidak punya divisi
+            if (!user || user.role !== "user" || !user.division_id) return;
 
             // Skip jika user dinonaktifkan
             if (!user.is_active) {

@@ -3,6 +3,7 @@ import axiosInstance from "../../utils/axiosInstance";
 import toast from "react-hot-toast";
 import AppModal from "../../components/common/AppModal";
 import ConfirmModal from "../../components/common/ConfirmModal";
+import StatusBadge from "../../components/common/StatusBadge";
 
 const OfficeLocations = () => {
     const [loading, setLoading] = useState(true);
@@ -386,10 +387,10 @@ const OfficeLocations = () => {
         <div className="office-locations p-4">
             <div className="d-flex justify-content-between align-items-center mb-4">
                 <div>
-                    <h2 className="mb-1">
+                    <h1 className="page-title mb-1">
                         <i className="bi bi-geo-alt-fill text-info me-2"></i>
                         Manajemen Lokasi Kantor
-                    </h2>
+                    </h1>
                     <p className="text-muted mb-0">
                         Kelola WiFi dan GPS untuk deteksi ONSITE/OFFSITE
                     </p>
@@ -476,7 +477,7 @@ const OfficeLocations = () => {
                         <table className="table table-hover mb-0 align-middle">
                             <thead className="table-light">
                                 <tr>
-                                    <th className="px-4">Nama Kantor</th>
+                                    <th className="px-4 col-desc-fixed">Nama Kantor</th>
                                     <th>WiFi/IP Detection</th>
                                     <th>GPS Detection</th>
                                     <th className="text-center">Status</th>
@@ -487,13 +488,16 @@ const OfficeLocations = () => {
                                 {offices.length > 0 ? (
                                     offices.map((office) => (
                                         <tr key={office.id}>
-                                            <td className="px-4">
+                                            <td className="px-4 col-desc-fixed">
                                                 <div>
-                                                    <strong className="d-block">
+                                                    <strong className="d-block text-break">
                                                         {office.name}
                                                     </strong>
                                                     {office.description && (
-                                                        <small className="text-muted">
+                                                        <small
+                                                            className="text-muted text-clamp-2 d-block"
+                                                            title={office.description}
+                                                        >
                                                             {office.description}
                                                         </small>
                                                     )}
@@ -555,18 +559,8 @@ const OfficeLocations = () => {
                                                     </span>
                                                 )}
                                             </td>
-                                            <td className="text-center">
-                                                <span
-                                                    className={`badge bg-${
-                                                        office.is_active
-                                                            ? "success"
-                                                            : "danger"
-                                                    }`}
-                                                >
-                                                    {office.is_active
-                                                        ? "Aktif"
-                                                        : "Nonaktif"}
-                                                </span>
+                                            <td className="text-center text-nowrap">
+                                                <StatusBadge active={office.is_active} />
                                             </td>
                                             <td className="text-center">
                                                 <div className="btn-group btn-group-sm">

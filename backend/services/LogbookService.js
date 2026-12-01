@@ -19,8 +19,8 @@ class LogbookService {
     async ensureLogbookRecords(userId, startDate, endDate) {
         try {
             const user = await User.findByPk(userId);
-            // Hanya backfill jika user sudah di divisi
-            if (!user || !user.division_id) return;
+            // Hanya backfill untuk karyawan (role user) aktif yang sudah di divisi
+            if (!user || user.role !== "user" || !user.is_active || !user.division_id) return;
 
             const start = moment(startDate).tz(TIMEZONE).startOf("day");
             const end = moment(endDate).tz(TIMEZONE).startOf("day");

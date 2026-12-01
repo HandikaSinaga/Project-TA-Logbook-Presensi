@@ -100,6 +100,7 @@ const SupervisorLeave = () => {
     // Pagination state
     const [page, setPage] = useState(1);
     const [pagination, setPagination] = useState(null);
+    const fetchReqIdRef = useRef(0);
 
     // Stats
     const [stats, setStats] = useState({
@@ -143,6 +144,7 @@ const SupervisorLeave = () => {
     };
 
     const fetchLeaves = async () => {
+        const reqId = ++fetchReqIdRef.current;
         try {
             setLoading(true);
             const params = {
@@ -178,6 +180,7 @@ const SupervisorLeave = () => {
             const response = await axiosInstance.get("/supervisor/izin", {
                 params,
             });
+            if (reqId !== fetchReqIdRef.current) return;
             const data = response.data.data || response.data || [];
             const leavesArray = Array.isArray(data) ? data : [];
             setLeaves(leavesArray);
@@ -213,10 +216,13 @@ const SupervisorLeave = () => {
                 });
             }
         } catch (error) {
+            if (reqId !== fetchReqIdRef.current) return;
             console.error("Error fetching leaves:", error);
             toast.error("Gagal memuat data izin");
         } finally {
-            setLoading(false);
+            if (reqId === fetchReqIdRef.current) {
+                setLoading(false);
+            }
         }
     };
 
@@ -463,10 +469,10 @@ const SupervisorLeave = () => {
             {/* Header */}
             <div className="d-flex justify-content-between align-items-center mb-4">
                 <div>
-                    <h2 className="mb-1">
+                    <h1 className="page-title mb-1">
                         <i className="bi bi-calendar-check text-primary me-2"></i>
-                        Riwayat Izin & Cuti Tim
-                    </h2>
+                        Riwayat Izin &amp; Cuti Tim
+                    </h1>
                     <p className="text-muted mb-0">
                         Review dan kelola pengajuan izin/cuti anggota divisi
                         Anda
@@ -854,11 +860,29 @@ const SupervisorLeave = () => {
                                                             {formatDateDMY(leave.created_at)}
                                                         </span>
                                                     </td>
-                                                    <td className="py-3 text-nowrap">
+                                                    <td className="py-3" style={{ maxWidth: "220px" }}>
                                                         <Badge bg={statusBadge.bg}>
                                                             <i className={`bi bi-${statusBadge.icon} me-1`}></i>
                                                             {statusBadge.text}
                                                         </Badge>
+                                                        {leave.status === "rejected" && (
+                                                            <div
+                                                                className="small text-danger mt-1 text-clamp-2"
+                                                                title={
+                                                                    leave.rejection_reason ||
+                                                                    leave.review_notes ||
+                                                                    "Tidak ada alasan penolakan"
+                                                                }
+                                                            >
+                                                                <i
+                                                                    className="bi bi-chat-left-dots me-1"
+                                                                    aria-hidden="true"
+                                                                />
+                                                                {leave.rejection_reason ||
+                                                                    leave.review_notes ||
+                                                                    "Alasan belum dicantumkan"}
+                                                            </div>
+                                                        )}
                                                     </td>
                                                     <td
                                                         className="py-3 text-center text-nowrap"
@@ -967,6 +991,24 @@ const SupervisorLeave = () => {
                                                     Ajuan: {formatDateDMY(leave.created_at)}
                                                 </span>
                                             </div>
+                                            {leave.status === "rejected" && (
+                                                <div
+                                                    className="small text-danger rounded-2 px-2 py-1 mb-2"
+                                                    style={{
+                                                        backgroundColor: "var(--danger-soft)",
+                                                        border: "1px solid var(--danger-soft-border)",
+                                                    }}
+                                                >
+                                                    <i
+                                                        className="bi bi-x-circle-fill me-1"
+                                                        aria-hidden="true"
+                                                    />
+                                                    <strong>Alasan ditolak:</strong>{" "}
+                                                    {leave.rejection_reason ||
+                                                        leave.review_notes ||
+                                                        "Alasan belum dicantumkan"}
+                                                </div>
+                                            )}
                                             {leave.status === "pending" && (
                                                 <div
                                                     className="d-flex gap-2 pt-2 border-top"

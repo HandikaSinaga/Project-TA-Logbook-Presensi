@@ -79,6 +79,7 @@ const AdminLogbook = () => {
     const [pagination, setPagination] = useState(null);
     const [searchTerm, setSearchTerm] = useState("");
     const [debouncedSearch, setDebouncedSearch] = useState("");
+    const fetchReqIdRef = useRef(0);
 
     const [searchParams, setSearchParams] = useSearchParams();
     const initialDeepLink = parseModuleDeepLink(searchParams, [
@@ -187,6 +188,7 @@ const AdminLogbook = () => {
     }, []);
 
     const fetchLogbooks = useCallback(async () => {
+        const reqId = ++fetchReqIdRef.current;
         try {
             setLoading(true);
             const params = { page, limit: 20 };
@@ -213,6 +215,7 @@ const AdminLogbook = () => {
                 axiosInstance.get("/admin/logbook", { params }),
                 axiosInstance.get("/admin/logbook/stats", { params: statsParams }),
             ]);
+            if (reqId !== fetchReqIdRef.current) return;
 
             const data = dataRes.data.data || [];
             setLogbooks(Array.isArray(data) ? data : []);
@@ -227,13 +230,16 @@ const AdminLogbook = () => {
                 not_filled: s.not_filled ?? 0,
             });
         } catch (error) {
+            if (reqId !== fetchReqIdRef.current) return;
             console.error("Fetch logbook error:", error);
             toast.error(
                 error.response?.data?.message || "Gagal memuat data logbook",
             );
             setLogbooks([]);
         } finally {
-            setLoading(false);
+            if (reqId === fetchReqIdRef.current) {
+                setLoading(false);
+            }
         }
     }, [
         page,
@@ -437,13 +443,13 @@ const AdminLogbook = () => {
             {/* Header */}
             <div className="d-flex flex-column flex-sm-row justify-content-between align-items-sm-center gap-2 mb-4">
                 <div>
-                    <h2 className="mb-1 fs-4 fs-md-2 fw-bold">
+                    <h1 className="page-title mb-1">
                         <i
                             className="bi bi-journal-check me-2 text-primary"
                             aria-hidden="true"
                         />
                         Monitoring &amp; Audit Logbook
-                    </h2>
+                    </h1>
                     <p className="text-muted mb-0 small">
                         Pantau aktivitas harian seluruh divisi serta lakukan
                         audit persetujuan atau penolakan bila diperlukan.
@@ -708,7 +714,7 @@ const AdminLogbook = () => {
                                             <th className="px-3 py-3">Karyawan</th>
                                             <th className="py-3">Divisi</th>
                                             <th className="py-3">Tanggal</th>
-                                            <th className="py-3">Aktivitas</th>
+                                            <th className="py-3 col-desc-fixed">Aktivitas</th>
                                             <th className="py-3 text-center">
                                                 Status
                                             </th>
@@ -813,7 +819,7 @@ const AdminLogbook = () => {
                                                             </div>
                                                         )}
                                                     </td>
-                                                    <td className="py-3" style={{ maxWidth: "280px" }}>
+                                                    <td className="py-3 col-desc-fixed">
                                                         <div
                                                             className="fw-semibold text-clamp-2 small"
                                                             title={logbook.activity || ""}

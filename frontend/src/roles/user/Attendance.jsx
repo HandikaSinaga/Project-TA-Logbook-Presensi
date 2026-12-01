@@ -975,11 +975,6 @@ const Attendance = () => {
         return (
             <div className="user-attendance">
                 <div className="mb-4">
-                    <nav aria-label="breadcrumb" className="mb-1">
-                        <span className="small text-primary fw-medium">
-                            Home <span className="mx-1">&raquo;</span> Presensi
-                        </span>
-                    </nav>
                     <h1 className="page-title mb-0">Presensi Saya</h1>
                 </div>
                 <div className="card border-0 shadow-sm text-center p-4 p-md-5">
@@ -1100,14 +1095,9 @@ const Attendance = () => {
 
     return (
         <div className="user-attendance">
-            {/* Breadcrumb & Header */}
+            {/* Header */}
             <div className="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-4">
                 <div>
-                    <nav aria-label="breadcrumb" className="mb-1">
-                        <span className="small text-primary fw-medium">
-                            Home <span className="mx-1">&raquo;</span> Presensi
-                        </span>
-                    </nav>
                     <h1 className="page-title mb-1">Presensi Saya</h1>
                     <p className="page-desc mb-0">
                         Check-in, check-out, dan pantau riwayat kehadiran Anda.

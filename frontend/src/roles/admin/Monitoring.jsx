@@ -52,6 +52,7 @@ const Monitoring = () => {
     // Auto refresh
     const [autoRefresh, setAutoRefresh] = useState(false);
     const refreshInterval = useRef(null);
+    const fetchReqIdRef = useRef(0);
 
     // Pagination
     const [currentPage, setCurrentPage] = useState(1);
@@ -60,11 +61,11 @@ const Monitoring = () => {
     useEffect(() => {
         fetchDivisions();
         fetchUsers();
-        fetchAttendances();
     }, []);
 
     useEffect(() => {
         fetchAttendances();
+        // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [filters, selectedUserIds]);
 
     useEffect(() => {
@@ -145,38 +146,34 @@ const Monitoring = () => {
     };
 
     const fetchAttendances = async (silent = false) => {
+        const reqId = ++fetchReqIdRef.current;
         try {
             if (!silent) setLoading(true);
             else setRefreshing(true);
 
             const params = new URLSearchParams();
+            params.append("limit", "500");
             if (filters.date) params.append("date", filters.date);
             if (filters.division_id)
                 params.append("division_id", filters.division_id);
             if (filters.status) params.append("status", filters.status);
             if (filters.work_type)
                 params.append("work_type", filters.work_type);
+            if (filters.sumber_magang)
+                params.append("sumber_magang", filters.sumber_magang);
+            if (filters.periode)
+                params.append("periode", filters.periode);
+            if (filters.search?.trim())
+                params.append("search", filters.search.trim());
+            if (selectedUserIds.length > 0)
+                params.append("user_ids", selectedUserIds.join(","));
 
             const response = await axiosInstance.get(
                 `/admin/attendances?${params.toString()}`,
             );
+            if (reqId !== fetchReqIdRef.current) return;
             let data = response.data.data || response.data || [];
             data = Array.isArray(data) ? data : [];
-
-            // Client-side filtering: userIds, sumber_magang, periode
-            if (selectedUserIds.length > 0) {
-                data = data.filter((a) => selectedUserIds.includes(a.user_id));
-            }
-            if (filters.sumber_magang) {
-                data = data.filter(
-                    (a) => a.user?.sumber_magang === filters.sumber_magang,
-                );
-            }
-            if (filters.periode) {
-                data = data.filter(
-                    (a) => String(a.user?.periode) === String(filters.periode),
-                );
-            }
 
             setAttendances(data);
             calculateStats(data);
@@ -187,13 +184,16 @@ const Monitoring = () => {
                 });
             }
         } catch (error) {
+            if (reqId !== fetchReqIdRef.current) return;
             console.error("Error fetching attendances:", error);
             if (!silent) {
                 toast.error("Gagal memuat data presensi");
             }
         } finally {
-            setLoading(false);
-            setRefreshing(false);
+            if (reqId === fetchReqIdRef.current) {
+                setLoading(false);
+                setRefreshing(false);
+            }
         }
     };
 
@@ -331,10 +331,10 @@ const Monitoring = () => {
             {/* Header */}
             <div className="d-flex justify-content-between align-items-center mb-4">
                 <div>
-                    <h2 className="mb-1">
+                    <h1 className="page-title mb-1">
                         <i className="bi bi-display me-2 text-primary" aria-hidden="true"></i>
                         Monitoring Presensi Real-Time
-                    </h2>
+                    </h1>
                     <p className="text-muted mb-0">
                         Monitor kehadiran karyawan secara real-time
                         {autoRefresh && (
@@ -536,6 +536,7 @@ const Monitoring = () => {
                         setFilters={setFilters}
                         selectedUserIds={selectedUserIds}
                         setSelectedUserIds={setSelectedUserIds}
+                        onFilterChange={() => setCurrentPage(1)}
                         showDivision={true}
                         showPeriode={true}
                         showUser={true}

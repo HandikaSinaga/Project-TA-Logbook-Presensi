@@ -1,7 +1,8 @@
 import models from "../models/index.js";
-import { Op, fn, col } from "sequelize";
+import { Op, fn, col, where } from "sequelize";
 import { getTodayJakarta, formatDateToString } from "../utils/dateHelper.js";
 import WorkCalendarService from "../services/WorkCalendarService.js";
+import ImportExportDivisionService from "../services/ImportExportDivisionService.js";
 
 const { Division, User, Attendance, Logbook, Leave } = models;
 
@@ -616,17 +617,71 @@ class DivisionController {
             const { name, description, supervisor_id, periode, is_active } =
                 req.body;
 
-            if (!name || !String(name).trim()) {
+            const cleanName = name !== undefined && name !== null ? String(name).trim() : "";
+            const cleanPeriode =
+                periode !== undefined && periode !== null && String(periode).trim()
+                    ? String(periode).trim()
+                    : null;
+            const cleanDesc =
+                description !== undefined &&
+                description !== null &&
+                String(description).trim()
+                    ? String(description).trim()
+                    : null;
+
+            if (!cleanName) {
                 return res.status(400).json({
                     success: false,
                     message: "Nama divisi wajib diisi",
                 });
             }
+            if (cleanName.length > 255) {
+                return res.status(400).json({
+                    success: false,
+                    message: "Nama divisi maksimal 255 karakter",
+                });
+            }
+            if (cleanPeriode && cleanPeriode.length > 50) {
+                return res.status(400).json({
+                    success: false,
+                    message: "Periode / Batch maksimal 50 karakter",
+                });
+            }
+            if (cleanDesc && cleanDesc.length > 1000) {
+                return res.status(400).json({
+                    success: false,
+                    message: "Deskripsi divisi maksimal 1000 karakter",
+                });
+            }
+
+            const duplicateDivision = await Division.findOne({
+                where: where(fn("LOWER", col("name")), cleanName.toLowerCase()),
+            });
+            if (duplicateDivision) {
+                return res.status(400).json({
+                    success: false,
+                    message: `Divisi dengan nama "${duplicateDivision.name}" sudah terdaftar`,
+                });
+            }
 
             const resolvedSupervisorId =
-                supervisor_id && supervisor_id !== ""
+                supervisor_id !== undefined &&
+                supervisor_id !== null &&
+                supervisor_id !== ""
                     ? parseInt(supervisor_id, 10)
                     : null;
+
+            if (
+                supervisor_id !== undefined &&
+                supervisor_id !== null &&
+                supervisor_id !== "" &&
+                Number.isNaN(resolvedSupervisorId)
+            ) {
+                return res.status(400).json({
+                    success: false,
+                    message: "Supervisor tidak valid",
+                });
+            }
 
             if (resolvedSupervisorId) {
                 const supervisor = await User.findByPk(resolvedSupervisorId);
@@ -636,13 +691,35 @@ class DivisionController {
                         message: "Supervisor tidak ditemukan",
                     });
                 }
+                if (supervisor.role !== "supervisor") {
+                    return res.status(400).json({
+                        success: false,
+                        message:
+                            "Pengguna yang dipilih bukan berperan sebagai supervisor",
+                    });
+                }
+                if (supervisor.is_active === false) {
+                    return res.status(400).json({
+                        success: false,
+                        message: "Supervisor yang dipilih sedang nonaktif",
+                    });
+                }
+                const existingSupervised = await Division.findOne({
+                    where: { supervisor_id: resolvedSupervisorId },
+                });
+                if (existingSupervised) {
+                    return res.status(400).json({
+                        success: false,
+                        message: `Supervisor tersebut sudah membina divisi "${existingSupervised.name}". Satu supervisor hanya dapat membina satu divisi.`,
+                    });
+                }
             }
 
             const division = await Division.create({
-                name: String(name).trim(),
-                description: description ? String(description).trim() : null,
+                name: cleanName,
+                description: cleanDesc,
                 supervisor_id: resolvedSupervisorId,
-                periode: periode ? String(periode).trim() : null,
+                periode: cleanPeriode,
                 is_active_periode: true,
                 is_active: is_active !== undefined ? Boolean(is_active) : true,
             });
@@ -747,12 +824,80 @@ class DivisionController {
                 });
             }
 
+            const nextName =
+                name !== undefined ? String(name || "").trim() : division.name;
+            if (!nextName) {
+                return res.status(400).json({
+                    success: false,
+                    message: "Nama divisi wajib diisi",
+                });
+            }
+            if (nextName.length > 255) {
+                return res.status(400).json({
+                    success: false,
+                    message: "Nama divisi maksimal 255 karakter",
+                });
+            }
+
+            const nextPeriode =
+                periode !== undefined
+                    ? periode && String(periode).trim()
+                        ? String(periode).trim()
+                        : null
+                    : division.periode;
+            if (nextPeriode && nextPeriode.length > 50) {
+                return res.status(400).json({
+                    success: false,
+                    message: "Periode / Batch maksimal 50 karakter",
+                });
+            }
+
+            const nextDesc =
+                description !== undefined
+                    ? description && String(description).trim()
+                        ? String(description).trim()
+                        : null
+                    : division.description;
+            if (nextDesc && nextDesc.length > 1000) {
+                return res.status(400).json({
+                    success: false,
+                    message: "Deskripsi divisi maksimal 1000 karakter",
+                });
+            }
+
+            const duplicateDivision = await Division.findOne({
+                where: {
+                    [Op.and]: [
+                        where(fn("LOWER", col("name")), nextName.toLowerCase()),
+                        { id: { [Op.ne]: divisionId } },
+                    ],
+                },
+            });
+            if (duplicateDivision) {
+                return res.status(400).json({
+                    success: false,
+                    message: `Divisi dengan nama "${duplicateDivision.name}" sudah terdaftar`,
+                });
+            }
+
             const resolvedSupervisorId =
                 supervisor_id === "" || supervisor_id === null
                     ? null
                     : supervisor_id !== undefined
                       ? parseInt(supervisor_id, 10)
                       : division.supervisor_id;
+
+            if (
+                supervisor_id !== undefined &&
+                supervisor_id !== "" &&
+                supervisor_id !== null &&
+                Number.isNaN(resolvedSupervisorId)
+            ) {
+                return res.status(400).json({
+                    success: false,
+                    message: "Supervisor tidak valid",
+                });
+            }
 
             if (resolvedSupervisorId) {
                 const supervisor = await User.findByPk(resolvedSupervisorId);
@@ -762,25 +907,40 @@ class DivisionController {
                         message: "Supervisor tidak ditemukan",
                     });
                 }
+                if (supervisor.role !== "supervisor") {
+                    return res.status(400).json({
+                        success: false,
+                        message:
+                            "Pengguna yang dipilih bukan berperan sebagai supervisor",
+                    });
+                }
+                if (supervisor.is_active === false) {
+                    return res.status(400).json({
+                        success: false,
+                        message: "Supervisor yang dipilih sedang nonaktif",
+                    });
+                }
+                const existingSupervised = await Division.findOne({
+                    where: {
+                        supervisor_id: resolvedSupervisorId,
+                        id: { [Op.ne]: divisionId },
+                    },
+                });
+                if (existingSupervised) {
+                    return res.status(400).json({
+                        success: false,
+                        message: `Supervisor tersebut sudah membina divisi "${existingSupervised.name}". Satu supervisor hanya dapat membina satu divisi.`,
+                    });
+                }
             }
 
             const previousSupervisorId = division.supervisor_id;
 
             await division.update({
-                name: name && String(name).trim() ? String(name).trim() : division.name,
-                description:
-                    description !== undefined
-                        ? description
-                            ? String(description).trim()
-                            : null
-                        : division.description,
+                name: nextName,
+                description: nextDesc,
                 supervisor_id: resolvedSupervisorId,
-                periode:
-                    periode !== undefined
-                        ? periode
-                            ? String(periode).trim()
-                            : null
-                        : division.periode,
+                periode: nextPeriode,
                 is_active_periode:
                     is_active_periode !== undefined
                         ? Boolean(is_active_periode)
@@ -1233,6 +1393,148 @@ class DivisionController {
             return res.status(500).json({
                 success: false,
                 message: "Gagal mengeluarkan anggota dari divisi",
+            });
+        }
+    }
+
+    // ADMIN: Download division import template (.xlsx)
+    static async downloadImportTemplate(req, res) {
+        try {
+            const workbook =
+                await ImportExportDivisionService.generateDivisionTemplate();
+
+            res.setHeader(
+                "Content-Type",
+                "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+            );
+            res.setHeader(
+                "Content-Disposition",
+                'attachment; filename="Template_Import_Divisi.xlsx"',
+            );
+
+            await workbook.xlsx.write(res);
+            res.end();
+        } catch (error) {
+            console.error("Download division template error:", error);
+            res.status(500).json({
+                success: false,
+                message: "Gagal mengunduh template Excel divisi.",
+                error: error.message,
+            });
+        }
+    }
+
+    // ADMIN: Export divisions to Excel (.xlsx)
+    static async exportDivisions(req, res) {
+        try {
+            const { periode, is_active, has_supervisor, search } = req.query;
+
+            const filters = {};
+            if (periode) filters.periode = String(periode).trim();
+            if (is_active !== undefined && is_active !== "") {
+                filters.is_active = is_active === "1" || is_active === "true";
+            }
+            if (has_supervisor === "1" || has_supervisor === "yes") {
+                filters.has_supervisor = "yes";
+            } else if (has_supervisor === "0" || has_supervisor === "no") {
+                filters.has_supervisor = "no";
+            }
+            if (search && String(search).trim()) {
+                filters.search = String(search).trim();
+            }
+
+            const workbook =
+                await ImportExportDivisionService.exportDivisions(filters);
+
+            const sanitizeSlug = (val) =>
+                String(val)
+                    .trim()
+                    .replace(/[^a-zA-Z0-9_-]+/g, "_")
+                    .replace(/^_+|_+$/g, "")
+                    .slice(0, 32);
+
+            const todayStr = new Date().toISOString().slice(0, 10);
+            let filename = "Export_Divisi";
+            if (filters.periode) filename += `_${sanitizeSlug(filters.periode)}`;
+            filename += `_${todayStr}.xlsx`;
+
+            res.setHeader(
+                "Content-Type",
+                "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+            );
+            res.setHeader(
+                "Content-Disposition",
+                `attachment; filename="${filename}"`,
+            );
+
+            await workbook.xlsx.write(res);
+            res.end();
+        } catch (error) {
+            console.error("Export divisions error:", error);
+            res.status(500).json({
+                success: false,
+                message: "Gagal mengekspor data divisi ke Excel.",
+                error: error.message,
+            });
+        }
+    }
+
+    // ADMIN: Import divisions from Excel (.xlsx) with dry-run preview support
+    static async importDivisions(req, res) {
+        try {
+            if (!req.file) {
+                return res.status(400).json({
+                    success: false,
+                    message: "File Excel (.xlsx) wajib diunggah.",
+                });
+            }
+
+            const originalName = String(req.file.originalname || "").toLowerCase();
+            if (originalName.endsWith(".xls") && !originalName.endsWith(".xlsx")) {
+                return res.status(400).json({
+                    success: false,
+                    message:
+                        "Format lama (.xls) tidak didukung. Simpan ulang file sebagai Excel Workbook (.xlsx) lalu unggah kembali.",
+                });
+            }
+            if (!originalName.endsWith(".xlsx")) {
+                return res.status(400).json({
+                    success: false,
+                    message: "Format file tidak didukung. Gunakan file Excel (.xlsx).",
+                });
+            }
+            if (req.file.size > 5 * 1024 * 1024) {
+                return res.status(400).json({
+                    success: false,
+                    message: "Ukuran file terlalu besar (maksimal 5 MB).",
+                });
+            }
+
+            const dryRun =
+                req.body?.dry_run === true ||
+                req.body?.dry_run === "true" ||
+                req.body?.dry_run === "1";
+
+            const result =
+                await ImportExportDivisionService.importDivisionsFromExcel(
+                    req.file.buffer,
+                    { dryRun },
+                );
+
+            if (dryRun) {
+                return res.json(result);
+            }
+
+            if (!result.success) {
+                return res.status(400).json(result);
+            }
+
+            res.json(result);
+        } catch (error) {
+            console.error("Import divisions error:", error);
+            res.status(500).json({
+                success: false,
+                message: "Gagal mengimpor data divisi dari Excel.",
             });
         }
     }

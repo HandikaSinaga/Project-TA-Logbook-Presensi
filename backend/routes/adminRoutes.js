@@ -53,6 +53,13 @@ router.put("/users/:id/reset-password", UserController.resetPassword);
 // Division Management
 router.get("/divisions", DivisionController.getAll);
 router.post("/divisions", DivisionController.create);
+
+// Division Import/Export - MUST be before /divisions/:id
+router.get("/divisions/template/download", DivisionController.downloadImportTemplate);
+router.get("/divisions/export", DivisionController.exportDivisions);
+router.post("/divisions/import", upload.single("file"), DivisionController.importDivisions);
+
+// Division CRUD with :id param - MUST be after specific routes
 router.get("/divisions/:id", DivisionController.getById);
 router.put("/divisions/:id", DivisionController.update);
 router.put("/divisions/:id/toggle-status", DivisionController.toggleStatus);
@@ -99,6 +106,7 @@ router.get("/reports/logbook", ReportController.getLogbookReport);
 router.get("/reports/izin", ReportController.getLeaveReport);
 router.get("/reports/summary", ReportController.getSummaryReport);
 router.get("/reports/division", ReportController.getDivisionReport);
+router.get("/reports/supervisor", ReportController.getSupervisorReport);
 
 // Export Reports
 router.get(
@@ -109,6 +117,7 @@ router.get("/reports/logbook/export", ReportController.exportLogbookReport);
 router.get("/reports/izin/export", ReportController.exportLeaveReport);
 router.get("/reports/summary/export", ReportController.exportSummaryReport);
 router.get("/reports/division/export", ReportController.exportDivisionReport);
+router.get("/reports/supervisor/export", ReportController.exportSupervisorReport);
 router.get("/reports/export", ReportController.exportReport);
 
 // Settings

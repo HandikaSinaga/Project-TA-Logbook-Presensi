@@ -79,6 +79,7 @@ const Leave = () => {
     const [page, setPage] = useState(1);
     const [pagination, setPagination] = useState(null);
     const [historyLoading, setHistoryLoading] = useState(false);
+    const fetchReqIdRef = useRef(0);
 
     const [user, setUser] = useState(null);
 
@@ -209,6 +210,7 @@ const Leave = () => {
     };
 
     const fetchLeaveHistory = async () => {
+        const reqId = ++fetchReqIdRef.current;
         try {
             setHistoryLoading(true);
             const params = { page, limit: 20 };
@@ -231,6 +233,7 @@ const Leave = () => {
             }
 
             const response = await axiosInstance.get("/user/izin", { params });
+            if (reqId !== fetchReqIdRef.current) return;
             const rawData = response.data.data || [];
             const data = Array.isArray(rawData) ? rawData : [];
             setLeaves(data);
@@ -272,10 +275,13 @@ const Leave = () => {
                     : prevStats.remaining,
             }));
         } catch (error) {
+            if (reqId !== fetchReqIdRef.current) return;
             console.error("Error fetching leaves:", error);
             toast.error("Gagal memuat data izin");
         } finally {
-            setHistoryLoading(false);
+            if (reqId === fetchReqIdRef.current) {
+                setHistoryLoading(false);
+            }
         }
     };
 
@@ -504,10 +510,10 @@ const Leave = () => {
         return (
             <div className="user-leave p-4">
                 <div className="mb-4">
-                    <h2 className="mb-1">
+                    <h1 className="page-title mb-1">
                         <i className="bi bi-calendar-x me-2"></i>
                         Pengajuan Izin
-                    </h2>
+                    </h1>
                 </div>
                 <div className="card border-0 shadow-sm text-center p-5">
                     <div className="card-body">
@@ -530,10 +536,10 @@ const Leave = () => {
             <div className="mb-4">
                 <div className="d-flex justify-content-between align-items-center flex-wrap gap-3">
                     <div>
-                        <h2 className="mb-1">
+                        <h1 className="page-title mb-1">
                             <i className="bi bi-calendar-x me-2"></i>
                             Pengajuan Izin
-                        </h2>
+                        </h1>
                         <p className="text-muted mb-0">
                             Kelola pengajuan izin magang Anda
                         </p>
@@ -940,7 +946,7 @@ const Leave = () => {
                                             <th style={{ minWidth: "200px" }}>Periode Tanggal</th>
                                             <th style={{ width: "105px" }}>Durasi</th>
                                             <th style={{ width: "130px" }}>Jenis</th>
-                                            <th>Alasan</th>
+                                            <th className="col-desc-fixed">Alasan</th>
                                             <th style={{ width: "120px" }}>Status</th>
                                             <th style={{ width: "125px" }} className="text-center">Aksi</th>
                                         </tr>
@@ -995,10 +1001,31 @@ const Leave = () => {
                                                             {getTypeLabel(leave.type)}
                                                         </span>
                                                     </td>
-                                                    <td style={{ maxWidth: "280px" }}>
+                                                    <td className="col-desc-fixed">
                                                         <div className="text-clamp-2 small" title={leave.reason}>
                                                             {leave.reason}
                                                         </div>
+                                                        {leave.status === "rejected" && (
+                                                            <div
+                                                                className="mt-1 small text-danger d-flex align-items-start gap-1"
+                                                                title={
+                                                                    leave.rejection_reason ||
+                                                                    leave.review_notes ||
+                                                                    "Tidak ada alasan penolakan"
+                                                                }
+                                                            >
+                                                                <i
+                                                                    className="bi bi-exclamation-circle-fill flex-shrink-0 mt-1"
+                                                                    aria-hidden="true"
+                                                                />
+                                                                <span className="text-clamp-2">
+                                                                    <strong>Ditolak:</strong>{" "}
+                                                                    {leave.rejection_reason ||
+                                                                        leave.review_notes ||
+                                                                        "Tidak ada alasan penolakan yang dicantumkan."}
+                                                                </span>
+                                                            </div>
+                                                        )}
                                                     </td>
                                                     <td className="text-nowrap">
                                                         <span className={`badge bg-${getStatusBadge(leave.status)}`}>
@@ -1120,6 +1147,24 @@ const Leave = () => {
                                             <div className="text-muted small text-clamp-2 mb-2">
                                                 {leave.reason}
                                             </div>
+                                            {leave.status === "rejected" && (
+                                                <div
+                                                    className="small text-danger rounded-2 px-2 py-1 mb-2"
+                                                    style={{
+                                                        backgroundColor: "var(--danger-soft)",
+                                                        border: "1px solid var(--danger-soft-border)",
+                                                    }}
+                                                >
+                                                    <i
+                                                        className="bi bi-x-circle-fill me-1"
+                                                        aria-hidden="true"
+                                                    />
+                                                    <strong>Alasan ditolak:</strong>{" "}
+                                                    {leave.rejection_reason ||
+                                                        leave.review_notes ||
+                                                        "Tidak ada alasan penolakan yang dicantumkan."}
+                                                </div>
+                                            )}
                                             {leave.status === "pending" && (
                                                 <div
                                                     className="d-flex justify-content-end pt-2 border-top"

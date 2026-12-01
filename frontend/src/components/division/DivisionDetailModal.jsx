@@ -5,6 +5,7 @@ import {
     getLogbookTodayMeta,
 } from "../../utils/dailyStatusHelper";
 import AppModal from "../common/AppModal";
+import StatusBadge from "../common/StatusBadge";
 import "../../assets/styles/Division.css";
 
 const getWhatsAppLink = (phone) => {
@@ -133,23 +134,10 @@ const DivisionDetailModal = ({
             <div className="d-flex flex-column gap-3">
                 {/* Description & Status Badges */}
                 <div className="d-flex flex-wrap align-items-center gap-2">
-                    <span
-                        className={`div-status-pill ${
-                            division.is_active
-                                ? "div-status-present"
-                                : "div-status-inactive"
-                        }`}
-                    >
-                        <i
-                            className={`bi ${
-                                division.is_active
-                                    ? "bi-check-circle-fill"
-                                    : "bi-x-circle-fill"
-                            }`}
-                            aria-hidden="true"
-                        />
-                        {division.is_active ? "Aktif" : "Nonaktif"}
-                    </span>
+                    <StatusBadge
+                        active={division.is_active}
+                        size="sm"
+                    />
                     {division.periode && (
                         <span className="div-status-pill div-status-leave">
                             <i className="bi bi-calendar3" aria-hidden="true" />

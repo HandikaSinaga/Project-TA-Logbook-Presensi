@@ -142,14 +142,9 @@ const AdminDashboard = () => {
 
     return (
         <div className="admin-dashboard">
-            {/* Breadcrumb & Header */}
+            {/* Header */}
             <div className="d-flex flex-column flex-md-row justify-content-between align-items-md-center gap-2 gap-md-3 mb-3 mb-md-4">
                 <div>
-                    <nav aria-label="breadcrumb" className="mb-1">
-                        <span className="small text-primary fw-medium">
-                            Home <span className="mx-1">&raquo;</span> Dashboard
-                        </span>
-                    </nav>
                     <h1 className="page-title mb-1">
                         Halo, {validName(userData.name)}
                     </h1>

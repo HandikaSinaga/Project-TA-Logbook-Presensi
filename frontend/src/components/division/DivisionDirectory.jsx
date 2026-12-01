@@ -6,6 +6,7 @@ import {
     getLogbookTodayMeta,
 } from "../../utils/dailyStatusHelper";
 import MemberDetailModal from "../MemberDetailModal";
+import StatusBadge from "../common/StatusBadge";
 import "../../assets/styles/Division.css";
 
 const getWhatsAppLink = (phone) => {
@@ -123,13 +124,13 @@ const DivisionDirectory = ({
             {/* Page Header */}
             <div className="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
                 <div>
-                    <h4 className="fw-bold mb-1">
+                    <h1 className="page-title mb-1">
                         <i
                             className="bi bi-diagram-3 text-primary me-2"
                             aria-hidden="true"
                         />
                         {isSupervisorRole ? "Divisi & Anggota Tim" : "Kelompok Divisi"}
-                    </h4>
+                    </h1>
                     <p className="text-muted small mb-0">
                         {isSupervisorRole
                             ? "Direktori anggota, status kehadiran harian, dan profil tim di divisi Anda"
@@ -194,12 +195,12 @@ const DivisionDirectory = ({
                         <Row className="g-4 align-items-center">
                             <Col lg={7}>
                                 <div className="div-hero-meta">
-                                    <span className="div-hero-chip">
-                                        <i className="bi bi-check-circle-fill" aria-hidden="true" />
-                                        {division.is_active === false
-                                            ? "Divisi Nonaktif"
-                                            : "Divisi Aktif"}
-                                    </span>
+                                    <StatusBadge
+                                        active={division.is_active !== false}
+                                        activeLabel="Divisi Aktif"
+                                        inactiveLabel="Divisi Nonaktif"
+                                        variant="hero"
+                                    />
                                     {division.periode && (
                                         <span className="div-hero-chip">
                                             <i className="bi bi-calendar3" aria-hidden="true" />

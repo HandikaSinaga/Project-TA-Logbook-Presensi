@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback, useMemo } from "react";
+import { useState, useEffect, useCallback, useMemo, useRef } from "react";
 import { Row, Col, Spinner, Table } from "react-bootstrap";
 import toast from "react-hot-toast";
 import axiosInstance from "../../utils/axiosInstance";
@@ -7,7 +7,16 @@ import MemberDetailModal from "../../components/MemberDetailModal";
 import DivisionDetailModal from "../../components/division/DivisionDetailModal";
 import AppModal from "../../components/common/AppModal";
 import ConfirmModal from "../../components/common/ConfirmModal";
+import StatusBadge from "../../components/common/StatusBadge";
 import "../../assets/styles/Division.css";
+import "../../assets/styles/AdminUsers.css";
+
+const ACTION_BADGE_MAP = {
+    create: { cls: "is-create", label: "Tambah", icon: "bi-plus-circle-fill" },
+    update: { cls: "is-update", label: "Perbarui", icon: "bi-pencil-fill" },
+    unchanged: { cls: "is-unchanged", label: "Sama", icon: "bi-dash-circle" },
+    error: { cls: "is-error", label: "Error", icon: "bi-x-circle-fill" },
+};
 
 const EMPTY_FORM = {
     name: "",
@@ -46,6 +55,7 @@ const AdminDivisions = () => {
     const [editingId, setEditingId] = useState(null);
     const [activeTab, setActiveTab] = useState("info");
     const [formData, setFormData] = useState(EMPTY_FORM);
+    const [formErrors, setFormErrors] = useState({});
     const [supervisorSearch, setSupervisorSearch] = useState("");
     const [userSearch, setUserSearch] = useState("");
 
@@ -56,6 +66,20 @@ const AdminDivisions = () => {
 
     const [deleteTarget, setDeleteTarget] = useState(null);
     const [memberRemoveTarget, setMemberRemoveTarget] = useState(null); // { divisionId, member }
+
+    // Import / Export Excel states
+    const [showImportModal, setShowImportModal] = useState(false);
+    const [importFile, setImportFile] = useState(null);
+    const [importPreview, setImportPreview] = useState(null);
+    const [previewingImport, setPreviewingImport] = useState(false);
+    const [importErrors, setImportErrors] = useState([]);
+    const [importErrorMsg, setImportErrorMsg] = useState("");
+    const [isDragging, setIsDragging] = useState(false);
+    const [importing, setImporting] = useState(false);
+    const [downloadingTemplate, setDownloadingTemplate] = useState(false);
+    const fileInputRef = useRef(null);
+    const [showExportModal, setShowExportModal] = useState(false);
+    const [exporting, setExporting] = useState(false);
 
     const fetchAll = useCallback(async () => {
         try {
@@ -179,11 +203,106 @@ const AdminDivisions = () => {
         );
     }, [unassignedUsers, userSearch]);
 
+    const occupiedSupervisorCount = useMemo(() => {
+        const originalSupId = editingDivision?.supervisor_id || null;
+        return supervisors.filter((sup) => {
+            const leadsOther = divisions.some(
+                (d) => d.supervisor_id === sup.id && d.id !== editingId,
+            );
+            return leadsOther && sup.id !== originalSupId;
+        }).length;
+    }, [supervisors, divisions, editingId, editingDivision]);
+
+    const selectedSupervisorObj = useMemo(() => {
+        if (!formData.supervisor_id) return null;
+        return (
+            supervisors.find((s) => s.id === Number(formData.supervisor_id)) ||
+            (editingDivision?.supervisor?.id === Number(formData.supervisor_id)
+                ? editingDivision.supervisor
+                : null)
+        );
+    }, [supervisors, formData.supervisor_id, editingDivision]);
+
+    const allFilteredSelected = useMemo(
+        () =>
+            filteredUnassigned.length > 0 &&
+            filteredUnassigned.every((u) =>
+                formData.assigned_user_ids.includes(u.id),
+            ),
+        [filteredUnassigned, formData.assigned_user_ids],
+    );
+
+    const handleToggleSelectAllFiltered = () => {
+        const filteredIds = filteredUnassigned.map((u) => u.id);
+        setFormData((prev) => {
+            if (allFilteredSelected) {
+                return {
+                    ...prev,
+                    assigned_user_ids: prev.assigned_user_ids.filter(
+                        (id) => !filteredIds.includes(id),
+                    ),
+                };
+            }
+            const merged = new Set([...prev.assigned_user_ids, ...filteredIds]);
+            return { ...prev, assigned_user_ids: Array.from(merged) };
+        });
+    };
+
+    const getFallbackAvatar = (name) =>
+        `https://ui-avatars.com/api/?name=${encodeURIComponent(
+            name || "U",
+        )}&background=2563eb&color=fff&size=80`;
+
+    const validateDivisionForm = (data) => {
+        const errors = {};
+        const cleanName = data.name.trim();
+        const cleanPeriode = data.periode.trim();
+        const cleanDesc = data.description.trim();
+
+        if (!cleanName) {
+            errors.name = "Nama divisi wajib diisi";
+        } else if (cleanName.length > 255) {
+            errors.name = "Nama divisi maksimal 255 karakter";
+        } else {
+            const duplicate = divisions.find(
+                (d) =>
+                    d.id !== editingId &&
+                    (d.name || "").trim().toLowerCase() ===
+                        cleanName.toLowerCase(),
+            );
+            if (duplicate) {
+                errors.name = `Divisi "${duplicate.name}" sudah terdaftar`;
+            }
+        }
+
+        if (cleanPeriode.length > 50) {
+            errors.periode = "Periode / Batch maksimal 50 karakter";
+        }
+
+        if (cleanDesc.length > 1000) {
+            errors.description = "Deskripsi maksimal 1000 karakter";
+        }
+
+        return errors;
+    };
+
+    const handleFieldChange = (field, value) => {
+        setFormData((prev) => ({ ...prev, [field]: value }));
+        if (formErrors[field]) {
+            setFormErrors((prev) => {
+                const next = { ...prev };
+                delete next[field];
+                return next;
+            });
+        }
+    };
+
     const openCreateModal = () => {
         setEditingId(null);
         setActiveTab("info");
         setSupervisorSearch("");
         setUserSearch("");
+        setFormErrors({});
         setFormData(EMPTY_FORM);
         setShowFormModal(true);
     };
@@ -193,6 +312,7 @@ const AdminDivisions = () => {
         setActiveTab("info");
         setSupervisorSearch("");
         setUserSearch("");
+        setFormErrors({});
         setFormData({
             name: division.name || "",
             description: division.description || "",
@@ -206,9 +326,11 @@ const AdminDivisions = () => {
 
     const handleSubmit = async (e) => {
         e.preventDefault();
-        if (!formData.name.trim()) {
-            toast.error("Nama divisi wajib diisi");
+        const errors = validateDivisionForm(formData);
+        if (Object.keys(errors).length > 0) {
+            setFormErrors(errors);
             setActiveTab("info");
+            toast.error(Object.values(errors)[0]);
             return;
         }
         try {
@@ -243,12 +365,16 @@ const AdminDivisions = () => {
             );
             setShowFormModal(false);
             setEditingId(null);
+            setFormErrors({});
             setFormData(EMPTY_FORM);
             fetchAll();
         } catch (err) {
-            toast.error(
-                err.response?.data?.message || "Gagal menyimpan divisi",
-            );
+            const msg = err.response?.data?.message || "Gagal menyimpan divisi";
+            if (msg.toLowerCase().includes("nama")) {
+                setFormErrors((prev) => ({ ...prev, name: msg }));
+                setActiveTab("info");
+            }
+            toast.error(msg);
         } finally {
             setSaving(false);
         }
@@ -328,6 +454,246 @@ const AdminDivisions = () => {
 
     const hasActiveFilter = Object.values(filters).some((v) => v !== "");
 
+    const activeFilterChips = useMemo(() => {
+        const chips = [];
+        if (filters.search?.trim()) {
+            chips.push({ key: "search", label: `Cari: "${filters.search.trim()}"` });
+        }
+        if (filters.is_active === "1") {
+            chips.push({ key: "is_active", label: "Status: Aktif" });
+        } else if (filters.is_active === "0") {
+            chips.push({ key: "is_active", label: "Status: Nonaktif" });
+        }
+        if (filters.has_supervisor === "1") {
+            chips.push({ key: "has_supervisor", label: "Supervisor: Sudah Ada" });
+        } else if (filters.has_supervisor === "0") {
+            chips.push({ key: "has_supervisor", label: "Supervisor: Belum Ada" });
+        }
+        if (filters.periode) {
+            chips.push({ key: "periode", label: `Periode: ${filters.periode}` });
+        }
+        return chips;
+    }, [filters]);
+
+    const closeImportModal = () => {
+        if (importing) return;
+        setShowImportModal(false);
+        setImportFile(null);
+        setImportPreview(null);
+        setPreviewingImport(false);
+        setImportErrors([]);
+        setImportErrorMsg("");
+        if (fileInputRef.current) fileInputRef.current.value = "";
+    };
+
+    const runImportPreview = async (fileToCheck = importFile) => {
+        if (!fileToCheck || importing) return;
+        try {
+            setPreviewingImport(true);
+            setImportErrors([]);
+            setImportErrorMsg("");
+
+            const fd = new FormData();
+            fd.append("file", fileToCheck);
+            fd.append("dry_run", "true");
+
+            const response = await axiosInstance.post("/admin/divisions/import", fd, {
+                headers: { "Content-Type": "multipart/form-data" },
+            });
+
+            const resData = response.data || {};
+            setImportPreview({
+                success: Boolean(resData.success),
+                message: resData.message || "",
+                summary: resData.data?.summary || {},
+                warnings: resData.data?.warnings || [],
+                previewRows: resData.data?.previewRows || [],
+            });
+            if (!resData.success && Array.isArray(resData.errors)) {
+                setImportErrorMsg(resData.message || "");
+                setImportErrors(resData.errors);
+            } else {
+                setImportErrors([]);
+                setImportErrorMsg("");
+            }
+        } catch (error) {
+            const resp = error.response?.data;
+            setImportPreview(null);
+            setImportErrorMsg(resp?.message || "Gagal memvalidasi pratinjau file Excel.");
+            setImportErrors(Array.isArray(resp?.errors) ? resp.errors : []);
+        } finally {
+            setPreviewingImport(false);
+        }
+    };
+
+    const handleDownloadTemplate = async (e) => {
+        if (downloadingTemplate) return;
+        try {
+            if (e) {
+                e.preventDefault();
+                e.stopPropagation();
+            }
+            setDownloadingTemplate(true);
+            const response = await axiosInstance.get(
+                "/admin/divisions/template/download",
+                { responseType: "blob" },
+            );
+            if (!response.data || response.data.size === 0) {
+                throw new Error("Template file kosong");
+            }
+            const url = window.URL.createObjectURL(new Blob([response.data]));
+            const link = document.createElement("a");
+            link.href = url;
+            link.setAttribute("download", "Template_Import_Divisi.xlsx");
+            document.body.appendChild(link);
+            link.click();
+            setTimeout(() => {
+                link.remove();
+                window.URL.revokeObjectURL(url);
+            }, 100);
+            toast.success("Template Excel divisi berhasil diunduh");
+        } catch (error) {
+            console.error("Error downloading division template:", error);
+            toast.error("Gagal mengunduh template Excel divisi");
+        } finally {
+            setDownloadingTemplate(false);
+        }
+    };
+
+    const handleExportDivisions = async () => {
+        if (exporting) return;
+        try {
+            setExporting(true);
+            const params = new URLSearchParams();
+            if (filters.periode) params.append("periode", filters.periode);
+            if (filters.is_active) params.append("is_active", filters.is_active);
+            if (filters.has_supervisor) {
+                params.append("has_supervisor", filters.has_supervisor);
+            }
+            if (filters.search?.trim()) {
+                params.append("search", filters.search.trim());
+            }
+
+            const response = await axiosInstance.get(
+                `/admin/divisions/export?${params.toString()}`,
+                { responseType: "blob" },
+            );
+            const url = window.URL.createObjectURL(new Blob([response.data]));
+            const link = document.createElement("a");
+            link.href = url;
+
+            const todayStr = new Date().toISOString().slice(0, 10);
+            const sanitizeSlug = (val) =>
+                String(val)
+                    .trim()
+                    .replace(/[^a-zA-Z0-9_-]+/g, "_")
+                    .replace(/^_+|_+$/g, "")
+                    .slice(0, 32);
+
+            let filename = "Export_Divisi";
+            if (filters.periode) filename += `_${sanitizeSlug(filters.periode)}`;
+            filename += `_${todayStr}.xlsx`;
+
+            link.setAttribute("download", filename);
+            document.body.appendChild(link);
+            link.click();
+            setTimeout(() => {
+                link.remove();
+                window.URL.revokeObjectURL(url);
+            }, 100);
+
+            setShowExportModal(false);
+            toast.success("Data divisi berhasil diekspor ke Excel");
+        } catch (error) {
+            console.error("Error exporting divisions:", error);
+            toast.error("Gagal mengekspor data divisi");
+        } finally {
+            setExporting(false);
+        }
+    };
+
+    const handleDragOver = (e) => {
+        e.preventDefault();
+        setIsDragging(true);
+    };
+
+    const handleDragLeave = (e) => {
+        e.preventDefault();
+        setIsDragging(false);
+    };
+
+    const handleDrop = (e) => {
+        e.preventDefault();
+        setIsDragging(false);
+        const file = e.dataTransfer?.files?.[0];
+        if (file) handleFileSelect(file);
+    };
+
+    const handleFileSelect = (file) => {
+        if (!file) return;
+        const lowerName = (file.name || "").toLowerCase();
+        if (lowerName.endsWith(".xls") && !lowerName.endsWith(".xlsx")) {
+            toast.error(
+                "Format lama (.xls) tidak didukung. Simpan ulang file sebagai Excel Workbook (.xlsx).",
+            );
+            return;
+        }
+        if (!lowerName.endsWith(".xlsx")) {
+            toast.error("File harus berformat Excel modern (.xlsx)");
+            return;
+        }
+        if (file.size > 5 * 1024 * 1024) {
+            toast.error("Ukuran file terlalu besar (maksimal 5 MB)");
+            return;
+        }
+        setImportFile(file);
+        setImportErrors([]);
+        setImportErrorMsg("");
+        setImportPreview(null);
+        runImportPreview(file);
+    };
+
+    const handleImportSubmit = async () => {
+        if (!importFile || importing || previewingImport) {
+            if (!importFile) toast.error("Pilih file Excel (.xlsx) terlebih dahulu");
+            return;
+        }
+        try {
+            setImporting(true);
+            setImportErrors([]);
+            setImportErrorMsg("");
+
+            const fd = new FormData();
+            fd.append("file", importFile);
+
+            const response = await axiosInstance.post("/admin/divisions/import", fd, {
+                headers: { "Content-Type": "multipart/form-data" },
+            });
+
+            if (response.data?.success) {
+                toast.success(
+                    response.data.message || "Data divisi berhasil diimpor",
+                    { duration: 5000 },
+                );
+                closeImportModal();
+                await fetchAll();
+            } else {
+                const errs = response.data?.errors || [];
+                setImportErrorMsg(response.data?.message || "Import gagal.");
+                setImportErrors(Array.isArray(errs) ? errs : []);
+                toast.error(response.data?.message || "Validasi import gagal");
+            }
+        } catch (error) {
+            const resp = error.response?.data;
+            const errs = resp?.errors || [];
+            setImportErrorMsg(resp?.message || "Gagal mengimpor data divisi.");
+            setImportErrors(Array.isArray(errs) ? errs : []);
+            toast.error(resp?.message || "Gagal mengimpor data divisi");
+        } finally {
+            setImporting(false);
+        }
+    };
+
     if (loading && divisions.length === 0) {
         return (
             <div className="div-page text-center py-5">
@@ -344,25 +710,52 @@ const AdminDivisions = () => {
             {/* Page Header */}
             <div className="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
                 <div>
-                    <h4 className="fw-bold mb-1">
+                    <h1 className="page-title mb-1">
                         <i
                             className="bi bi-diagram-3 text-primary me-2"
                             aria-hidden="true"
                         />
                         Manajemen Divisi
-                    </h4>
+                    </h1>
                     <p className="text-muted small mb-0">
                         Kelola struktur divisi, penugasan supervisor, dan keanggotaan tim
                     </p>
                 </div>
-                <button
-                    type="button"
-                    className="btn btn-sm btn-primary"
-                    onClick={openCreateModal}
-                >
-                    <i className="bi bi-plus-lg me-1" aria-hidden="true" />
-                    Tambah Divisi
-                </button>
+                <div className="d-flex flex-wrap gap-2">
+                    <button
+                        type="button"
+                        className="btn btn-primary"
+                        onClick={openCreateModal}
+                    >
+                        <i className="bi bi-plus-lg me-2" aria-hidden="true" />
+                        Tambah Divisi
+                    </button>
+                    <button
+                        type="button"
+                        className="btn btn-success"
+                        onClick={() => setShowImportModal(true)}
+                    >
+                        <i className="bi bi-upload me-2" aria-hidden="true" />
+                        Import Excel
+                    </button>
+                    <button
+                        type="button"
+                        className="btn btn-outline-primary position-relative"
+                        onClick={() => setShowExportModal(true)}
+                        title="Export data divisi ke Excel"
+                    >
+                        <i className="bi bi-download me-2" aria-hidden="true" />
+                        Export Excel
+                        {hasActiveFilter && (
+                            <span
+                                className="position-absolute top-0 start-100 translate-middle badge rounded-pill bg-warning text-dark"
+                                title="Filter sedang aktif"
+                            >
+                                <i className="bi bi-funnel-fill" aria-hidden="true" />
+                            </span>
+                        )}
+                    </button>
+                </div>
             </div>
 
             {/* 4 Unified Solid KPI Cards */}
@@ -574,7 +967,7 @@ const AdminDivisions = () => {
                         <Table responsive hover className="mb-0 align-middle">
                             <thead>
                                 <tr>
-                                    <th>Divisi</th>
+                                    <th className="col-desc-fixed">Divisi</th>
                                     <th>Supervisor</th>
                                     <th>Periode</th>
                                     <th className="text-center">Anggota</th>
@@ -589,7 +982,7 @@ const AdminDivisions = () => {
                                     const presentToday = div.stats?.presentToday || 0;
                                     return (
                                         <tr key={div.id}>
-                                            <td style={{ maxWidth: "300px" }}>
+                                            <td className="col-desc-fixed">
                                                 <div className="fw-semibold text-break">
                                                     {div.name}
                                                 </div>
@@ -667,32 +1060,14 @@ const AdminDivisions = () => {
                                                 </span>
                                             </td>
                                             <td className="text-center">
-                                                <button
-                                                    type="button"
+                                                <StatusBadge
+                                                    active={div.is_active}
                                                     disabled={togglingId === div.id}
                                                     onClick={() =>
                                                         handleToggleStatus(div)
                                                     }
-                                                    className={`div-status-pill ${
-                                                        div.is_active
-                                                            ? "div-status-present"
-                                                            : "div-status-inactive"
-                                                    }`}
-                                                    style={{ cursor: "pointer" }}
                                                     title="Klik untuk ubah status aktif/nonaktif"
-                                                >
-                                                    <i
-                                                        className={`bi ${
-                                                            div.is_active
-                                                                ? "bi-check-circle-fill"
-                                                                : "bi-x-circle-fill"
-                                                        }`}
-                                                        aria-hidden="true"
-                                                    />
-                                                    {div.is_active
-                                                        ? "Aktif"
-                                                        : "Nonaktif"}
-                                                </button>
+                                                />
                                             </td>
                                             <td className="text-end">
                                                 <div className="d-inline-flex gap-1">
@@ -763,15 +1138,10 @@ const AdminDivisions = () => {
                                                 </div>
                                             )}
                                         </div>
-                                        <span
-                                            className={`div-status-pill ${
-                                                div.is_active
-                                                    ? "div-status-present"
-                                                    : "div-status-inactive"
-                                            }`}
-                                        >
-                                            {div.is_active ? "Aktif" : "Nonaktif"}
-                                        </span>
+                                        <StatusBadge
+                                            active={div.is_active}
+                                            size="sm"
+                                        />
                                     </div>
                                     <div className="small text-secondary">
                                         Supervisor:{" "}
@@ -814,21 +1184,21 @@ const AdminDivisions = () => {
                 </>
             )}
 
-            {/* Add / Edit Division Modal */}
+            {/* Add / Edit Division Modal (Aligned with Tambah Pengguna Baru UI/UX) */}
             <AppModal
                 show={showFormModal}
                 onClose={() => !saving && setShowFormModal(false)}
+                preventClose={saving}
                 title={editingId ? "Edit Divisi" : "Tambah Divisi Baru"}
                 subtitle={
                     editingId
-                        ? "Perbarui informasi dasar, supervisor, dan anggota divisi"
-                        : "Buat divisi baru dan tetapkan supervisor serta anggota"
+                        ? `Perbarui informasi dasar, supervisor, dan anggota untuk ${editingDivision?.name || ""}`
+                        : "Lengkapi identitas divisi lalu tetapkan supervisor dan anggota"
                 }
                 icon={editingId ? "bi-pencil-square" : "bi-diagram-3-fill"}
                 tone={editingId ? "warning" : "primary"}
                 size="lg"
                 staticBackdrop
-                bodyPadding={false}
                 footer={
                     <>
                         <button
@@ -848,7 +1218,7 @@ const AdminDivisions = () => {
                             {saving ? (
                                 <>
                                     <span
-                                        className="spinner-border spinner-border-sm me-1"
+                                        className="spinner-border spinner-border-sm"
                                         role="status"
                                         aria-hidden="true"
                                     />
@@ -856,183 +1226,411 @@ const AdminDivisions = () => {
                                 </>
                             ) : (
                                 <>
-                                    <i className="bi bi-check-lg me-1" aria-hidden="true" />
-                                    Simpan Divisi
+                                    <i className="bi bi-check-lg" aria-hidden="true" />
+                                    {editingId ? "Simpan Perubahan" : "Simpan Divisi"}
                                 </>
                             )}
                         </button>
                     </>
                 }
             >
-                <form id="admin-division-form" onSubmit={handleSubmit}>
-                    {/* Segmented Tabs */}
-                    <div className="px-3 px-md-4 py-2 border-bottom">
-                        <div className="div-segmented" role="tablist">
-                            <button
-                                type="button"
-                                role="tab"
-                                aria-selected={activeTab === "info"}
-                                className={`div-segmented-btn ${
-                                    activeTab === "info" ? "is-active" : ""
-                                }`}
-                                onClick={() => setActiveTab("info")}
-                            >
-                                <i className="bi bi-info-circle" aria-hidden="true" />
-                                Informasi Dasar
-                            </button>
-                            <button
-                                type="button"
-                                role="tab"
-                                aria-selected={activeTab === "supervisor"}
-                                className={`div-segmented-btn ${
-                                    activeTab === "supervisor" ? "is-active" : ""
-                                }`}
-                                onClick={() => setActiveTab("supervisor")}
-                            >
-                                <i className="bi bi-person-badge" aria-hidden="true" />
-                                Supervisor
-                            </button>
-                            <button
-                                type="button"
-                                role="tab"
-                                aria-selected={activeTab === "members"}
-                                className={`div-segmented-btn ${
-                                    activeTab === "members" ? "is-active" : ""
-                                }`}
-                                onClick={() => setActiveTab("members")}
-                            >
-                                <i className="bi bi-people" aria-hidden="true" />
-                                Anggota
-                                {formData.assigned_user_ids.length > 0 && (
-                                    <span className="badge bg-primary rounded-pill">
-                                        +{formData.assigned_user_ids.length}
-                                    </span>
-                                )}
-                            </button>
-                        </div>
+                <form id="admin-division-form" onSubmit={handleSubmit} noValidate>
+                    {/* 3-Tab Switcher matching Tambah Pengguna Baru */}
+                    <div
+                        className="au-modal-tabs is-3col"
+                        role="tablist"
+                        aria-label="Bagian formulir divisi"
+                    >
+                        <button
+                            type="button"
+                            role="tab"
+                            aria-selected={activeTab === "info"}
+                            className={`au-modal-tab ${
+                                activeTab === "info" ? "is-active" : ""
+                            }`}
+                            onClick={() => setActiveTab("info")}
+                        >
+                            <i className="bi bi-building" aria-hidden="true" />
+                            <span>Informasi Dasar</span>
+                            {Object.keys(formErrors).length > 0 && (
+                                <span
+                                    className="div-tab-error-dot"
+                                    aria-label="Ada kolom yang perlu diperbaiki"
+                                />
+                            )}
+                        </button>
+                        <button
+                            type="button"
+                            role="tab"
+                            aria-selected={activeTab === "supervisor"}
+                            className={`au-modal-tab ${
+                                activeTab === "supervisor" ? "is-active" : ""
+                            }`}
+                            onClick={() => setActiveTab("supervisor")}
+                        >
+                            <i className="bi bi-person-badge-fill" aria-hidden="true" />
+                            <span>Supervisor</span>
+                            {formData.supervisor_id !== "" && (
+                                <span className="au-modal-tab-pill">1</span>
+                            )}
+                        </button>
+                        <button
+                            type="button"
+                            role="tab"
+                            aria-selected={activeTab === "members"}
+                            className={`au-modal-tab ${
+                                activeTab === "members" ? "is-active" : ""
+                            }`}
+                            onClick={() => setActiveTab("members")}
+                        >
+                            <i className="bi bi-people-fill" aria-hidden="true" />
+                            <span>Anggota</span>
+                            {formData.assigned_user_ids.length > 0 && (
+                                <span className="au-modal-tab-pill">
+                                    +{formData.assigned_user_ids.length}
+                                </span>
+                            )}
+                        </button>
                     </div>
 
-                    <div className="p-3 p-md-4">
-                        {/* Tab 1: Basic Info */}
-                        {activeTab === "info" && (
-                            <Row className="g-3">
-                                <Col md={7}>
-                                    <label
-                                        htmlFor="div-name"
-                                        className="form-label small fw-semibold"
-                                    >
-                                        Nama Divisi <span className="text-danger">*</span>
-                                    </label>
-                                    <input
-                                        id="div-name"
-                                        type="text"
-                                        className="form-control"
-                                        placeholder="Contoh: Divisi Pengembangan Web"
-                                        value={formData.name}
-                                        onChange={(e) =>
-                                            setFormData((f) => ({
-                                                ...f,
-                                                name: e.target.value,
-                                            }))
-                                        }
-                                        required
+                    {/* Tab 1: Basic Info */}
+                    {activeTab === "info" && (
+                        <div>
+                            <div className="au-section-card">
+                                <div className="au-section-title">
+                                    <i
+                                        className="bi bi-building text-primary"
+                                        aria-hidden="true"
                                     />
-                                </Col>
-                                <Col md={5}>
-                                    <label
-                                        htmlFor="div-periode"
-                                        className="form-label small fw-semibold"
-                                    >
-                                        Periode / Batch
-                                    </label>
-                                    <input
-                                        id="div-periode"
-                                        type="text"
-                                        className="form-control"
-                                        placeholder="Contoh: 2026-Q1"
-                                        value={formData.periode}
-                                        onChange={(e) =>
-                                            setFormData((f) => ({
-                                                ...f,
-                                                periode: e.target.value,
-                                            }))
-                                        }
-                                    />
-                                </Col>
-                                <Col xs={12}>
-                                    <label
-                                        htmlFor="div-desc"
-                                        className="form-label small fw-semibold"
-                                    >
-                                        Deskripsi
-                                    </label>
-                                    <textarea
-                                        id="div-desc"
-                                        className="form-control"
-                                        rows={3}
-                                        placeholder="Jelaskan tanggung jawab utama divisi ini..."
-                                        value={formData.description}
-                                        onChange={(e) =>
-                                            setFormData((f) => ({
-                                                ...f,
-                                                description: e.target.value,
-                                            }))
-                                        }
-                                    />
-                                </Col>
-                                <Col xs={12}>
-                                    <div className="modal-info-box p-3 d-flex justify-content-between align-items-center">
-                                        <div>
-                                            <div className="fw-semibold small">
-                                                Status Divisi Aktif
+                                    <span>Identitas Divisi</span>
+                                </div>
+                                <div className="row g-3">
+                                    <div className="col-12">
+                                        <label
+                                            htmlFor="div-name"
+                                            className="au-field-label"
+                                        >
+                                            <span className="au-field-label-text">
+                                                Nama Divisi{" "}
+                                                <span className="text-danger">*</span>
+                                            </span>
+                                        </label>
+                                        <input
+                                            id="div-name"
+                                            type="text"
+                                            maxLength={255}
+                                            autoFocus
+                                            className={`form-control ${
+                                                formErrors.name ? "is-invalid" : ""
+                                            }`}
+                                            placeholder="Contoh: Divisi Pengembangan Web"
+                                            value={formData.name}
+                                            onChange={(e) =>
+                                                handleFieldChange("name", e.target.value)
+                                            }
+                                            disabled={saving}
+                                            required
+                                        />
+                                        {formErrors.name && (
+                                            <div className="invalid-feedback">
+                                                {formErrors.name}
                                             </div>
-                                            <div className="small text-secondary">
-                                                Divisi nonaktif membatasi presensi &amp; logbook anggota
-                                            </div>
-                                        </div>
-                                        <div className="form-check form-switch mb-0 fs-5">
-                                            <input
-                                                id="div-active"
-                                                className="form-check-input"
-                                                type="checkbox"
-                                                role="switch"
-                                                checked={formData.is_active}
-                                                onChange={(e) =>
-                                                    setFormData((f) => ({
-                                                        ...f,
-                                                        is_active: e.target.checked,
-                                                    }))
-                                                }
-                                                aria-label="Aktifkan divisi"
-                                            />
-                                        </div>
+                                        )}
                                     </div>
-                                </Col>
-                            </Row>
-                        )}
 
-                        {/* Tab 2: Supervisor */}
-                        {activeTab === "supervisor" && (
-                            <div className="d-flex flex-column gap-3">
-                                <div className="input-group input-group-sm">
-                                    <span className="input-group-text">
-                                        <i className="bi bi-search" aria-hidden="true" />
-                                    </span>
-                                    <input
-                                        type="search"
-                                        className="form-control"
-                                        placeholder="Cari nama atau email supervisor tersedia..."
-                                        value={supervisorSearch}
-                                        onChange={(e) =>
-                                            setSupervisorSearch(e.target.value)
-                                        }
-                                        aria-label="Cari supervisor"
+                                    <div className="col-md-6">
+                                        <label
+                                            htmlFor="div-periode"
+                                            className="au-field-label"
+                                        >
+                                            <span className="au-field-label-text">
+                                                Periode / Batch
+                                            </span>
+                                            <span className="au-optional-tag">
+                                                Opsional
+                                            </span>
+                                        </label>
+                                        <input
+                                            id="div-periode"
+                                            type="text"
+                                            maxLength={50}
+                                            list="div-periode-suggestions"
+                                            className={`form-control ${
+                                                formErrors.periode ? "is-invalid" : ""
+                                            }`}
+                                            placeholder="Contoh: 2026-Q1"
+                                            value={formData.periode}
+                                            onChange={(e) =>
+                                                handleFieldChange(
+                                                    "periode",
+                                                    e.target.value,
+                                                )
+                                            }
+                                            disabled={saving}
+                                        />
+                                        <datalist id="div-periode-suggestions">
+                                            {uniquePeriodes.map((p) => (
+                                                <option key={p} value={p} />
+                                            ))}
+                                        </datalist>
+                                        {formErrors.periode && (
+                                            <div className="invalid-feedback">
+                                                {formErrors.periode}
+                                            </div>
+                                        )}
+                                    </div>
+
+                                    <div className="col-md-6">
+                                        <label
+                                            htmlFor="div-active"
+                                            className="au-field-label"
+                                        >
+                                            <span className="au-field-label-text">
+                                                Status Divisi
+                                            </span>
+                                        </label>
+                                        <select
+                                            id="div-active"
+                                            className="form-select"
+                                            value={String(formData.is_active)}
+                                            disabled={saving}
+                                            onChange={(e) =>
+                                                setFormData((f) => ({
+                                                    ...f,
+                                                    is_active: e.target.value === "true",
+                                                }))
+                                            }
+                                        >
+                                            <option value="true">Aktif</option>
+                                            <option value="false">Nonaktif</option>
+                                        </select>
+                                        <span className="au-field-hint">
+                                            Divisi nonaktif membatasi presensi dan logbook
+                                            anggota.
+                                        </span>
+                                    </div>
+
+                                    <div className="col-12">
+                                        <div className="d-flex align-items-center justify-content-between mb-1">
+                                            <label
+                                                htmlFor="div-desc"
+                                                className="au-field-label mb-0"
+                                            >
+                                                <span className="au-field-label-text">
+                                                    Deskripsi
+                                                </span>
+                                                <span className="au-optional-tag">
+                                                    Opsional
+                                                </span>
+                                            </label>
+                                            <span
+                                                className={`div-char-counter ${
+                                                    formData.description.length > 1000
+                                                        ? "is-over-limit"
+                                                        : formData.description.length > 850
+                                                          ? "is-near-limit"
+                                                          : ""
+                                                }`}
+                                            >
+                                                {formData.description.length} / 1000
+                                            </span>
+                                        </div>
+                                        <textarea
+                                            id="div-desc"
+                                            maxLength={1000}
+                                            className={`form-control ${
+                                                formErrors.description
+                                                    ? "is-invalid"
+                                                    : ""
+                                            }`}
+                                            rows={3}
+                                            placeholder="Jelaskan ruang lingkup dan tanggung jawab utama divisi ini..."
+                                            value={formData.description}
+                                            onChange={(e) =>
+                                                handleFieldChange(
+                                                    "description",
+                                                    e.target.value,
+                                                )
+                                            }
+                                            disabled={saving}
+                                        />
+                                        {formErrors.description && (
+                                            <div className="invalid-feedback">
+                                                {formErrors.description}
+                                            </div>
+                                        )}
+                                    </div>
+                                </div>
+                            </div>
+
+                            {/* Placement Quick Overview Card */}
+                            <div className="au-section-card mb-0">
+                                <div className="au-section-title">
+                                    <i
+                                        className="bi bi-diagram-3-fill text-primary"
+                                        aria-hidden="true"
                                     />
+                                    <span>Ringkasan Penempatan</span>
+                                </div>
+                                <div className="row g-2">
+                                    <div className="col-md-6">
+                                        <button
+                                            type="button"
+                                            className={`au-role-card w-100 ${
+                                                selectedSupervisorObj ? "is-selected" : ""
+                                            }`}
+                                            onClick={() => setActiveTab("supervisor")}
+                                        >
+                                            <div className="au-role-card-head w-100">
+                                                <span className="d-inline-flex align-items-center gap-1">
+                                                    <i
+                                                        className="bi bi-person-badge-fill"
+                                                        aria-hidden="true"
+                                                    />
+                                                    Supervisor
+                                                </span>
+                                                <i
+                                                    className="bi bi-chevron-right text-muted"
+                                                    aria-hidden="true"
+                                                />
+                                            </div>
+                                            <div className="au-role-card-desc">
+                                                {selectedSupervisorObj
+                                                    ? selectedSupervisorObj.name
+                                                    : "Belum dipilih (klik untuk memilih)"}
+                                            </div>
+                                        </button>
+                                    </div>
+                                    <div className="col-md-6">
+                                        <button
+                                            type="button"
+                                            className={`au-role-card w-100 ${
+                                                formData.assigned_user_ids.length > 0 ||
+                                                (editingDivision &&
+                                                    countRegularMembers(editingDivision) > 0)
+                                                    ? "is-selected"
+                                                    : ""
+                                            }`}
+                                            onClick={() => setActiveTab("members")}
+                                        >
+                                            <div className="au-role-card-head w-100">
+                                                <span className="d-inline-flex align-items-center gap-1">
+                                                    <i
+                                                        className="bi bi-people-fill"
+                                                        aria-hidden="true"
+                                                    />
+                                                    Anggota Divisi
+                                                </span>
+                                                <i
+                                                    className="bi bi-chevron-right text-muted"
+                                                    aria-hidden="true"
+                                                />
+                                            </div>
+                                            <div className="au-role-card-desc">
+                                                {editingDivision
+                                                    ? `${countRegularMembers(editingDivision)} saat ini${
+                                                          formData.assigned_user_ids.length > 0
+                                                              ? ` (+${formData.assigned_user_ids.length} baru)`
+                                                              : ""
+                                                      }`
+                                                    : formData.assigned_user_ids.length > 0
+                                                      ? `${formData.assigned_user_ids.length} karyawan dipilih`
+                                                      : "Belum dipilih (klik untuk memilih)"}
+                                            </div>
+                                        </button>
+                                    </div>
+                                </div>
+                            </div>
+                        </div>
+                    )}
+
+                    {/* Tab 2: Supervisor */}
+                    {activeTab === "supervisor" && (
+                        <div className="au-section-card mb-0">
+                            <div className="au-section-title">
+                                <i
+                                    className="bi bi-person-badge-fill text-primary"
+                                    aria-hidden="true"
+                                />
+                                <span>Penanggung Jawab Divisi</span>
+                            </div>
+
+                            <div className="d-flex flex-column gap-3">
+                                {selectedSupervisorObj && (
+                                    <div className="div-selected-banner">
+                                        <div className="d-flex align-items-center gap-2 min-w-0">
+                                            <img
+                                                src={getAvatarUrl(selectedSupervisorObj)}
+                                                onError={(e) => {
+                                                    e.currentTarget.src = getFallbackAvatar(
+                                                        selectedSupervisorObj.name,
+                                                    );
+                                                }}
+                                                alt={selectedSupervisorObj.name}
+                                                width={34}
+                                                height={34}
+                                                className="div-avatar"
+                                            />
+                                            <div className="min-w-0">
+                                                <div className="fw-semibold small text-truncate">
+                                                    Dipilih: {selectedSupervisorObj.name}
+                                                </div>
+                                                <div
+                                                    className="text-truncate"
+                                                    style={{
+                                                        fontSize: "0.75rem",
+                                                        opacity: 0.9,
+                                                    }}
+                                                >
+                                                    {selectedSupervisorObj.email}
+                                                </div>
+                                            </div>
+                                        </div>
+                                        <button
+                                            type="button"
+                                            className="btn btn-sm btn-outline-secondary flex-shrink-0"
+                                            onClick={() =>
+                                                setFormData((f) => ({
+                                                    ...f,
+                                                    supervisor_id: "",
+                                                }))
+                                            }
+                                        >
+                                            Hapus Pilihan
+                                        </button>
+                                    </div>
+                                )}
+
+                                <div>
+                                    <div className="input-group input-group-sm">
+                                        <span className="input-group-text">
+                                            <i className="bi bi-search" aria-hidden="true" />
+                                        </span>
+                                        <input
+                                            type="search"
+                                            className="form-control"
+                                            placeholder="Cari nama atau email supervisor tersedia..."
+                                            value={supervisorSearch}
+                                            onChange={(e) =>
+                                                setSupervisorSearch(e.target.value)
+                                            }
+                                            aria-label="Cari supervisor"
+                                        />
+                                    </div>
+                                    <span className="au-field-hint">
+                                        Menampilkan {availableSupervisors.length} supervisor
+                                        tersedia
+                                        {occupiedSupervisorCount > 0
+                                            ? ` (${occupiedSupervisorCount} lainnya sudah membina divisi lain)`
+                                            : ""}
+                                        .
+                                    </span>
                                 </div>
 
-                                <div className="div-scroll-pane" style={{ maxHeight: "300px" }}>
+                                <div className="div-scroll-pane" style={{ maxHeight: "290px" }}>
                                     <button
                                         type="button"
+                                        aria-pressed={formData.supervisor_id === ""}
                                         className={`div-list-row text-start w-100 ${
                                             formData.supervisor_id === ""
                                                 ? "is-selected"
@@ -1061,7 +1659,7 @@ const AdminDivisions = () => {
                                                     Tanpa Supervisor
                                                 </div>
                                                 <div className="small text-secondary">
-                                                    Kosongkan penanggung jawab divisi
+                                                    Tetapkan supervisor nanti melalui edit divisi
                                                 </div>
                                             </div>
                                         </div>
@@ -1075,7 +1673,9 @@ const AdminDivisions = () => {
 
                                     {availableSupervisors.length === 0 ? (
                                         <div className="text-center py-4 text-muted small">
-                                            Tidak ada supervisor tersedia yang sesuai pencarian.
+                                            {supervisors.length === 0
+                                                ? "Belum ada akun berrole supervisor aktif."
+                                                : "Tidak ada supervisor tersedia yang sesuai pencarian."}
                                         </div>
                                     ) : (
                                         availableSupervisors.map((sup) => {
@@ -1085,6 +1685,7 @@ const AdminDivisions = () => {
                                                 <button
                                                     type="button"
                                                     key={sup.id}
+                                                    aria-pressed={isSelected}
                                                     className={`div-list-row text-start w-100 ${
                                                         isSelected ? "is-selected" : ""
                                                     }`}
@@ -1098,6 +1699,10 @@ const AdminDivisions = () => {
                                                     <div className="d-flex align-items-center gap-2 min-w-0">
                                                         <img
                                                             src={getAvatarUrl(sup)}
+                                                            onError={(e) => {
+                                                                e.currentTarget.src =
+                                                                    getFallbackAvatar(sup.name);
+                                                            }}
                                                             alt={sup.name}
                                                             width={38}
                                                             height={38}
@@ -1130,174 +1735,62 @@ const AdminDivisions = () => {
                                     )}
                                 </div>
                             </div>
-                        )}
+                        </div>
+                    )}
 
-                        {/* Tab 3: Members */}
-                        {activeTab === "members" && (
-                            <div className="d-flex flex-column gap-3">
-                                {editingDivision && (
-                                    <div>
-                                        <div className="modal-section-title">
-                                            <i
-                                                className="bi bi-people-fill text-primary"
-                                                aria-hidden="true"
-                                            />
-                                            Anggota Saat Ini (
-                                            {countRegularMembers(editingDivision)})
-                                        </div>
-                                        {countRegularMembers(editingDivision) === 0 ? (
-                                            <div className="modal-target-box text-center py-3 text-muted small">
-                                                Belum ada anggota terdaftar di divisi ini.
-                                            </div>
-                                        ) : (
-                                            <div
-                                                className="div-scroll-pane"
-                                                style={{ maxHeight: "180px" }}
-                                            >
-                                                {(editingDivision.members || [])
-                                                    .filter(
-                                                        (m) =>
-                                                            m.role !== "supervisor" &&
-                                                            m.id !==
-                                                                editingDivision.supervisor_id,
-                                                    )
-                                                    .map((m) => (
-                                                        <div
-                                                            key={m.id}
-                                                            className="div-list-row"
-                                                        >
-                                                            <div className="d-flex align-items-center gap-2 min-w-0">
-                                                                <img
-                                                                    src={getAvatarUrl(m)}
-                                                                    alt={m.name}
-                                                                    width={34}
-                                                                    height={34}
-                                                                    className="div-avatar"
-                                                                />
-                                                                <div className="min-w-0">
-                                                                    <div className="fw-semibold small text-truncate">
-                                                                        {m.name}
-                                                                    </div>
-                                                                    <div
-                                                                        className="text-secondary text-truncate"
-                                                                        style={{
-                                                                            fontSize: "0.75rem",
-                                                                        }}
-                                                                    >
-                                                                        {m.email}
-                                                                    </div>
-                                                                </div>
-                                                            </div>
-                                                            <div className="d-flex gap-1">
-                                                                <button
-                                                                    type="button"
-                                                                    className="btn btn-sm btn-outline-primary"
-                                                                    onClick={() =>
-                                                                        handleViewMember(
-                                                                            m,
-                                                                            editingDivision.name,
-                                                                        )
-                                                                    }
-                                                                    aria-label={`Lihat profil ${m.name}`}
-                                                                >
-                                                                    <i
-                                                                        className="bi bi-eye"
-                                                                        aria-hidden="true"
-                                                                    />
-                                                                </button>
-                                                                <button
-                                                                    type="button"
-                                                                    className="btn btn-sm btn-outline-danger"
-                                                                    onClick={() =>
-                                                                        setMemberRemoveTarget({
-                                                                            divisionId:
-                                                                                editingDivision.id,
-                                                                            member: m,
-                                                                        })
-                                                                    }
-                                                                    aria-label={`Keluarkan ${m.name}`}
-                                                                >
-                                                                    <i
-                                                                        className="bi bi-person-dash"
-                                                                        aria-hidden="true"
-                                                                    />
-                                                                </button>
-                                                            </div>
-                                                        </div>
-                                                    ))}
-                                            </div>
-                                        )}
-                                    </div>
-                                )}
-
-                                <div>
-                                    <div className="modal-section-title">
+                    {/* Tab 3: Members */}
+                    {activeTab === "members" && (
+                        <div>
+                            {editingDivision && (
+                                <div className="au-section-card">
+                                    <div className="au-section-title">
                                         <i
-                                            className="bi bi-person-plus-fill text-primary"
+                                            className="bi bi-people-fill text-primary"
                                             aria-hidden="true"
                                         />
-                                        Tambahkan Anggota Baru ({unassignedUsers.length}{" "}
-                                        tersedia)
-                                    </div>
-                                    <div className="input-group input-group-sm mb-2">
-                                        <span className="input-group-text">
-                                            <i className="bi bi-search" aria-hidden="true" />
+                                        <span>
+                                            Anggota Saat Ini (
+                                            {countRegularMembers(editingDivision)})
                                         </span>
-                                        <input
-                                            type="search"
-                                            className="form-control"
-                                            placeholder="Cari user yang belum memiliki divisi..."
-                                            value={userSearch}
-                                            onChange={(e) =>
-                                                setUserSearch(e.target.value)
-                                            }
-                                            aria-label="Cari user belum berdivisi"
-                                        />
                                     </div>
-
-                                    {filteredUnassigned.length === 0 ? (
-                                        <div className="modal-target-box text-center py-4 text-muted small">
-                                            {unassignedUsers.length === 0
-                                                ? "Semua user aktif sudah masuk ke divisi."
-                                                : "Tidak ada user yang cocok dengan pencarian."}
+                                    {countRegularMembers(editingDivision) === 0 ? (
+                                        <div className="modal-target-box text-center py-3 text-muted small">
+                                            Belum ada anggota terdaftar di divisi ini.
                                         </div>
                                     ) : (
                                         <div
                                             className="div-scroll-pane"
-                                            style={{ maxHeight: "230px" }}
+                                            style={{ maxHeight: "180px" }}
                                         >
-                                            {filteredUnassigned.map((u) => {
-                                                const checked =
-                                                    formData.assigned_user_ids.includes(
-                                                        u.id,
-                                                    );
-                                                return (
-                                                    <label
-                                                        key={u.id}
-                                                        className={`div-list-row mb-0 ${
-                                                            checked ? "is-selected" : ""
-                                                        }`}
-                                                        style={{ cursor: "pointer" }}
+                                            {(editingDivision.members || [])
+                                                .filter(
+                                                    (m) =>
+                                                        m.role !== "supervisor" &&
+                                                        m.id !==
+                                                            editingDivision.supervisor_id,
+                                                )
+                                                .map((m) => (
+                                                    <div
+                                                        key={m.id}
+                                                        className="div-list-row"
                                                     >
                                                         <div className="d-flex align-items-center gap-2 min-w-0">
-                                                            <input
-                                                                type="checkbox"
-                                                                className="form-check-input m-0"
-                                                                checked={checked}
-                                                                onChange={() =>
-                                                                    toggleAssignUser(u.id)
-                                                                }
-                                                            />
                                                             <img
-                                                                src={getAvatarUrl(u)}
-                                                                alt={u.name}
+                                                                src={getAvatarUrl(m)}
+                                                                onError={(e) => {
+                                                                    e.currentTarget.src =
+                                                                        getFallbackAvatar(
+                                                                            m.name,
+                                                                        );
+                                                                }}
+                                                                alt={m.name}
                                                                 width={34}
                                                                 height={34}
                                                                 className="div-avatar"
                                                             />
                                                             <div className="min-w-0">
                                                                 <div className="fw-semibold small text-truncate">
-                                                                    {u.name}
+                                                                    {m.name}
                                                                 </div>
                                                                 <div
                                                                     className="text-secondary text-truncate"
@@ -1305,19 +1798,161 @@ const AdminDivisions = () => {
                                                                         fontSize: "0.75rem",
                                                                     }}
                                                                 >
-                                                                    {u.email}
+                                                                    {m.email}
                                                                 </div>
                                                             </div>
                                                         </div>
-                                                    </label>
-                                                );
-                                            })}
+                                                        <div className="d-flex gap-1">
+                                                            <button
+                                                                type="button"
+                                                                className="btn btn-sm btn-outline-primary"
+                                                                onClick={() =>
+                                                                    handleViewMember(
+                                                                        m,
+                                                                        editingDivision.name,
+                                                                    )
+                                                                }
+                                                                aria-label={`Lihat profil ${m.name}`}
+                                                            >
+                                                                <i
+                                                                    className="bi bi-eye"
+                                                                    aria-hidden="true"
+                                                                />
+                                                            </button>
+                                                            <button
+                                                                type="button"
+                                                                className="btn btn-sm btn-outline-danger"
+                                                                onClick={() =>
+                                                                    setMemberRemoveTarget({
+                                                                        divisionId:
+                                                                            editingDivision.id,
+                                                                        member: m,
+                                                                    })
+                                                                }
+                                                                aria-label={`Keluarkan ${m.name}`}
+                                                            >
+                                                                <i
+                                                                    className="bi bi-person-dash"
+                                                                    aria-hidden="true"
+                                                                />
+                                                            </button>
+                                                        </div>
+                                                    </div>
+                                                ))}
                                         </div>
                                     )}
                                 </div>
+                            )}
+
+                            <div className="au-section-card mb-0">
+                                <div className="d-flex flex-wrap align-items-center justify-content-between gap-2 mb-2">
+                                    <div className="au-section-title mb-0">
+                                        <i
+                                            className="bi bi-person-plus-fill text-primary"
+                                            aria-hidden="true"
+                                        />
+                                        <span>
+                                            Tambahkan Anggota Baru ({unassignedUsers.length}{" "}
+                                            tersedia)
+                                        </span>
+                                    </div>
+                                    {filteredUnassigned.length > 0 && (
+                                        <button
+                                            type="button"
+                                            className="btn btn-sm btn-outline-primary py-0 px-2"
+                                            style={{ fontSize: "0.75rem" }}
+                                            onClick={handleToggleSelectAllFiltered}
+                                        >
+                                            {allFilteredSelected
+                                                ? "Batal Semua"
+                                                : `Pilih Semua (${filteredUnassigned.length})`}
+                                        </button>
+                                    )}
+                                </div>
+                                <div className="input-group input-group-sm mb-2">
+                                    <span className="input-group-text">
+                                        <i className="bi bi-search" aria-hidden="true" />
+                                    </span>
+                                    <input
+                                        type="search"
+                                        className="form-control"
+                                        placeholder="Cari karyawan yang belum memiliki divisi..."
+                                        value={userSearch}
+                                        onChange={(e) =>
+                                            setUserSearch(e.target.value)
+                                        }
+                                        aria-label="Cari karyawan belum berdivisi"
+                                    />
+                                </div>
+
+                                {filteredUnassigned.length === 0 ? (
+                                    <div className="modal-target-box text-center py-4 text-muted small">
+                                        {unassignedUsers.length === 0
+                                            ? "Semua karyawan aktif sudah tergabung di divisi."
+                                            : "Tidak ada karyawan yang cocok dengan pencarian."}
+                                    </div>
+                                ) : (
+                                    <div
+                                        className="div-scroll-pane"
+                                        style={{ maxHeight: "230px" }}
+                                    >
+                                        {filteredUnassigned.map((u) => {
+                                            const checked =
+                                                formData.assigned_user_ids.includes(
+                                                    u.id,
+                                                );
+                                            return (
+                                                <label
+                                                    key={u.id}
+                                                    className={`div-list-row mb-0 ${
+                                                        checked ? "is-selected" : ""
+                                                    }`}
+                                                    style={{ cursor: "pointer" }}
+                                                >
+                                                    <div className="d-flex align-items-center gap-2 min-w-0">
+                                                        <input
+                                                            type="checkbox"
+                                                            className="form-check-input m-0"
+                                                            checked={checked}
+                                                            onChange={() =>
+                                                                toggleAssignUser(u.id)
+                                                            }
+                                                        />
+                                                        <img
+                                                            src={getAvatarUrl(u)}
+                                                            onError={(e) => {
+                                                                e.currentTarget.src =
+                                                                    getFallbackAvatar(
+                                                                        u.name,
+                                                                    );
+                                                            }}
+                                                            alt={u.name}
+                                                            width={34}
+                                                            height={34}
+                                                            className="div-avatar"
+                                                        />
+                                                        <div className="min-w-0">
+                                                            <div className="fw-semibold small text-truncate">
+                                                                {u.name}
+                                                            </div>
+                                                            <div
+                                                                className="text-secondary text-truncate"
+                                                                style={{
+                                                                    fontSize: "0.75rem",
+                                                                }}
+                                                            >
+                                                                {u.email}
+                                                            </div>
+                                                        </div>
+                                                    </div>
+                                                </label>
+                                            );
+                                        })}
+                                    </div>
+                                )}
                             </div>
-                        )}
-                    </div>
+                        </div>
+                    )}
                 </form>
             </AppModal>
 
@@ -1392,6 +2027,549 @@ const AdminDivisions = () => {
                 divisionName={selectedMemberDivision}
                 canViewPerformance={true}
             />
+
+            {/* ==============================================================
+                IMPORT DIVISI EXCEL MODAL (Top Template Bar + Panduan + Dry-Run Preview)
+               ============================================================== */}
+            <AppModal
+                show={showImportModal}
+                onClose={closeImportModal}
+                title="Import &amp; Edit Massal Divisi"
+                subtitle="Tambah massal dari Template Resmi atau perbarui data langsung dari file Export Excel"
+                icon="bi-file-earmark-arrow-up"
+                tone="success"
+                size="lg"
+                staticBackdrop
+                preventClose={importing}
+                footer={
+                    <>
+                        <button
+                            type="button"
+                            className="btn btn-outline-secondary btn-compact-mobile"
+                            onClick={closeImportModal}
+                            disabled={importing}
+                        >
+                            Batal
+                        </button>
+                        {importFile && (
+                            <button
+                                type="button"
+                                className="btn btn-outline-primary btn-compact-mobile"
+                                onClick={() => runImportPreview()}
+                                disabled={previewingImport || importing}
+                            >
+                                {previewingImport ? (
+                                    <>
+                                        <span
+                                            className="spinner-border spinner-border-sm"
+                                            role="status"
+                                            aria-hidden="true"
+                                        />
+                                        Memeriksa...
+                                    </>
+                                ) : (
+                                    <>
+                                        <i className="bi bi-eye" aria-hidden="true" />
+                                        Cek Ulang Pratinjau
+                                    </>
+                                )}
+                            </button>
+                        )}
+                        <button
+                            type="button"
+                            className="btn btn-success btn-compact-mobile"
+                            onClick={handleImportSubmit}
+                            disabled={
+                                !importFile ||
+                                importing ||
+                                previewingImport ||
+                                importErrors.length > 0
+                            }
+                        >
+                            {importing ? (
+                                <>
+                                    <span
+                                        className="spinner-border spinner-border-sm"
+                                        role="status"
+                                        aria-hidden="true"
+                                    />
+                                    Menyimpan...
+                                </>
+                            ) : (
+                                <>
+                                    <i className="bi bi-check-lg" aria-hidden="true" />
+                                    {importPreview &&
+                                    (importPreview.summary?.toCreate || 0) +
+                                        (importPreview.summary?.toUpdate || 0) >
+                                        0
+                                        ? `Jalankan Import (${
+                                              (importPreview.summary?.toCreate || 0) +
+                                              (importPreview.summary?.toUpdate || 0)
+                                          } Perubahan)`
+                                        : "Import Sekarang"}
+                                </>
+                            )}
+                        </button>
+                    </>
+                }
+            >
+                {/* 1. TOP QUICK-ACTION BAR (Unduh Template di paling atas, tanpa scroll!) */}
+                <div className="au-import-toolbar">
+                    <div className="small">
+                        <div className="fw-bold">
+                            <i
+                                className="bi bi-file-earmark-spreadsheet-fill text-success me-1"
+                                aria-hidden="true"
+                            />
+                            Mulai Cepat dengan Template Resmi
+                        </div>
+                        <div className="text-muted">
+                            Berisi sheet isian kosong, Contoh Pengisian, dan Panduan lengkap.
+                        </div>
+                    </div>
+                    <button
+                        type="button"
+                        className="btn btn-sm btn-success flex-shrink-0"
+                        onClick={handleDownloadTemplate}
+                        disabled={downloadingTemplate || importing}
+                    >
+                        {downloadingTemplate ? (
+                            <>
+                                <span
+                                    className="spinner-border spinner-border-sm me-1"
+                                    role="status"
+                                    aria-hidden="true"
+                                />
+                                Menyiapkan...
+                            </>
+                        ) : (
+                            <>
+                                <i className="bi bi-download me-1" aria-hidden="true" />
+                                Unduh Template (.xlsx)
+                            </>
+                        )}
+                    </button>
+                </div>
+
+                {/* 2. PANDUAN LENGKAP & RUNUT */}
+                <details className="au-guide-details mb-3" open>
+                    <summary>
+                        <span>
+                            <i
+                                className="bi bi-info-circle-fill text-primary me-2"
+                                aria-hidden="true"
+                            />
+                            Panduan Lengkap &amp; Urutan Langkah (Tambah Baru &amp; Edit Massal)
+                        </span>
+                        <i className="bi bi-chevron-down text-muted" aria-hidden="true" />
+                    </summary>
+                    <div className="au-guide-body d-flex flex-column gap-2">
+                        <div>
+                            <div className="fw-bold mb-1 text-primary">
+                                A. Menambah Divisi Baru Massal
+                            </div>
+                            <ol className="mb-0 ps-3 d-flex flex-column gap-1">
+                                <li>
+                                    Klik <strong>Unduh Template (.xlsx)</strong>{" "}
+                                    di atas, lalu isi data divisi pada sheet{" "}
+                                    <em>Template Import Divisi</em> mulai baris
+                                    ke-2. Lihat sheet <em>Contoh Pengisian</em>{" "}
+                                    sebagai acuan (sheet contoh tidak ikut
+                                    diimpor).
+                                </li>
+                                <li>
+                                    Kolom wajib bertanda <code>*</code>:{" "}
+                                    <strong>Nama Divisi</strong> (harus unik).
+                                    Kolom <strong>Deskripsi</strong>,{" "}
+                                    <strong>Email Supervisor</strong>,{" "}
+                                    <strong>Periode</strong>, dan{" "}
+                                    <strong>Status Divisi</strong> bersifat
+                                    opsional.
+                                </li>
+                                <li>
+                                    Jika mengisi <strong>Email Supervisor</strong>,
+                                    pastikan akun tersebut ber-role{" "}
+                                    <strong>supervisor</strong>, aktif, dan belum
+                                    membina divisi lain (1 supervisor hanya
+                                    membina 1 divisi).
+                                </li>
+                            </ol>
+                        </div>
+                        <div
+                            className="pt-2 border-top"
+                            style={{ borderColor: "var(--border-subtle)" }}
+                        >
+                            <div className="fw-bold mb-1 text-primary">
+                                B. Edit Massal &amp; Cara Membaca Nama Divisi
+                            </div>
+                            <ol className="mb-0 ps-3 d-flex flex-column gap-1">
+                                <li>
+                                    Gunakan tombol <strong>Export Excel</strong>{" "}
+                                    di halaman utama, ubah data pada sheet{" "}
+                                    <em>Data Divisi</em>{" "}
+                                    (<strong>jangan ubah kolom Nama Divisi</strong>),
+                                    lalu unggah kembali file tersebut di sini.
+                                </li>
+                                <li>
+                                    <strong>Cara sistem membaca kolom Nama Divisi:</strong>
+                                    <ul className="mb-0 ps-3 mt-1 d-flex flex-column gap-1">
+                                        <li>
+                                            Nama Divisi <strong>belum terdaftar</strong>:
+                                            data pada baris tersebut{" "}
+                                            <strong>ditambahkan</strong> sebagai
+                                            divisi baru.
+                                        </li>
+                                        <li>
+                                            Nama Divisi <strong>sudah terdaftar</strong>:
+                                            data divisi tersebut{" "}
+                                            <strong>diperbarui</strong> sesuai isi
+                                            baris Excel (relasi Supervisor &amp;
+                                            anggota ikut tersinkron otomatis).
+                                        </li>
+                                        <li>
+                                            Isi baris <strong>sama persis</strong>{" "}
+                                            dengan data di sistem: baris dilewati,
+                                            tidak ada perubahan.
+                                        </li>
+                                    </ul>
+                                </li>
+                            </ol>
+                        </div>
+                    </div>
+                </details>
+
+                {/* 3. FILE DROPZONE */}
+                <div
+                    className={`au-dropzone ${isDragging ? "is-dragging" : ""}`}
+                    onDragOver={handleDragOver}
+                    onDragLeave={handleDragLeave}
+                    onDrop={handleDrop}
+                    onClick={() => !importing && fileInputRef.current?.click()}
+                    role="button"
+                    tabIndex={0}
+                    onKeyDown={(e) => {
+                        if (!importing && (e.key === "Enter" || e.key === " ")) {
+                            e.preventDefault();
+                            fileInputRef.current?.click();
+                        }
+                    }}
+                >
+                    <i
+                        className={`bi bi-cloud-arrow-up ${
+                            isDragging ? "text-success" : "text-primary"
+                        }`}
+                        style={{ fontSize: "2.35rem" }}
+                        aria-hidden="true"
+                    />
+                    <div className="mt-1 fw-semibold">
+                        {importFile ? (
+                            <span className="text-success">
+                                <i
+                                    className="bi bi-file-earmark-excel-fill me-2"
+                                    aria-hidden="true"
+                                />
+                                {importFile.name}
+                            </span>
+                        ) : (
+                            <>
+                                Seret &amp; lepas file Excel (.xlsx) di sini,
+                                atau klik untuk memilih
+                            </>
+                        )}
+                    </div>
+                    <div className="small text-muted mt-1">
+                        {importFile
+                            ? `Ukuran: ${(importFile.size / 1024).toFixed(1)} KB`
+                            : "Mendukung file Template Resmi maupun file hasil Export Excel (.xlsx, maks. 5 MB)"}
+                    </div>
+                    {importFile && !importing && (
+                        <button
+                            type="button"
+                            className="btn btn-sm btn-outline-danger mt-2"
+                            onClick={(e) => {
+                                e.stopPropagation();
+                                setImportFile(null);
+                                setImportPreview(null);
+                                setImportErrors([]);
+                                setImportErrorMsg("");
+                                if (fileInputRef.current) {
+                                    fileInputRef.current.value = "";
+                                }
+                            }}
+                        >
+                            <i className="bi bi-x-lg me-1" aria-hidden="true" />
+                            Ganti / Hapus File
+                        </button>
+                    )}
+                    <input
+                        ref={fileInputRef}
+                        type="file"
+                        accept=".xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+                        onChange={(e) => handleFileSelect(e.target.files?.[0])}
+                        className="d-none"
+                    />
+                </div>
+
+                {/* 4. LIVE DRY-RUN PREVIEW & VALIDATION REPORT */}
+                {previewingImport && (
+                    <div className="au-surface-box mt-3 small text-center">
+                        <span
+                            className="spinner-border spinner-border-sm text-primary me-2"
+                            role="status"
+                            aria-hidden="true"
+                        />
+                        Memvalidasi isi Excel &amp; memeriksa perubahan terhadap database...
+                    </div>
+                )}
+
+                {!previewingImport && importPreview && (
+                    <div className="au-preview-box mt-3">
+                        <div className="au-preview-header">
+                            <span className="fw-bold small">
+                                <i
+                                    className="bi bi-clipboard2-check-fill text-primary me-1"
+                                    aria-hidden="true"
+                                />
+                                Pratinjau Perubahan ({importPreview.summary?.total || 0}{" "}
+                                baris)
+                            </span>
+                            <div className="d-flex flex-wrap gap-1">
+                                {(importPreview.summary?.toCreate || 0) > 0 && (
+                                    <span className="au-action-pill is-create">
+                                        +{importPreview.summary.toCreate} Baru
+                                    </span>
+                                )}
+                                {(importPreview.summary?.toUpdate || 0) > 0 && (
+                                    <span className="au-action-pill is-update">
+                                        ~{importPreview.summary.toUpdate} Diperbarui
+                                    </span>
+                                )}
+                                {(importPreview.summary?.unchanged || 0) > 0 && (
+                                    <span className="au-action-pill is-unchanged">
+                                        {importPreview.summary.unchanged} Sama
+                                    </span>
+                                )}
+                                {(importPreview.summary?.errorsCount || 0) > 0 && (
+                                    <span className="au-action-pill is-error">
+                                        {importPreview.summary.errorsCount} Error
+                                    </span>
+                                )}
+                            </div>
+                        </div>
+
+                        {importPreview.previewRows?.length > 0 && (
+                            <div className="au-preview-table-wrap">
+                                <table className="au-preview-table">
+                                    <thead>
+                                        <tr>
+                                            <th>Baris</th>
+                                            <th>Aksi</th>
+                                            <th>Divisi &amp; Supervisor</th>
+                                            <th>Rincian / Perubahan</th>
+                                        </tr>
+                                    </thead>
+                                    <tbody>
+                                        {importPreview.previewRows.map((pRow) => {
+                                            const badgeMeta =
+                                                ACTION_BADGE_MAP[pRow.action] ||
+                                                ACTION_BADGE_MAP.unchanged;
+                                            return (
+                                                <tr key={`${pRow.row}-${pRow.name}`}>
+                                                    <td className="tabular-nums">
+                                                        {pRow.row}
+                                                    </td>
+                                                    <td>
+                                                        <span
+                                                            className={`au-action-pill ${badgeMeta.cls}`}
+                                                        >
+                                                            <i
+                                                                className={`bi ${badgeMeta.icon}`}
+                                                                aria-hidden="true"
+                                                            />
+                                                            {badgeMeta.label}
+                                                        </span>
+                                                    </td>
+                                                    <td>
+                                                        <div className="fw-semibold">
+                                                            {pRow.name}
+                                                        </div>
+                                                        <div className="text-muted">
+                                                            {pRow.email}
+                                                        </div>
+                                                    </td>
+                                                    <td>{pRow.detail}</td>
+                                                </tr>
+                                            );
+                                        })}
+                                    </tbody>
+                                </table>
+                            </div>
+                        )}
+                    </div>
+                )}
+
+                {(importErrorMsg || importErrors.length > 0) && (
+                    <div
+                        className="rounded-3 p-3 mt-3 small"
+                        role="alert"
+                        style={{
+                            backgroundColor: "var(--danger-soft)",
+                            border: "1px solid var(--danger-soft-border)",
+                            color: "var(--danger-soft-text)",
+                        }}
+                    >
+                        <div className="fw-bold d-flex align-items-center gap-2 mb-1">
+                            <i
+                                className="bi bi-exclamation-octagon-fill flex-shrink-0"
+                                aria-hidden="true"
+                            />
+                            <span>{importErrorMsg || "Validasi gagal"}</span>
+                        </div>
+                        {importErrors.length > 0 && (
+                            <div
+                                className="mt-2 d-flex flex-column gap-2"
+                                style={{ maxHeight: "190px", overflowY: "auto" }}
+                            >
+                                {importErrors.map((errItem, idx) => (
+                                    <div
+                                        key={`${errItem.row || "err"}-${idx}`}
+                                        className="rounded-2 p-2"
+                                        style={{
+                                            backgroundColor: "var(--bg-surface)",
+                                            border: "1px solid var(--danger-soft-border)",
+                                            color: "var(--text-primary)",
+                                        }}
+                                    >
+                                        <div className="fw-semibold">
+                                            {errItem.row
+                                                ? `Baris ${errItem.row}`
+                                                : "Kesalahan"}
+                                            {errItem.name && errItem.name !== "-"
+                                                ? ` • ${errItem.name}`
+                                                : ""}
+                                        </div>
+                                        <ul className="mb-0 mt-1 ps-3 text-danger">
+                                            {(errItem.errors || []).map(
+                                                (msg, mIdx) => (
+                                                    <li key={mIdx}>{msg}</li>
+                                                ),
+                                            )}
+                                        </ul>
+                                    </div>
+                                ))}
+                            </div>
+                        )}
+                    </div>
+                )}
+            </AppModal>
+
+            {/* ==============================================================
+                EXPORT DIVISI CONFIRMATION MODAL
+               ============================================================== */}
+            <AppModal
+                show={showExportModal}
+                onClose={() => !exporting && setShowExportModal(false)}
+                title="Konfirmasi Export Data Divisi"
+                subtitle="Unduh daftar divisi dalam format Excel (.xlsx)"
+                icon="bi-file-earmark-excel-fill"
+                tone="success"
+                size="md"
+                preventClose={exporting}
+                footer={
+                    <>
+                        <button
+                            type="button"
+                            className="btn btn-outline-secondary btn-compact-mobile"
+                            onClick={() => setShowExportModal(false)}
+                            disabled={exporting}
+                        >
+                            Batal
+                        </button>
+                        <button
+                            type="button"
+                            className="btn btn-success btn-compact-mobile"
+                            onClick={handleExportDivisions}
+                            disabled={exporting}
+                        >
+                            {exporting ? (
+                                <>
+                                    <span
+                                        className="spinner-border spinner-border-sm"
+                                        role="status"
+                                        aria-hidden="true"
+                                    />
+                                    Mengekspor...
+                                </>
+                            ) : (
+                                <>
+                                    <i className="bi bi-download" aria-hidden="true" />
+                                    Lanjutkan Export
+                                </>
+                            )}
+                        </button>
+                    </>
+                }
+            >
+                <p className="mb-3 small">
+                    Apakah Anda ingin mengekspor daftar divisi saat ini ke file
+                    Excel?
+                </p>
+
+                {activeFilterChips.length > 0 ? (
+                    <div
+                        className="rounded-3 p-3 mb-3 small"
+                        style={{
+                            backgroundColor: "var(--warning-soft)",
+                            border: "1px solid var(--warning-soft-border)",
+                            color: "var(--warning-soft-text)",
+                        }}
+                    >
+                        <div className="fw-bold mb-2">
+                            <i className="bi bi-funnel-fill me-1" aria-hidden="true" />
+                            Export dengan Filter Aktif ({filteredDivisions.length} divisi):
+                        </div>
+                        <div className="d-flex flex-wrap gap-1">
+                            {activeFilterChips.map((chip) => (
+                                <span key={chip.key} className="badge bg-primary">
+                                    {chip.label}
+                                </span>
+                            ))}
+                        </div>
+                    </div>
+                ) : (
+                    <div
+                        className="rounded-3 p-3 mb-3 small"
+                        style={{
+                            backgroundColor: "var(--info-soft)",
+                            border: "1px solid var(--info-soft-border)",
+                            color: "var(--info-soft-text)",
+                        }}
+                    >
+                        <i className="bi bi-info-circle-fill me-1" aria-hidden="true" />
+                        Export mencakup <strong>semua data divisi</strong>{" "}
+                        tanpa filter ({divisions.length} divisi).
+                    </div>
+                )}
+
+                <div className="au-surface-box small">
+                    <div className="d-flex align-items-start gap-2">
+                        <i
+                            className="bi bi-file-earmark-spreadsheet-fill text-success fs-5 flex-shrink-0"
+                            aria-hidden="true"
+                        />
+                        <div>
+                            <div className="fw-semibold">
+                                Format Excel Modern (.xlsx) dengan 2 Sheet Terstruktur
+                            </div>
+                            <div className="text-muted mt-1">
+                                Berisi sheet <strong>Data Divisi</strong> (siap
+                                diedit &amp; diunggah ulang lewat Import Excel)
+                                dan sheet <strong>Ringkasan Export</strong>.
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            </AppModal>
         </div>
     );
 };

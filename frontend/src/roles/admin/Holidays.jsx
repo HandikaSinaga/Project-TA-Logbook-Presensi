@@ -223,10 +223,10 @@ const Holidays = () => {
         <div className="container-fluid p-4">
             <div className="d-flex justify-content-between align-items-center mb-4">
                 <div>
-                    <h2 className="mb-1 fw-bold text-dark">
+                    <h1 className="page-title mb-1">
                         <i className="bi bi-calendar2-event text-danger me-2"></i>
                         Manajemen Hari Libur
-                    </h2>
+                    </h1>
                     <p className="text-muted mb-0">
                         Kelola hari libur nasional dan kustom perusahaan yang akan terintegrasi ke seluruh kalender.
                     </p>
@@ -287,7 +287,7 @@ const Holidays = () => {
                                     <tr>
                                         <th className="text-center py-3" style={{ width: "56px" }}>No</th>
                                         <th className="px-3 py-3">Tanggal</th>
-                                        <th className="py-3">Nama Libur</th>
+                                        <th className="py-3 col-desc-fixed">Nama Libur</th>
                                         <th className="py-3">Tipe</th>
                                         <th className="py-3 text-center">Nasional</th>
                                         <th className="px-4 py-3 text-end">Aksi</th>
@@ -311,7 +311,7 @@ const Holidays = () => {
                                                     </div>
                                                 )}
                                             </td>
-                                            <td style={{ maxWidth: "280px" }}>
+                                            <td className="col-desc-fixed">
                                                 <div className="fw-semibold text-break">{h.name}</div>
                                                 {h.description && (
                                                     <small className="text-muted text-clamp-2 d-block" title={h.description}>

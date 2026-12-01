@@ -44,6 +44,22 @@ export const updateStorageUser = (user) => {
     }
 };
 
+export const syncStorageUserProfile = (patch) => {
+    try {
+        const current = getStorageUser() || {};
+        const merged = { ...current, ...patch };
+        updateStorageUser(merged);
+        window.dispatchEvent(
+            new CustomEvent("profile-updated", { detail: merged }),
+        );
+        window.dispatchEvent(new Event("storage"));
+        return merged;
+    } catch (err) {
+        console.error("Failed to sync user profile to storage:", err);
+        return null;
+    }
+};
+
 export const clearStorage = () => {
     localStorage.removeItem("token");
     localStorage.removeItem("user");

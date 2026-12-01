@@ -54,21 +54,23 @@ export const formatTime = (date) => {
     });
 };
 
-export const getAvatarUrl = (user) => {
+export const getDefaultAvatarUrl = (name = "User", size = 160) => {
+    return `https://ui-avatars.com/api/?name=${encodeURIComponent(
+        name || "User",
+    )}&background=1b8ce2&color=ffffff&bold=true&size=${size}`;
+};
+
+export const getAvatarUrl = (user, size = 160) => {
     if (!user) {
-        return "https://ui-avatars.com/api/?name=User&background=random&color=fff&size=128";
+        return getDefaultAvatarUrl("User", size);
     }
     if (user.avatar) {
-        // If avatar starts with http/https, use as is (external URL or full URL)
         if (user.avatar.startsWith("http")) {
             return user.avatar;
         }
-        // If avatar is a local path, prepend backend URL
         return `${API_URL.replace("/api", "")}${user.avatar}`;
     }
-    return `https://ui-avatars.com/api/?name=${encodeURIComponent(
-        user.name || "User",
-    )}&background=random&color=fff&size=128`;
+    return getDefaultAvatarUrl(user.name || "User", size);
 };
 
 export const getImageUrl = (imagePath) => {

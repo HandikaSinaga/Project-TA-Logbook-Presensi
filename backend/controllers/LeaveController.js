@@ -121,7 +121,10 @@ class LeaveController {
                             required: false,
                         },
                     ],
-                    order: [["created_at", "DESC"]],
+                    order: [
+                        ["created_at", "DESC"],
+                        ["id", "DESC"],
+                    ],
                     limit: limitNum,
                     offset,
                 }),
@@ -153,11 +156,19 @@ class LeaveController {
                 }
             }
 
+            const serializedLeaves = leaves.map((l) => {
+                const json = l.toJSON();
+                if (json.status === "rejected" && json.rejection_reason === undefined) {
+                    json.rejection_reason = json.review_notes || null;
+                }
+                return json;
+            });
+
             const totalPages = Math.ceil(totalRecords / limitNum);
 
             res.json({
                 success: true,
-                data: leaves,
+                data: serializedLeaves,
                 stats: {
                     total: allUserLeaves.length,
                     approved,
@@ -552,7 +563,10 @@ class LeaveController {
             const offset = (pageNum - 1) * limitNum;
 
             const whereClause = {};
-            const userWhereClause = { division_id: supervisor.division_id };
+            const userWhereClause = {
+                division_id: supervisor.division_id,
+                role: "user",
+            };
 
             if (periode) userWhereClause.periode = periode;
             if (sumber_magang) userWhereClause.sumber_magang = sumber_magang;
@@ -647,16 +661,28 @@ class LeaveController {
                         required: false,
                     },
                 ],
-                order: [["created_at", "DESC"]],
+                order: [
+                    ["created_at", "DESC"],
+                    ["id", "DESC"],
+                ],
                 limit: limitNum,
                 offset: offset,
+                subQuery: false,
+            });
+
+            const serializedLeaves = leaves.map((l) => {
+                const json = l.toJSON();
+                if (json.status === "rejected" && json.rejection_reason === undefined) {
+                    json.rejection_reason = json.review_notes || null;
+                }
+                return json;
             });
 
             const totalPages = Math.ceil(totalRecords / limitNum);
 
             res.json({
                 success: true,
-                data: leaves,
+                data: serializedLeaves,
                 stats: {
                     total: statTotal,
                     pending: statPending,
@@ -700,7 +726,10 @@ class LeaveController {
                     {
                         model: User,
                         as: "user",
-                        where: { division_id: supervisor.division_id },
+                        where: {
+                            division_id: supervisor.division_id,
+                            role: "user",
+                        },
                         attributes: ["id", "name", "email"],
                     },
                 ],
@@ -827,7 +856,17 @@ class LeaveController {
         try {
             const { id } = req.params;
             const supervisorId = req.user.id;
-            const { rejection_reason } = req.body;
+            const { rejection_reason, review_notes, reason } = req.body || {};
+            const cleanRejectionReason = String(
+                rejection_reason ?? review_notes ?? reason ?? "",
+            ).trim();
+
+            if (!cleanRejectionReason) {
+                return res.status(400).json({
+                    success: false,
+                    message: "Alasan penolakan wajib diisi",
+                });
+            }
 
             const leave = await Leave.findByPk(id, {
                 include: [
@@ -868,7 +907,23 @@ class LeaveController {
                 status: "rejected",
                 reviewed_by: supervisorId,
                 reviewed_at: getJakartaDate(),
-                review_notes: rejection_reason || "No reason provided",
+                review_notes: cleanRejectionReason,
+            });
+
+            const refreshedLeave = await Leave.findByPk(leave.id, {
+                include: [
+                    {
+                        model: User,
+                        as: "user",
+                        attributes: ["id", "name", "email", "division_id"],
+                    },
+                    {
+                        model: User,
+                        as: "reviewer",
+                        attributes: ["id", "name", "role", "avatar"],
+                        required: false,
+                    },
+                ],
             });
 
             // Notify user
@@ -883,10 +938,20 @@ class LeaveController {
                 console.error("[LeaveController] Failed to notify user:", notifyErr);
             }
 
+            const leavePayload = refreshedLeave
+                ? {
+                      ...refreshedLeave.toJSON(),
+                      rejection_reason: refreshedLeave.review_notes,
+                  }
+                : {
+                      ...leave.toJSON(),
+                      rejection_reason: leave.review_notes,
+                  };
+
             res.json({
                 success: true,
-                message: "Leave request rejected",
-                data: leave,
+                message: "Pengajuan izin berhasil ditolak",
+                data: leavePayload,
             });
         } catch (error) {
             console.error("Reject leave error:", error);
@@ -924,14 +989,13 @@ class LeaveController {
                 },
             ];
 
-            const userWhereClause = {};
+            const userWhereClause = { role: "user" };
             if (division_id) userWhereClause.division_id = division_id;
             if (periode) userWhereClause.periode = periode;
             if (sumber_magang) userWhereClause.sumber_magang = sumber_magang;
-            
-            if (Object.keys(userWhereClause).length > 0) {
-                include[0].where = userWhereClause;
-            }
+
+            include[0].where = userWhereClause;
+            include[0].required = true;
 
             const leaves = await Leave.findAll({
                 where: whereClause,
@@ -977,7 +1041,7 @@ class LeaveController {
             const offset = (pageNum - 1) * limitNum;
 
             const whereClause = {};
-            const userWhereClause = {};
+            const userWhereClause = { role: "user" };
 
             if (periode) userWhereClause.periode = periode;
             if (sumber_magang) userWhereClause.sumber_magang = sumber_magang;
@@ -1056,6 +1120,7 @@ class LeaveController {
                         "division_id",
                         "avatar",
                         "nip",
+                        "position",
                         "periode",
                         "sumber_magang",
                     ],
@@ -1089,16 +1154,28 @@ class LeaveController {
             const leaves = await Leave.findAll({
                 where: whereClause,
                 include: includeClause,
-                order: [["created_at", "DESC"]],
+                order: [
+                    ["created_at", "DESC"],
+                    ["id", "DESC"],
+                ],
                 limit: limitNum,
                 offset: offset,
+                subQuery: false,
+            });
+
+            const serializedLeaves = leaves.map((l) => {
+                const json = l.toJSON();
+                if (json.status === "rejected" && json.rejection_reason === undefined) {
+                    json.rejection_reason = json.review_notes || null;
+                }
+                return json;
             });
 
             const totalPages = Math.ceil(totalRecords / limitNum);
 
             res.json({
                 success: true,
-                data: leaves,
+                data: serializedLeaves,
                 stats: {
                     total: statTotal,
                     pending: statPending,

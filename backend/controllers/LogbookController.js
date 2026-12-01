@@ -152,7 +152,7 @@ const buildAdminLogbookQuery = (query) => {
     } = query;
 
     const whereClause = {};
-    const userWhereClause = {};
+    const userWhereClause = { role: "user" };
 
     if (division_id) userWhereClause.division_id = division_id;
     if (periode) userWhereClause.periode = periode;
@@ -287,6 +287,7 @@ class LogbookController {
                 order: [
                     ["date", "DESC"],
                     ["created_at", "DESC"],
+                    ["id", "DESC"],
                 ],
                 limit: limitNum,
                 offset,
@@ -967,6 +968,7 @@ class LogbookController {
                 order: [
                     ["date", "DESC"],
                     ["time", "DESC"],
+                    ["id", "DESC"],
                 ],
                 limit: limitNum,
                 offset,
@@ -1128,7 +1130,7 @@ class LogbookController {
             if (dateFilter) whereClause.date = dateFilter;
             if (user_id) whereClause.user_id = user_id;
 
-            const userWhereClause = {};
+            const userWhereClause = { role: "user" };
             if (division_id) userWhereClause.division_id = division_id;
             if (periode) userWhereClause.periode = periode;
             if (sumber_magang) userWhereClause.sumber_magang = sumber_magang;
@@ -1138,9 +1140,8 @@ class LogbookController {
                     model: User,
                     as: "user",
                     attributes: ["id", "name", "email", "division_id", "avatar", "nip"],
-                    ...(Object.keys(userWhereClause).length > 0
-                        ? { where: userWhereClause }
-                        : {}),
+                    where: userWhereClause,
+                    required: true,
                 },
                 {
                     model: User,
@@ -1366,7 +1367,7 @@ class LogbookController {
         } = query;
 
         const whereClause = {};
-        const userWhereClause = {};
+        const userWhereClause = { role: "user" };
 
         if (division_id) userWhereClause.division_id = division_id;
         if (periode) userWhereClause.periode = periode;
@@ -1512,6 +1513,7 @@ class LogbookController {
                 order: [
                     ["date", "DESC"],
                     ["time", "DESC"],
+                    ["id", "DESC"],
                 ],
                 limit: limitNum,
                 offset,

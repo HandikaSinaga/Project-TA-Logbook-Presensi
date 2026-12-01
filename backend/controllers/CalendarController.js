@@ -61,6 +61,21 @@ const isMemberActiveOnDate = (member, dateStr) => {
     return dateStr >= joinStr;
 };
 
+const isAttendanceInDivisionScope = (att, divisionId, memberMap) => {
+    if (!divisionId) return true;
+    const targetDivId = Number(divisionId);
+    if (att.division_id !== null && att.division_id !== undefined) {
+        return Number(att.division_id) === targetDivId;
+    }
+    const member = memberMap.get(Number(att.user_id));
+    return isMemberActiveOnDate(member, String(att.date).slice(0, 10));
+};
+
+const isMemberRecordInDivisionScope = (userId, dateStr, memberMap) => {
+    const member = memberMap.get(Number(userId));
+    return isMemberActiveOnDate(member, dateStr);
+};
+
 class CalendarController {
     static async getWorkingDaysConfig() {
         return getWorkingDaysConfig();
@@ -506,15 +521,10 @@ class CalendarController {
             const targetMemberIds = targetMemberList.map((m) => m.id);
 
             const effectiveLastDay = lastDay > todayStr ? todayStr : lastDay;
-            let effectiveFirstDay = firstDay;
-            if (supervisor.supervisor_division_assigned_at) {
-                const assignedStr = formatDateToString(
-                    new Date(supervisor.supervisor_division_assigned_at),
-                );
-                if (assignedStr > effectiveFirstDay) {
-                    effectiveFirstDay = assignedStr;
-                }
-            }
+            // Do NOT clip by supervisor_division_assigned_at: when a division changes
+            // supervisor, the incoming supervisor must retain full visibility of the
+            // division's historical attendance, logbook, and leave records.
+            const effectiveFirstDay = firstDay;
 
             if (targetMemberIds.length === 0 || effectiveFirstDay > effectiveLastDay) {
                 return res.status(200).json({
@@ -559,7 +569,7 @@ class CalendarController {
                 ),
             );
 
-            const [attendancesRaw, leaves, logbooks] = await Promise.all([
+            const [attendancesRaw, leavesRaw, logbooksRaw] = await Promise.all([
                 Attendance.findAll({
                     where: {
                         user_id: { [Op.in]: targetMemberIds },
@@ -575,6 +585,7 @@ class CalendarController {
                     attributes: [
                         "id",
                         "user_id",
+                        "division_id",
                         "date",
                         "check_in_time",
                         "check_out_time",
@@ -633,15 +644,41 @@ class CalendarController {
                 }),
             ]);
 
+            const memberMap = new Map(
+                targetMemberList.map((m) => [Number(m.id), m]),
+            );
+            const leaves = leavesRaw.filter((l) =>
+                isMemberRecordInDivisionScope(
+                    l.user_id,
+                    String(l.end_date).slice(0, 10),
+                    memberMap,
+                ),
+            );
+            const logbooks = logbooksRaw.filter((l) =>
+                isMemberRecordInDivisionScope(
+                    l.user_id,
+                    String(l.date).slice(0, 10),
+                    memberMap,
+                ),
+            );
+
             const holidayDates = new Set(holidays.map((h) => String(h.date).slice(0, 10)));
-            const attendances = attendancesRaw.map((a) => {
-                const json = a.toJSON();
-                const dKey = String(json.date).slice(0, 10);
-                if (json.status === "absent" && holidayDates.has(dKey)) {
-                    json.status = "holiday";
-                }
-                return json;
-            });
+            const attendances = attendancesRaw
+                .map((a) => {
+                    const json = a.toJSON();
+                    const dKey = String(json.date).slice(0, 10);
+                    if (json.status === "absent" && holidayDates.has(dKey)) {
+                        json.status = "holiday";
+                    }
+                    return json;
+                })
+                .filter((a) =>
+                    isAttendanceInDivisionScope(
+                        a,
+                        supervisor.division_id,
+                        memberMap,
+                    ),
+                );
 
             const realAttendances = attendances.filter(
                 (a) => a.status !== "absent" && a.status !== "holiday",
@@ -1037,14 +1074,17 @@ class CalendarController {
                 raw: true,
             });
             const activeMembers = teamMembers.filter((m) => isMemberActiveOnDate(m, date));
-            const teamMemberIds = activeMembers.map((m) => m.id);
+            const allMemberIds = teamMembers.map((m) => m.id);
+            const memberMap = new Map(teamMembers.map((m) => [Number(m.id), m]));
 
-            const [attendancesRaw, logbooks, leaves] =
-                teamMemberIds.length > 0
+            // Query division-scoped records so moving to a new division starts clean
+            // for the new supervisor, while preserving same-division attendance history.
+            const [attendancesQuery, logbooksQuery, leavesQuery] =
+                allMemberIds.length > 0
                     ? await Promise.all([
                           Attendance.findAll({
                               where: {
-                                  user_id: { [Op.in]: teamMemberIds },
+                                  user_id: { [Op.in]: allMemberIds },
                                   date,
                               },
                               include: [
@@ -1058,7 +1098,7 @@ class CalendarController {
                           }),
                           Logbook.findAll({
                               where: {
-                                  user_id: { [Op.in]: teamMemberIds },
+                                  user_id: { [Op.in]: allMemberIds },
                                   date,
                                   status: { [Op.ne]: "not_filled" },
                               },
@@ -1069,7 +1109,7 @@ class CalendarController {
                           }),
                           Leave.findAll({
                               where: {
-                                  user_id: { [Op.in]: teamMemberIds },
+                                  user_id: { [Op.in]: allMemberIds },
                                   start_date: { [Op.lte]: date },
                                   end_date: { [Op.gte]: date },
                               },
@@ -1080,12 +1120,30 @@ class CalendarController {
                       ])
                     : [[], [], []];
 
+            const attendancesRaw = attendancesQuery.filter((a) =>
+                isAttendanceInDivisionScope(a, supervisor.division_id, memberMap),
+            );
+            const logbooks = logbooksQuery.filter((l) =>
+                isMemberRecordInDivisionScope(l.user_id, date, memberMap),
+            );
+            const leaves = leavesQuery.filter((l) =>
+                isMemberRecordInDivisionScope(l.user_id, date, memberMap),
+            );
+
             const realAttendances = attendancesRaw.filter(
                 (a) => a.status !== "absent" && a.status !== "holiday",
             );
             const presentIds = new Set(realAttendances.map((a) => a.user_id));
             const approvedLeaves = leaves.filter((l) => l.status === "approved");
             const leaveIds = new Set(approvedLeaves.map((l) => l.user_id));
+            const logbookUserIds = new Set(logbooks.map((l) => l.user_id));
+
+            const effectiveMemberIds = new Set([
+                ...activeMembers.map((m) => m.id),
+                ...presentIds,
+                ...leaveIds,
+                ...logbookUserIds,
+            ]);
 
             const absentMembers =
                 isWorkingDay && !holiday
@@ -1098,7 +1156,7 @@ class CalendarController {
                 date,
                 dayOfWeek,
                 isWorkingDay,
-                totalTeamMembers: activeMembers.length,
+                totalTeamMembers: effectiveMemberIds.size,
                 attendance: {
                     total: realAttendances.length,
                     onTime: realAttendances.filter((a) => a.status === "present").length,
@@ -1758,13 +1816,17 @@ class CalendarController {
             });
 
             const activeUsers = users.filter((u) => isMemberActiveOnDate(u, date));
-            const userIds = activeUsers.map((u) => u.id);
+            const allUserIds = users.map((u) => u.id);
+            const userMap = new Map(users.map((u) => [Number(u.id), u]));
+            const targetDivisionId = division_id ? parseInt(division_id, 10) : null;
 
-            const [attendancesRaw, logbooks, leaves] =
-                userIds.length > 0
+            // Global Admin view preserves all historical records across divisions.
+            // When filtered by a specific division_id, scope attendances to that division.
+            const [attendancesQuery, logbooksQuery, leavesQuery] =
+                allUserIds.length > 0
                     ? await Promise.all([
                           Attendance.findAll({
-                              where: { user_id: { [Op.in]: userIds }, date },
+                              where: { user_id: { [Op.in]: allUserIds }, date },
                               include: [
                                   {
                                       model: User,
@@ -1779,7 +1841,7 @@ class CalendarController {
                           }),
                           Logbook.findAll({
                               where: {
-                                  user_id: { [Op.in]: userIds },
+                                  user_id: { [Op.in]: allUserIds },
                                   date,
                                   status: { [Op.ne]: "not_filled" },
                               },
@@ -1790,7 +1852,7 @@ class CalendarController {
                           }),
                           Leave.findAll({
                               where: {
-                                  user_id: { [Op.in]: userIds },
+                                  user_id: { [Op.in]: allUserIds },
                                   start_date: { [Op.lte]: date },
                                   end_date: { [Op.gte]: date },
                               },
@@ -1802,12 +1864,36 @@ class CalendarController {
                       ])
                     : [[], [], []];
 
+            const attendancesRaw = targetDivisionId
+                ? attendancesQuery.filter((a) =>
+                      isAttendanceInDivisionScope(a, targetDivisionId, userMap),
+                  )
+                : attendancesQuery;
+            const logbooks = targetDivisionId
+                ? logbooksQuery.filter((l) =>
+                      isMemberRecordInDivisionScope(l.user_id, date, userMap),
+                  )
+                : logbooksQuery;
+            const leaves = targetDivisionId
+                ? leavesQuery.filter((l) =>
+                      isMemberRecordInDivisionScope(l.user_id, date, userMap),
+                  )
+                : leavesQuery;
+
             const realAttendances = attendancesRaw.filter(
                 (a) => a.status !== "absent" && a.status !== "holiday",
             );
             const presentIds = new Set(realAttendances.map((a) => a.user_id));
             const approvedLeaves = leaves.filter((l) => l.status === "approved");
             const leaveIds = new Set(approvedLeaves.map((l) => l.user_id));
+            const logbookUserIds = new Set(logbooks.map((l) => l.user_id));
+
+            const effectiveUserIds = new Set([
+                ...activeUsers.map((u) => u.id),
+                ...presentIds,
+                ...leaveIds,
+                ...logbookUserIds,
+            ]);
 
             const absentUsers =
                 isWorkingDay && !holiday
@@ -1821,7 +1907,7 @@ class CalendarController {
                     : [];
 
             const summary = {
-                totalUsers: activeUsers.length,
+                totalUsers: effectiveUserIds.size,
                 presentCount: realAttendances.length,
                 onTimeCount: realAttendances.filter((a) => a.status === "present").length,
                 lateCount: realAttendances.filter((a) => a.status === "late").length,

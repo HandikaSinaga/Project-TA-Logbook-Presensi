@@ -709,13 +709,13 @@ const AdminWorkCalendar = () => {
             {/* Page Header */}
             <div className="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
                 <div>
-                    <h4 className="fw-bold mb-1">
+                    <h1 className="page-title mb-1">
                         <i
                             className="bi bi-calendar3 text-primary me-2"
                             aria-hidden="true"
                         />
                         Kalender Perusahaan
-                    </h4>
+                    </h1>
                     <p className="text-muted small mb-0">
                         {isSingleUser && calendarData?.user?.name
                             ? `Menampilkan kalender individu: ${calendarData.user.name}`

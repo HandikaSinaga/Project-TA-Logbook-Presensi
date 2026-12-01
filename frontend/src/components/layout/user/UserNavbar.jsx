@@ -22,13 +22,21 @@ const UserNavbar = ({ sidebarOpen = false, onToggleSidebar }) => {
         const data = loadUserFromStorage();
         if (data) setUserData(data);
 
-        const handleStorageChange = () => {
+        const handleProfileSync = (event) => {
+            if (event?.detail) {
+                setUserData(event.detail);
+                return;
+            }
             const updatedData = loadUserFromStorage();
             if (updatedData) setUserData(updatedData);
         };
 
-        window.addEventListener("storage", handleStorageChange);
-        return () => window.removeEventListener("storage", handleStorageChange);
+        window.addEventListener("storage", handleProfileSync);
+        window.addEventListener("profile-updated", handleProfileSync);
+        return () => {
+            window.removeEventListener("storage", handleProfileSync);
+            window.removeEventListener("profile-updated", handleProfileSync);
+        };
     }, []);
 
     const handleLogout = async () => {
@@ -84,9 +92,10 @@ const UserNavbar = ({ sidebarOpen = false, onToggleSidebar }) => {
                                 className="rounded-circle"
                                 style={{ objectFit: "cover" }}
                                 onError={(e) => {
+                                    e.target.onerror = null;
                                     e.target.src = `https://ui-avatars.com/api/?name=${encodeURIComponent(
                                         userData.name || "User",
-                                    )}&background=1D5FD6&color=fff&size=128`;
+                                    )}&background=1b8ce2&color=fff&bold=true&size=128`;
                                 }}
                             />
                             <span

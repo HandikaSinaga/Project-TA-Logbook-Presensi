@@ -89,6 +89,7 @@ const Logbook = () => {
     const [logbooks, setLogbooks] = useState([]);
     const [pagination, setPagination] = useState(null);
     const [page, setPage] = useState(1);
+    const fetchReqIdRef = useRef(0);
 
     const [stats, setStats] = useState({
         total: 0,
@@ -199,6 +200,7 @@ const Logbook = () => {
     }, []);
 
     const fetchLogbookHistory = useCallback(async () => {
+        const reqId = ++fetchReqIdRef.current;
         try {
             setHistoryLoading(true);
             const params = { page, limit: 15 };
@@ -212,6 +214,7 @@ const Logbook = () => {
             const response = await axiosInstance.get("/user/logbook", {
                 params,
             });
+            if (reqId !== fetchReqIdRef.current) return [];
             const data = Array.isArray(response.data.data)
                 ? response.data.data
                 : [];
@@ -232,11 +235,14 @@ const Logbook = () => {
             }
             return data;
         } catch (error) {
+            if (reqId !== fetchReqIdRef.current) return [];
             console.error("Error fetching logbooks:", error);
             toast.error("Gagal memuat riwayat logbook");
             return [];
         } finally {
-            setHistoryLoading(false);
+            if (reqId === fetchReqIdRef.current) {
+                setHistoryLoading(false);
+            }
         }
     }, [page, filterStatus, dateFrom, dateTo, debouncedSearch]);
 
@@ -590,13 +596,13 @@ const Logbook = () => {
         return (
             <div className="user-logbook p-3 p-md-4">
                 <div className="mb-4">
-                    <h2 className="mb-1">
+                    <h1 className="page-title mb-1">
                         <i
                             className="bi bi-journal-text me-2 text-primary"
                             aria-hidden="true"
                         />
                         Logbook Harian
-                    </h2>
+                    </h1>
                 </div>
                 <div className="card border-0 shadow-sm text-center p-4 p-md-5">
                     <div className="card-body">
@@ -624,13 +630,13 @@ const Logbook = () => {
             {/* Header */}
             <div className="d-flex flex-column flex-sm-row justify-content-between align-items-sm-center gap-3 mb-4">
                 <div>
-                    <h2 className="mb-1 fs-4 fs-md-2 fw-bold">
+                    <h1 className="page-title mb-1">
                         <i
                             className="bi bi-journal-text me-2 text-primary"
                             aria-hidden="true"
                         />
                         Logbook Harian
-                    </h2>
+                    </h1>
                     <p className="text-muted mb-0 small">
                         Catat aktivitas harian, pantau hasil review supervisor,
                         dan perbaiki jika ada catatan revisi.
@@ -1221,7 +1227,7 @@ const Logbook = () => {
                                             >
                                                 Tanggal
                                             </th>
-                                            <th style={{ minWidth: "260px" }}>
+                                            <th className="col-desc-fixed-lg">
                                                 Aktivitas &amp; Deskripsi
                                             </th>
                                             <th
@@ -1287,28 +1293,21 @@ const Logbook = () => {
                                                             )}
                                                         </div>
                                                     </td>
-                                                    <td className="py-3">
-                                                        <div className="fw-semibold mb-1">
+                                                    <td className="py-3 col-desc-fixed-lg">
+                                                        <div
+                                                            className="fw-semibold mb-1 text-clamp-2"
+                                                            title={logbook.activity || ""}
+                                                        >
                                                             {logbook.activity}
                                                         </div>
-                                                        <div
-                                                            className="text-muted small"
-                                                            style={{
-                                                                maxWidth:
-                                                                    "340px",
-                                                                display:
-                                                                    "-webkit-box",
-                                                                WebkitLineClamp: 2,
-                                                                WebkitBoxOrient:
-                                                                    "vertical",
-                                                                overflow:
-                                                                    "hidden",
-                                                            }}
-                                                        >
-                                                            {
-                                                                logbook.description
-                                                            }
-                                                        </div>
+                                                        {logbook.description && (
+                                                            <div
+                                                                className="text-muted small text-clamp-2"
+                                                                title={logbook.description}
+                                                            >
+                                                                {logbook.description}
+                                                            </div>
+                                                        )}
                                                     </td>
                                                     <td className="text-center py-3">
                                                         <span

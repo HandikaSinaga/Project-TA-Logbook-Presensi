@@ -2,6 +2,7 @@ import { useState, useEffect } from "react";
 import { Tabs, Tab } from "react-bootstrap";
 import axiosInstance from "../../utils/axiosInstance";
 import toast from "react-hot-toast";
+import StatusBadge from "../../components/common/StatusBadge";
 
 // Constants untuk default values dan constraints
 const DEFAULT_SETTINGS = {
@@ -269,12 +270,12 @@ const AdminSettings = () => {
         <div className="admin-settings p-4">
             {/* Header with Enhanced Styling */}
             <div className="mb-4">
-                <div className="d-flex justify-content-between align-items-center mb-2">
+                <div className="d-flex flex-wrap justify-content-between align-items-center gap-2">
                     <div>
-                        <h2 className="mb-1">
+                        <h1 className="page-title mb-1">
                             <i className="bi bi-gear-fill me-2 text-primary"></i>
                             Pengaturan Sistem
-                        </h2>
+                        </h1>
                         <p className="text-muted mb-0">
                             <i className="bi bi-info-circle me-1"></i>
                             Kelola konfigurasi sistem dan pengaturan global
@@ -1391,9 +1392,11 @@ const AdminSettings = () => {
                                                 </div>
                                             </div>
                                         </div>
-                                        <span className="badge bg-success align-self-start align-self-sm-center flex-shrink-0">
-                                            Selalu Aktif
-                                        </span>
+                                        <StatusBadge
+                                            active
+                                            activeLabel="Selalu Aktif"
+                                            className="align-self-start align-self-sm-center"
+                                        />
                                     </div>
 
                                     {/* Kanal 2: Email (SMTP) Toggle */}

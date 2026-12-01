@@ -394,38 +394,49 @@ const LeaveDetailModal = ({
             )}
 
             {/* Info Penolakan */}
-            {leave.status === "rejected" &&
-                (leave.rejection_reason || leave.review_notes) && (
-                    <section className="mb-3">
-                        <div className="modal-section-title">
-                            <i
-                                className="bi bi-x-circle-fill text-danger"
-                                aria-hidden="true"
-                            />
-                            Alasan Penolakan
-                        </div>
-                        <div className="modal-target-box target-danger">
-                            {leave.reviewer && (
-                                <div className="fw-bold small mb-1">
-                                    Ditolak oleh: {leave.reviewer?.name || "Reviewer"}
-                                    {leave.reviewer?.role === "admin"
-                                        ? " (Admin)"
-                                        : leave.reviewer?.role === "supervisor"
-                                          ? " (Supervisor)"
-                                          : ""}
-                                </div>
-                            )}
-                            <div
-                                className="small"
-                                style={{ whiteSpace: "pre-wrap", lineHeight: 1.55 }}
-                            >
-                                {leave.rejection_reason ||
-                                    leave.review_notes ||
-                                    "Tidak ada alasan penolakan"}
+            {leave.status === "rejected" && (
+                <section className="mb-3">
+                    <div className="modal-section-title">
+                        <i
+                            className="bi bi-x-circle-fill text-danger"
+                            aria-hidden="true"
+                        />
+                        Alasan Penolakan
+                    </div>
+                    <div className="modal-target-box target-danger">
+                        {leave.reviewer && (
+                            <div className="fw-bold small mb-1">
+                                Ditolak oleh: {leave.reviewer?.name || "Reviewer"}
+                                {leave.reviewer?.role === "admin"
+                                    ? " (Admin)"
+                                    : leave.reviewer?.role === "supervisor"
+                                      ? " (Supervisor)"
+                                      : ""}
                             </div>
+                        )}
+                        {leave.reviewed_at && (
+                            <div
+                                className="text-secondary mb-1"
+                                style={{ fontSize: "0.78rem" }}
+                            >
+                                <i
+                                    className="bi bi-clock-history me-1"
+                                    aria-hidden="true"
+                                />
+                                {formatDateTime(leave.reviewed_at)}
+                            </div>
+                        )}
+                        <div
+                            className="small"
+                            style={{ whiteSpace: "pre-wrap", lineHeight: 1.55 }}
+                        >
+                            {leave.rejection_reason ||
+                                leave.review_notes ||
+                                "Tidak ada alasan penolakan yang dicantumkan."}
                         </div>
-                    </section>
-                )}
+                    </div>
+                </section>
+            )}
 
             {/* Info Persetujuan */}
             {leave.status === "approved" && leave.reviewer && (
