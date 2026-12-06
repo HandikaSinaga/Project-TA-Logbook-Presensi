@@ -1244,12 +1244,14 @@ const AdminLeave = () => {
                                                         Lampiran
                                                     </span>
                                                 )}
-                                                <span
-                                                    className="text-muted ms-auto text-truncate"
-                                                    style={{ fontSize: "0.72rem" }}
-                                                >
-                                                    {leave.user?.division?.name || "-"}
-                                                </span>
+                                                {leave.user?.division?.name && (
+                                                    <span
+                                                        className="badge bg-primary bg-opacity-10 text-primary ms-auto"
+                                                        title={leave.user.division.name}
+                                                    >
+                                                        {leave.user.division.name}
+                                                    </span>
+                                                )}
                                             </div>
 
                                             {leave.reason && (

@@ -844,9 +844,17 @@ const AdminLogbook = () => {
                                                             </div>
                                                         </div>
                                                     </td>
-                                                    <td className="py-3 small">
-                                                        {logbook.user?.division
-                                                            ?.name || "-"}
+                                                    <td className="py-3 text-nowrap">
+                                                        {logbook.user?.division?.name ? (
+                                                            <span
+                                                                className="badge bg-primary bg-opacity-10 text-primary"
+                                                                title={logbook.user.division.name}
+                                                            >
+                                                                {logbook.user.division.name}
+                                                            </span>
+                                                        ) : (
+                                                            <span className="text-muted small">-</span>
+                                                        )}
                                                     </td>
                                                     <td className="py-3 text-nowrap">
                                                         <div className="history-date-dmy small">

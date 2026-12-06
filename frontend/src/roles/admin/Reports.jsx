@@ -849,7 +849,12 @@ const AdminReports = () => {
 
     const renderDivisionLabel = (divName) =>
         divName ? (
-            <span className="small">{divName}</span>
+            <span
+                className="badge bg-primary bg-opacity-10 text-primary"
+                title={divName}
+            >
+                {divName}
+            </span>
         ) : (
             <span className="text-muted fst-italic small">Tanpa Divisi</span>
         );

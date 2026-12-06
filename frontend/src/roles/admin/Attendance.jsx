@@ -960,12 +960,17 @@ const AdminAttendance = () => {
                                                             </div>
                                                         </div>
                                                     </td>
-                                                    <td>
-                                                        <span className="badge bg-secondary bg-opacity-10 text-secondary">
-                                                            {attendance.user
-                                                                ?.division
-                                                                ?.name || "-"}
-                                                        </span>
+                                                    <td className="text-nowrap">
+                                                        {attendance.user?.division?.name ? (
+                                                            <span
+                                                                className="badge bg-primary bg-opacity-10 text-primary"
+                                                                title={attendance.user.division.name}
+                                                            >
+                                                                {attendance.user.division.name}
+                                                            </span>
+                                                        ) : (
+                                                            <span className="text-muted small">-</span>
+                                                        )}
                                                     </td>
                                                     <td className="text-nowrap">
                                                         <div className="history-date-dmy">

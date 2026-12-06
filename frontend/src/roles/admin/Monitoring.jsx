@@ -706,15 +706,18 @@ const Monitoring = () => {
                                                         {attendance.user?.nip}
                                                     </small>
                                                     <br />
-                                                    <Badge
-                                                        bg="light"
-                                                        text="dark"
-                                                        className="mt-1"
-                                                    >
-                                                        {attendance.user
-                                                            ?.division?.name ||
-                                                            "No Division"}
-                                                    </Badge>
+                                                    {attendance.user?.division?.name ? (
+                                                        <span
+                                                            className="badge bg-primary bg-opacity-10 text-primary mt-1"
+                                                            title={attendance.user.division.name}
+                                                        >
+                                                            {attendance.user.division.name}
+                                                        </span>
+                                                    ) : (
+                                                        <span className="badge bg-secondary bg-opacity-10 text-secondary mt-1">
+                                                            Tanpa Divisi
+                                                        </span>
+                                                    )}
                                                 </div>
                                             </div>
 
@@ -889,16 +892,17 @@ const Monitoring = () => {
                                                                 </div>
                                                             </div>
                                                         </td>
-                                                        <td>
-                                                            <Badge
-                                                                bg="light"
-                                                                text="dark"
-                                                            >
-                                                                {attendance.user
-                                                                    ?.division
-                                                                    ?.name ||
-                                                                    "-"}
-                                                            </Badge>
+                                                        <td className="text-nowrap">
+                                                            {attendance.user?.division?.name ? (
+                                                                <span
+                                                                    className="badge bg-primary bg-opacity-10 text-primary"
+                                                                    title={attendance.user.division.name}
+                                                                >
+                                                                    {attendance.user.division.name}
+                                                                </span>
+                                                            ) : (
+                                                                <span className="text-muted small">-</span>
+                                                            )}
                                                         </td>
                                                         <td>
                                                             {attendance.check_in_time ? (
