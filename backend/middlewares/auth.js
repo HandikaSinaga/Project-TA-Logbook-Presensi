@@ -59,8 +59,6 @@ const authMiddleware = async (req, res, next) => {
 
     next();
   } catch (error) {
-    console.error('Auth middleware error:', error);
-
     if (error.name === 'JsonWebTokenError') {
       return res.status(401).json({
         success: false,
@@ -74,6 +72,8 @@ const authMiddleware = async (req, res, next) => {
         message: 'Token expired'
       });
     }
+
+    console.error('Auth middleware error:', error);
 
     res.status(500).json({
       success: false,

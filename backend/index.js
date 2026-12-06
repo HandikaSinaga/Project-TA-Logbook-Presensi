@@ -30,14 +30,23 @@ app.use((req, res, next) => {
     next();
 });
 
+// Helper: normalize CLIENT_URL (supports comma-separated domains & strips trailing slashes)
+const parseAllowedClientOrigins = () =>
+    String(process.env.CLIENT_URL || "")
+        .split(",")
+        .map((u) => u.trim().replace(/\/+$/, ""))
+        .filter(Boolean);
+
 // CORS configuration
 const corsOptions = {
     origin: (origin, callback) => {
         // Allow requests with no origin (like mobile apps, curl, Postman)
         if (!origin) return callback(null, true);
 
+        const cleanOrigin = origin.replace(/\/+$/, "");
+
         // Allow localhost on any port ONLY in non-production environments
-        if (!isProduction && origin.startsWith("http://localhost:")) {
+        if (!isProduction && cleanOrigin.startsWith("http://localhost:")) {
             return callback(null, true);
         }
 
@@ -45,13 +54,15 @@ const corsOptions = {
         const allowedOrigins = [
             !isProduction && "http://localhost:5173",
             !isProduction && "http://localhost:3000",
-            process.env.CLIENT_URL,
+            ...parseAllowedClientOrigins(),
         ].filter(Boolean);
 
-        if (allowedOrigins.includes(origin)) {
+        if (allowedOrigins.includes(cleanOrigin)) {
             callback(null, true);
         } else {
-            callback(new Error("Not allowed by CORS"));
+            const err = new Error("Not allowed by CORS");
+            err.statusCode = 403;
+            callback(err);
         }
     },
     methods: ["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
@@ -73,10 +84,12 @@ app.use((req, res, next) => {
         const allowed = [
             !isProduction && "http://localhost:5173",
             !isProduction && "http://localhost:3000",
-            process.env.CLIENT_URL,
+            ...parseAllowedClientOrigins(),
         ].filter(Boolean);
-        const isAllowedLocal = !isProduction && origin && origin.startsWith("http://localhost:");
-        if (origin && !isAllowedLocal && !allowed.includes(origin)) {
+        const cleanOrigin = origin ? origin.replace(/\/+$/, "") : "";
+        const isAllowedLocal =
+            !isProduction && cleanOrigin.startsWith("http://localhost:");
+        if (cleanOrigin && !isAllowedLocal && !allowed.includes(cleanOrigin)) {
             return res.status(403).json({
                 success: false,
                 message: "Permintaan ditolak (CSRF origin mismatch)",
@@ -128,11 +141,14 @@ app.get("/health", (req, res) => {
 
 // Error handling (never expose internal error details in production)
 app.use((err, req, res, next) => {
-    console.error(err.stack);
-    res.status(500).json({
+    const status = err.statusCode || 500;
+    if (status >= 500) {
+        console.error(err.stack);
+    }
+    res.status(status).json({
         success: false,
-        message: "Internal Server Error",
-        ...(isProduction ? {} : { error: err.message }),
+        message: status < 500 ? err.message : "Internal Server Error",
+        ...(isProduction || status < 500 ? {} : { error: err.message }),
     });
 });
 
