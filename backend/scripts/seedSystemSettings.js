@@ -58,10 +58,10 @@ const defaultSettings = [
         description: "Waktu auto checkout",
     },
     {
-        key: "max_leave_days_per_year",
-        value: "12",
+        key: "max_leave_days_per_month",
+        value: "3",
         type: "number",
-        description: "Maksimal cuti per tahun (hari)",
+        description: "Maksimal izin per bulan (hari)",
     },
     {
         key: "leave_require_approval",

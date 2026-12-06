@@ -149,20 +149,31 @@ const Leave = () => {
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [page, filterStatus, filterType, filterDateFrom, filterDateTo, debouncedSearch]);
 
-    // Recalculate remaining whenever leaveQuota or used days change (including 0 leaves!)
+    // Sync remaining & used directly from server-calculated monthly quota
     useEffect(() => {
         if (!leaveQuota) return;
         setStats((prevStats) => {
-            const nextRemaining = Math.max(0, leaveQuota.quota - (prevStats.used || 0));
-            if (prevStats.remaining !== nextRemaining) {
+            const nextRemaining =
+                typeof leaveQuota.remaining === "number"
+                    ? leaveQuota.remaining
+                    : Math.max(0, leaveQuota.quota - (prevStats.used || 0));
+            const nextUsed =
+                typeof leaveQuota.used === "number"
+                    ? leaveQuota.used
+                    : prevStats.used;
+            if (
+                prevStats.remaining !== nextRemaining ||
+                prevStats.used !== nextUsed
+            ) {
                 return {
                     ...prevStats,
+                    used: nextUsed,
                     remaining: nextRemaining,
                 };
             }
             return prevStats;
         });
-    }, [leaveQuota, stats.used]);
+    }, [leaveQuota]);
 
     // Auto-scroll modal to top when opened
     useEffect(() => {
@@ -269,10 +280,16 @@ const Leave = () => {
                 approved: approvedCount,
                 pending: pendingCount,
                 rejected: rejectedCount,
-                used: usedDays,
-                remaining: leaveQuota
-                    ? Math.max(0, leaveQuota.quota - usedDays)
-                    : prevStats.remaining,
+                used:
+                    typeof leaveQuota?.used === "number"
+                        ? leaveQuota.used
+                        : usedDays,
+                remaining:
+                    typeof leaveQuota?.remaining === "number"
+                        ? leaveQuota.remaining
+                        : leaveQuota
+                          ? Math.max(0, leaveQuota.quota - usedDays)
+                          : prevStats.remaining,
             }));
         } catch (error) {
             if (reqId !== fetchReqIdRef.current) return;
@@ -373,14 +390,19 @@ const Leave = () => {
             return;
         }
 
-        // Check quota
+        // Check current-month quota client-side when submission falls in current quota month
+        // (Backend authoritatively validates every calendar month including cross-month spans)
         const requestedDays = calculateDays(
             formData.start_date,
             formData.end_date
         );
-        if (leaveQuota && stats.remaining < requestedDays) {
+        const isSameQuotaMonth =
+            leaveQuota?.month &&
+            String(formData.start_date).startsWith(leaveQuota.month) &&
+            String(formData.end_date).startsWith(leaveQuota.month);
+        if (leaveQuota && isSameQuotaMonth && stats.remaining < requestedDays) {
             toast.error(
-                `Kuota izin tidak mencukupi. Sisa kuota: ${stats.remaining} hari`
+                `Kuota izin bulan ${leaveQuota.month_label || "ini"} tidak mencukupi. Sisa kuota: ${stats.remaining} hari`
             );
             return;
         }
@@ -630,10 +652,10 @@ const Leave = () => {
                         <div className="kpi-card-body">
                             <div>
                                 <h2 className="kpi-card-value">{leaveQuota ? stats.remaining : "-"}</h2>
-                                <p className="kpi-card-label">Kuota Tersisa</p>
+                                <p className="kpi-card-label">Kuota Bulan Ini</p>
                                 <div className="kpi-card-meta">
                                     {leaveQuota
-                                        ? `dari ${leaveQuota.quota} hari`
+                                        ? `dari ${leaveQuota.quota} hari/bulan`
                                         : "Tidak dibatasi"}
                                 </div>
                             </div>
@@ -646,7 +668,7 @@ const Leave = () => {
             </div>
 
             {/* Quota Warning Banner */}
-            {leaveQuota && stats.remaining <= 3 && stats.remaining > 0 && (
+            {leaveQuota && stats.remaining <= 1 && stats.remaining > 0 && (
                 <div
                     className="alert alert-warning border-0 shadow-sm mb-4"
                     role="alert"
@@ -655,12 +677,11 @@ const Leave = () => {
                         <i className="bi bi-exclamation-triangle-fill fs-4 me-3"></i>
                         <div>
                             <h6 className="alert-heading mb-1">
-                                Kuota Izin Hampir Habis!
+                                Kuota Izin Bulan Ini Hampir Habis!
                             </h6>
                             <p className="mb-0 small">
-                                Kuota izin Anda tersisa{" "}
-                                <strong>{stats.remaining} hari</strong> lagi.
-                                Gunakan dengan bijak!
+                                Kuota izin Anda untuk {leaveQuota.month_label || "bulan ini"} tersisa{" "}
+                                <strong>{stats.remaining} hari</strong> lagi (dari {leaveQuota.quota} hari/bulan).
                             </p>
                         </div>
                     </div>
@@ -1290,9 +1311,9 @@ const Leave = () => {
                                 </div>
                                 {leaveQuota && (
                                     <div>
-                                        <strong>Sisa Kuota:</strong>{" "}
+                                        <strong>Sisa Kuota ({leaveQuota.month_label || "Bulan Ini"}):</strong>{" "}
                                         <span className="badge bg-warning">
-                                            {stats.remaining} / {leaveQuota.quota} hari
+                                            {stats.remaining} / {leaveQuota.quota} hari/bulan
                                         </span>
                                     </div>
                                 )}
@@ -1352,6 +1373,9 @@ const Leave = () => {
                                 </strong>
                             </span>
                             {leaveQuota &&
+                                leaveQuota.month &&
+                                String(formData.start_date).startsWith(leaveQuota.month) &&
+                                String(formData.end_date).startsWith(leaveQuota.month) &&
                                 calculateDays(formData.start_date, formData.end_date) >
                                     stats.remaining && (
                                     <span className="text-danger fw-semibold">
@@ -1359,7 +1383,7 @@ const Leave = () => {
                                             className="bi bi-exclamation-triangle-fill me-1"
                                             aria-hidden="true"
                                         />
-                                        Melebihi kuota tersisa
+                                        Melebihi kuota bulan ini
                                     </span>
                                 )}
                         </div>

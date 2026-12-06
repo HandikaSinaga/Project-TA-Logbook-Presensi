@@ -43,7 +43,7 @@ class SettingsController {
                 late_tolerance_minutes: "15",
                 auto_checkout_enabled: false,
                 auto_checkout_time: "17:30",
-                max_leave_days_per_year: "12", // Izin untuk magang (bukan cuti)
+                max_leave_days_per_month: "3", // Kuota izin bulanan untuk karyawan
                 leave_require_approval: true,
                 leave_min_notice_days: "3",
                 leave_submission_deadline_hours: "24", // H-1 (24 jam sebelum jam kerja)
@@ -165,14 +165,16 @@ class SettingsController {
             }
 
             if (
-                updates.max_leave_days_per_year &&
-                (isNaN(updates.max_leave_days_per_year) ||
-                    updates.max_leave_days_per_year < 0)
+                updates.max_leave_days_per_month !== undefined &&
+                updates.max_leave_days_per_month !== "" &&
+                (isNaN(updates.max_leave_days_per_month) ||
+                    Number(updates.max_leave_days_per_month) < 1 ||
+                    Number(updates.max_leave_days_per_month) > 31)
             ) {
                 return res.status(400).json({
                     success: false,
                     message:
-                        "Maksimal hari izin per tahun harus berupa angka positif",
+                        "Maksimal hari izin per bulan harus berupa angka antara 1 sampai 31",
                 });
             }
 

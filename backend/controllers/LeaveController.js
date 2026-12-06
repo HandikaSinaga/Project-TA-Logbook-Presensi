@@ -46,26 +46,158 @@ const applyOverlapDateFilter = (whereClause, dateFromRaw, dateToRaw) => {
     }
 };
 
+const MONTH_NAMES_ID = [
+    "Januari",
+    "Februari",
+    "Maret",
+    "April",
+    "Mei",
+    "Juni",
+    "Juli",
+    "Agustus",
+    "September",
+    "Oktober",
+    "November",
+    "Desember",
+];
+
+const formatMonthLabelID = (ym) => {
+    const [y, m] = String(ym || "").split("-").map(Number);
+    if (!y || !m || m < 1 || m > 12) return ym;
+    return `${MONTH_NAMES_ID[m - 1]} ${y}`;
+};
+
+const getMonthBounds = (ym) => {
+    const [y, m] = ym.split("-").map(Number);
+    const lastDay = new Date(Date.UTC(y, m, 0)).getUTCDate();
+    return {
+        first: `${ym}-01`,
+        last: `${ym}-${String(lastDay).padStart(2, "0")}`,
+    };
+};
+
+// Split a YYYY-MM-DD date range into exact day counts per calendar month ("YYYY-MM")
+const countDaysByMonth = (startStr, endStr) => {
+    const counts = {};
+    const [sy, sm, sd] = String(startStr).slice(0, 10).split("-").map(Number);
+    const [ey, em, ed] = String(endStr).slice(0, 10).split("-").map(Number);
+    if (!sy || !sm || !sd || !ey || !em || !ed) return counts;
+    const cur = new Date(Date.UTC(sy, sm - 1, sd));
+    const end = new Date(Date.UTC(ey, em - 1, ed));
+    while (cur <= end) {
+        const ym = `${cur.getUTCFullYear()}-${String(cur.getUTCMonth() + 1).padStart(2, "0")}`;
+        counts[ym] = (counts[ym] || 0) + 1;
+        cur.setUTCDate(cur.getUTCDate() + 1);
+    }
+    return counts;
+};
+
+const getMonthlyQuotaLimit = async () => {
+    const setting = await AppSetting.findOne({
+        where: { key: "max_leave_days_per_month" },
+        raw: true,
+    });
+    if (!setting) return 3;
+    const parsed = parseInt(setting.value, 10);
+    return Number.isFinite(parsed) && parsed > 0 ? parsed : 3;
+};
+
+const validateMonthlyLeaveQuota = async (
+    userId,
+    startStr,
+    endStr,
+    excludeLeaveId = null,
+) => {
+    const maxQuota = await getMonthlyQuotaLimit();
+    const requestedByMonth = countDaysByMonth(startStr, endStr);
+
+    for (const [ym, reqDays] of Object.entries(requestedByMonth)) {
+        const { first, last } = getMonthBounds(ym);
+        const where = {
+            user_id: userId,
+            status: { [Op.in]: ["approved", "pending"] },
+            start_date: { [Op.lte]: last },
+            end_date: { [Op.gte]: first },
+        };
+        if (excludeLeaveId) {
+            where.id = { [Op.ne]: excludeLeaveId };
+        }
+
+        const overlapping = await Leave.findAll({
+            where,
+            attributes: ["start_date", "end_date"],
+            raw: true,
+        });
+
+        const usedInMonth = overlapping.reduce((sum, item) => {
+            const perMonth = countDaysByMonth(item.start_date, item.end_date);
+            return sum + (perMonth[ym] || 0);
+        }, 0);
+
+        const remaining = Math.max(0, maxQuota - usedInMonth);
+        if (reqDays > remaining) {
+            return {
+                ok: false,
+                message: `Kuota izin bulan ${formatMonthLabelID(ym)} tidak mencukupi (tersisa ${remaining} hari dari ${maxQuota} hari/bulan, pengajuan ${reqDays} hari).`,
+            };
+        }
+    }
+
+    return { ok: true };
+};
+
 class LeaveController {
-    // Get leave quota for user
+    // Get monthly leave quota & live usage for user
     async getQuota(req, res) {
         try {
             const userId = req.user.id;
+            const maxQuota = await getMonthlyQuotaLimit();
 
-            // Get quota from app_settings
-            const quotaSetting = await AppSetting.findOne({
-                where: { key: "max_leave_days_per_year" },
+            const jakartaNow = getJakartaDate();
+            const defaultYm = `${jakartaNow.getFullYear()}-${String(
+                jakartaNow.getMonth() + 1,
+            ).padStart(2, "0")}`;
+            const targetYm =
+                typeof req.query.month === "string" &&
+                /^\d{4}-\d{2}$/.test(req.query.month)
+                    ? req.query.month
+                    : defaultYm;
+
+            const { first, last } = getMonthBounds(targetYm);
+            const leavesInMonth = await Leave.findAll({
+                where: {
+                    user_id: userId,
+                    status: { [Op.in]: ["approved", "pending"] },
+                    start_date: { [Op.lte]: last },
+                    end_date: { [Op.gte]: first },
+                },
+                attributes: ["status", "start_date", "end_date"],
+                raw: true,
             });
 
-            const quota = {
-                quota: quotaSetting ? parseInt(quotaSetting.value) : 12, // Default 12 if not set
-                period: "year",
-                description: "Kuota izin tahunan untuk karyawan magang",
-            };
+            let approvedDays = 0;
+            let pendingDays = 0;
+            for (const item of leavesInMonth) {
+                const days = countDaysByMonth(item.start_date, item.end_date)[targetYm] || 0;
+                if (item.status === "approved") approvedDays += days;
+                else if (item.status === "pending") pendingDays += days;
+            }
+
+            const totalCommitted = approvedDays + pendingDays;
+            const remaining = Math.max(0, maxQuota - totalCommitted);
 
             res.json({
                 success: true,
-                data: quota,
+                data: {
+                    quota: maxQuota,
+                    used: approvedDays,
+                    pending_days: pendingDays,
+                    remaining,
+                    period: "month",
+                    month: targetYm,
+                    month_label: formatMonthLabelID(targetYm),
+                    description: "Kuota izin bulanan untuk karyawan",
+                },
             });
         } catch (error) {
             console.error(
@@ -294,38 +426,17 @@ class LeaveController {
                         (1000 * 60 * 60 * 24),
                 ) + 1;
 
-            // Validate yearly leave quota
-            const quotaSetting = await AppSetting.findOne({
-                where: { key: "max_leave_days_per_year" },
-                raw: true,
-            });
-            const maxQuota = quotaSetting ? parseInt(quotaSetting.value, 10) : 12;
-            if (Number.isFinite(maxQuota) && maxQuota > 0) {
-                const yearStr = String(sy);
-                const approvedInYear = await Leave.findAll({
-                    where: {
-                        user_id: userId,
-                        status: "approved",
-                        start_date: {
-                            [Op.between]: [`${yearStr}-01-01`, `${yearStr}-12-31`],
-                        },
-                    },
-                    attributes: ["duration", "start_date", "end_date"],
-                    raw: true,
+            // Validate monthly leave quota (supports cross-month spans & counts pending + approved)
+            const quotaCheck = await validateMonthlyLeaveQuota(
+                userId,
+                startStr,
+                endStr,
+            );
+            if (!quotaCheck.ok) {
+                return res.status(400).json({
+                    success: false,
+                    message: quotaCheck.message,
                 });
-                const usedDays = approvedInYear.reduce((sum, item) => {
-                    if (item.duration) return sum + Number(item.duration);
-                    const s = new Date(item.start_date);
-                    const e = new Date(item.end_date);
-                    return sum + Math.ceil(Math.abs(e - s) / (1000 * 60 * 60 * 24)) + 1;
-                }, 0);
-                const remaining = Math.max(0, maxQuota - usedDays);
-                if (totalDays > remaining) {
-                    return res.status(400).json({
-                        success: false,
-                        message: `Kuota izin tahun ${yearStr} tidak mencukupi (tersisa ${remaining} hari, pengajuan ${totalDays} hari).`,
-                    });
-                }
             }
 
             // Get attachment from uploaded file with organized path
@@ -463,19 +574,41 @@ class LeaveController {
                 });
             }
 
-            // Recalculate total days if dates changed
-            let totalDays = leave.duration;
-            if (start_date && end_date) {
-                const start = new Date(start_date);
-                const end = new Date(end_date);
-                const diffTime = Math.abs(end - start);
-                totalDays = Math.ceil(diffTime / (1000 * 60 * 60 * 24)) + 1;
+            // Recalculate total days and validate monthly quota if dates changed
+            const nextStart = start_date || leave.start_date;
+            const nextEnd = end_date || leave.end_date;
+            if (String(nextEnd) < String(nextStart)) {
+                return res.status(400).json({
+                    success: false,
+                    message: "Tanggal selesai tidak boleh lebih awal dari tanggal mulai",
+                });
+            }
+
+            const [sy, sm, sd] = String(nextStart).slice(0, 10).split("-").map(Number);
+            const [ey, em, ed] = String(nextEnd).slice(0, 10).split("-").map(Number);
+            const totalDays =
+                Math.round(
+                    (Date.UTC(ey, em - 1, ed) - Date.UTC(sy, sm - 1, sd)) /
+                        (1000 * 60 * 60 * 24),
+                ) + 1;
+
+            const quotaCheck = await validateMonthlyLeaveQuota(
+                userId,
+                nextStart,
+                nextEnd,
+                leave.id,
+            );
+            if (!quotaCheck.ok) {
+                return res.status(400).json({
+                    success: false,
+                    message: quotaCheck.message,
+                });
             }
 
             await leave.update({
                 type: type || leave.type,
-                start_date: start_date || leave.start_date,
-                end_date: end_date || leave.end_date,
+                start_date: nextStart,
+                end_date: nextEnd,
                 duration: totalDays,
                 reason: reason || leave.reason,
                 attachment: attachment || leave.attachment,

@@ -3104,8 +3104,10 @@ const AdminUsers = () => {
                                             Email <strong>sudah terdaftar</strong>:
                                             data pengguna pemilik email tersebut{" "}
                                             <strong>diperbarui</strong> sesuai isi
-                                            baris Excel. Kosongkan kolom Password
-                                            agar password lama tidak berubah.
+                                            baris Excel. Demi privasi, kolom Password
+                                            otomatis diabaikan untuk akun lama (gunakan
+                                            tombol Reset Password pada tabel pengguna
+                                            jika ingin mengganti password).
                                         </li>
                                         <li>
                                             Isi baris <strong>sama persis</strong>{" "}

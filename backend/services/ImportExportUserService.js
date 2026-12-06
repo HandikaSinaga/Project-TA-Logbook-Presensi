@@ -425,13 +425,13 @@ class ImportExportUserService {
                 field: "SECTION: 2. ALUR EDIT DATA USER SECARA MASSAL",
                 required: "Export -> Edit -> Import",
                 description:
-                    "1. Klik tombol 'Export Excel' di halaman Manajemen User.\n2. Buka file hasil export -> edit data langsung pada sheet 'Data Pengguna'.\n3. PENTING: JANGAN ubah kolom Email karena dipakai sebagai kunci pencocokan akun. Anda boleh menambah kolom 'Password' hanya jika ingin mengganti password akun tertentu.\n4. Unggah kembali file hasil export di modal Import -> periksa rincian perubahan tiap kolom di tabel Pratinjau -> klik 'Import Sekarang'.",
+                    "1. Klik tombol 'Export Excel' di halaman Manajemen User.\n2. Buka file hasil export -> edit data langsung pada sheet 'Data Pengguna'.\n3. PENTING: JANGAN ubah kolom Email karena dipakai sebagai kunci pencocokan akun. Demi privasi & keamanan, password akun yang sudah terdaftar tidak diubah lewat Excel (kolom Password akan diabaikan). Gunakan tombol Reset Password pada tabel pengguna jika perlu mengganti password.\n4. Unggah kembali file hasil export di modal Import -> periksa rincian perubahan tiap kolom di tabel Pratinjau -> klik 'Import Sekarang'.",
             },
             {
                 field: "SECTION: 3. ATURAN EMAIL: TAMBAH BARU ATAU PERBARUI DATA",
                 required: "Otomatis",
                 description:
-                    "Sistem memakai kolom Email untuk menentukan apa yang terjadi pada setiap baris:\n- Email BELUM terdaftar di sistem: data pada baris tersebut DITAMBAHKAN sebagai pengguna baru (Password wajib diisi, min. 6 karakter).\n- Email SUDAH terdaftar di sistem: data pengguna pemilik email tersebut DIPERBARUI (di-update) sesuai isi baris Excel. Kosongkan kolom Password agar password lama tidak berubah.\n- Isi baris SAMA PERSIS dengan data di sistem: baris dilewati, tidak ada perubahan.\n- Email yang sama ditulis lebih dari sekali dalam 1 file: ditolak. Pastikan setiap email hanya muncul satu kali.",
+                    "Sistem memakai kolom Email untuk menentukan apa yang terjadi pada setiap baris:\n- Email BELUM terdaftar di sistem: data pada baris tersebut DITAMBAHKAN sebagai pengguna baru (Password wajib diisi, min. 6 karakter).\n- Email SUDAH terdaftar di sistem: data pengguna pemilik email tersebut DIPERBARUI (di-update) sesuai isi baris Excel. Password akun lama otomatis dijaga tetap aman dan tidak diubah lewat import massal.\n- Isi baris SAMA PERSIS dengan data di sistem: baris dilewati, tidak ada perubahan.\n- Email yang sama ditulis lebih dari sekali dalam 1 file: ditolak. Pastikan setiap email hanya muncul satu kali.",
             },
             {
                 field: "Nama Lengkap*",
@@ -448,7 +448,7 @@ class ImportExportUserService {
                 field: "Password*",
                 required: "Wajib saat Tambah Baru",
                 description:
-                    "Minimal 6 karakter, maksimal 72 karakter, dan tidak boleh hanya spasi. Wajib diisi untuk user baru. Saat mengedit user lama, KOSONGKAN agar password lama tidak berubah.",
+                    "Minimal 6 karakter, maksimal 72 karakter, dan tidak boleh hanya spasi. Hanya digunakan untuk pengguna baru; otomatis diabaikan untuk akun yang sudah terdaftar demi privasi (gunakan tombol Reset Password per akun).",
             },
             {
                 field: "NIP / Nomor Induk*",
@@ -1251,15 +1251,11 @@ class ImportExportUserService {
                         );
                     }
 
-                    // Password validation ONLY if explicitly filled on existing user
+                    // Privacy rule: never allow bulk Excel import to overwrite existing users' passwords
                     if (cleanPassword !== null) {
-                        if (!cleanPassword.trim() || cleanPassword.length < 6) {
-                            rowErrors.push(
-                                "Password baru minimal 6 karakter dan tidak boleh hanya spasi",
-                            );
-                        } else if (cleanPassword.length > 72) {
-                            rowErrors.push("Password baru maksimal 72 karakter");
-                        }
+                        warnings.push(
+                            `Baris ${rowIndex} (${cleanEmail}): Kolom Password diabaikan untuk akun yang sudah terdaftar demi privasi. Gunakan tombol Reset Password per akun jika ingin mengganti password.`,
+                        );
                     }
 
                     // Self-protection check for logged-in Admin
@@ -1337,7 +1333,6 @@ class ImportExportUserService {
                     const candidateData = {
                         name: nextName,
                         email: cleanEmail,
-                        password: cleanPassword,
                         nip: nextNip,
                         position: nextPosition,
                         phone: nextPhone,
@@ -1438,10 +1433,6 @@ class ImportExportUserService {
                             }
                         }
                     }
-                    if (candidateData.password) {
-                        changes.push("Password: Diperbarui");
-                    }
-
                     // If zero fields changed AND no format/lookup errors, skip cleanly as "unchanged"
                     // (Prevents untouched legacy users with null metadata from blocking bulk edits of other rows)
                     if (rowErrors.length === 0 && changes.length === 0) {
@@ -1933,10 +1924,6 @@ class ImportExportUserService {
                         Object.keys(updatePayload).forEach((k) => {
                             if (updatePayload[k] === undefined) delete updatePayload[k];
                         });
-
-                        if (data.password) {
-                            updatePayload.password = await bcrypt.hash(data.password, 10);
-                        }
 
                         await User.update(updatePayload, {
                             where: { id: existingUser.id },

@@ -15,7 +15,7 @@ const DEFAULT_SETTINGS = {
     late_tolerance_minutes: "15",
     auto_checkout_enabled: false,
     auto_checkout_time: "17:30",
-    max_leave_days_per_year: "12", // Untuk izin/permission (magang tidak ada cuti)
+    max_leave_days_per_month: "3", // Kuota izin bulanan untuk karyawan
     leave_submission_deadline_hours: "24",
     leave_min_notice_days: "3",
     leave_min_reason_chars: "10",
@@ -31,6 +31,7 @@ const DEFAULT_SETTINGS = {
 
 const CONSTRAINTS = {
     MIN_LEAVE_DAYS: 1,
+    MAX_LEAVE_DAYS: 31,
     MIN_TOLERANCE: 0,
 };
 
@@ -121,22 +122,32 @@ const AdminSettings = () => {
         settingKey,
         helpText,
         min,
+        max,
         unit,
+        colClass = "col-md-4",
+        inputMaxWidth,
     }) => (
-        <div className="col-md-4">
+        <div className={colClass}>
             <label className="form-label">
                 <i className={`bi ${icon} me-2 ${iconColor}`}></i>
                 <strong>{label}</strong>
             </label>
-            <div className="input-group input-group-lg">
+            <div
+                className="input-group input-group-lg"
+                style={inputMaxWidth ? { maxWidth: inputMaxWidth } : undefined}
+            >
                 <input
                     type="number"
                     className="form-control"
+                    style={{ minWidth: "88px" }}
                     value={value}
                     onChange={(e) => updateSetting(settingKey, e.target.value)}
                     min={min}
+                    max={max}
                 />
-                {unit && <span className="input-group-text">{unit}</span>}
+                {unit && (
+                    <span className="input-group-text text-nowrap">{unit}</span>
+                )}
             </div>
             <small className="text-muted">
                 <i className="bi bi-info-circle me-1"></i>
@@ -187,9 +198,11 @@ const AdminSettings = () => {
             },
             {
                 condition:
-                    parseInt(settings.max_leave_days_per_year) <
-                    CONSTRAINTS.MIN_LEAVE_DAYS,
-                message: `Kuota izin minimal ${CONSTRAINTS.MIN_LEAVE_DAYS} hari per tahun`,
+                    parseInt(settings.max_leave_days_per_month) <
+                        CONSTRAINTS.MIN_LEAVE_DAYS ||
+                    parseInt(settings.max_leave_days_per_month) >
+                        CONSTRAINTS.MAX_LEAVE_DAYS,
+                message: `Kuota izin harus antara ${CONSTRAINTS.MIN_LEAVE_DAYS} hingga ${CONSTRAINTS.MAX_LEAVE_DAYS} hari per bulan`,
             },
             {
                 condition:
@@ -1326,16 +1339,19 @@ const AdminSettings = () => {
                                     <div className="row">
                                         <div className="col-md-6">
                                             <NumberInput
-                                                label="Maksimal Izin per Tahun"
+                                                label="Maksimal Izin per Bulan"
                                                 icon="bi-calendar-event"
                                                 iconColor="text-primary"
                                                 value={
-                                                    settings.max_leave_days_per_year
+                                                    settings.max_leave_days_per_month
                                                 }
-                                                settingKey="max_leave_days_per_year"
-                                                helpText="Kuota izin yang diberikan kepada setiap karyawan magang"
+                                                settingKey="max_leave_days_per_month"
+                                                helpText="Kuota izin bulanan untuk setiap karyawan (reset otomatis setiap awal bulan)"
                                                 min={CONSTRAINTS.MIN_LEAVE_DAYS}
-                                                unit="hari"
+                                                max={CONSTRAINTS.MAX_LEAVE_DAYS}
+                                                unit="hari/bulan"
+                                                colClass="col-12"
+                                                inputMaxWidth="240px"
                                             />
                                         </div>
                                         <div className="col-md-6">
