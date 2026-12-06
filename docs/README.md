@@ -147,5 +147,5 @@ app_settings (id, key, value, type, description)
 ---
 
 **Last Updated:** Desember 2026  
-**Maintainer:** Handika Sinaga  
+**Maintainer:** Handika Juan Putra Sinaga  
 **License:** MIT

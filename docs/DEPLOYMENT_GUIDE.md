@@ -232,4 +232,4 @@ sudo certbot --nginx -d yourdomain.com -d www.yourdomain.com
 ---
 
 **Last Updated:** Desember 2026  
-**Maintainer:** Handika Sinaga
+**Maintainer:** Handika Juan Putra Sinaga

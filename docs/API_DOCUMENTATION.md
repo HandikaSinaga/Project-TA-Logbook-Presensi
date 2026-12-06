@@ -853,5 +853,5 @@ curl -X POST http://localhost:3001/api/user/attendance/check-in \
 ---
 
 **Last Updated:** Desember 2026  
-**Maintainer:** Handika Sinaga  
+**Maintainer:** Handika Juan Putra Sinaga  
 **Base URL Production:** Sesuaikan dengan domain deployment

@@ -165,4 +165,4 @@ Request
 ---
 
 **Last Updated:** Desember 2026  
-**Maintainer:** Handika Sinaga
+**Maintainer:** Handika Juan Putra Sinaga

@@ -324,4 +324,4 @@ node scripts/cleanupUploads.js            # Hapus file orphan
 Project ini dilisensikan di bawah **[MIT License](LICENSE)**.
 
 **Last Updated:** Desember 2026  
-**Maintainer:** Handika Sinaga
+**Maintainer:** Handika Juan Putra Sinaga
