@@ -7,7 +7,11 @@ class ConfigController {
                     googleOAuth: !!process.env.GOOGLE_CLIENT_ID,
                     emailVerification: false,
                 },
-                apiUrl: process.env.API_URL || "http://localhost:3001",
+                apiUrl:
+                    process.env.API_URL ||
+                    (process.env.NODE_ENV === "production"
+                        ? "/api"
+                        : "http://localhost:3001"),
                 app: {
                     name: "Logbook Presensi",
                     version: "1.0.0",

@@ -13,8 +13,14 @@ import react from "@vitejs/plugin-react";
 export default defineConfig(({ mode }) => {
     console.log("🔧 Vite build mode:", mode);
 
+    const isProduction = mode === "production";
+
     return {
         plugins: [react()],
+
+        // Automatically strip all console.* and debugger statements in production builds
+        // while keeping full logging in development (seamless dev <-> prod switch)
+        esbuild: isProduction ? { drop: ["console", "debugger"] } : undefined,
 
         // Development server
         server: {

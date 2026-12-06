@@ -16,6 +16,15 @@ const app = express();
 const PORT = process.env.APP_PORT || 3001;
 const isProduction = process.env.NODE_ENV === "production";
 
+// Seamless environment-aware logging:
+// - Development: full console.log / console.debug output
+// - Production: suppress noisy per-request console.log/debug (override with LOG_LEVEL=debug),
+//   while keeping console.info (lifecycle), console.warn, and console.error active for PM2/ops
+if (isProduction && process.env.LOG_LEVEL !== "debug") {
+    console.log = () => {};
+    console.debug = () => {};
+}
+
 app.disable("x-powered-by");
 
 // Basic security headers
@@ -158,5 +167,7 @@ app.listen(PORT, async () => {
     await startAutoCheckoutScheduler(); // Initialize auto checkout scheduler
     HolidaySyncService.startCron(); // Initialize auto holiday sync
     await DatabaseBackupService.startScheduler(); // Initialize auto DB backup scheduler
-    console.log(`Server running on port ${PORT}`);
+    console.info(
+        `[Server] Running on port ${PORT} (${isProduction ? "production" : "development"}, TZ=${process.env.TZ})`,
+    );
 });
