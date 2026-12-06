@@ -48,16 +48,17 @@ Sistem manajemen presensi, logbook harian, dan perizinan berbasis web untuk orga
 - **Tipe Izin**: Izin Sakit (`izin_sakit`) dan Izin Keperluan (`izin_keperluan`) dengan dukungan multi-hari, validasi kuota bulanan (default 3 hari/bulan, reset otomatis tiap awal bulan, termasuk dukungan izin lintas bulan), dan batas pengajuan (H-1).
 - **Workflow Approval**: Pengajuan -> Review Supervisor/Admin -> Persetujuan/Penolakan lengkap dengan lampiran surat (JPG/PNG/PDF) dan catatan review.
 
-### Notifikasi In-App & Email (SMTP)
-- **Notifikasi In-App (Always-On)**: Lonceng notifikasi aktif untuk **User**, **Supervisor**, dan **Admin** (pengajuan logbook baru, revisi logbook, pengajuan izin, hasil review, serta eskalasi SLA).
+### Notifikasi In-App, Priority Action Banner, & Email (SMTP)
+- **Notifikasi In-App (Always-On)**: Lonceng notifikasi aktif untuk **User**, **Supervisor**, dan **Admin** mencakup pengajuan/revisi logbook, pengajuan/perubahan izin, presensi offsite (pending/disetujui/ditolak), hasil review, sinkronisasi saat Admin memproses item tim, serta eskalasi SLA > 3 hari.
+- **Priority Action Banner (1-Klik)**: Banner kontekstual di tiap halaman — **User** melihat peringatan item ditolak (Logbook & Izin), sedangkan **Supervisor** & **Admin** melihat peringatan antrean menunggu review/persetujuan lengkap dengan tombol filter 1-klik.
 - **Auto-Retention**: Notifikasi yang sudah dibaca dan berumur lebih dari 30 hari dibersihkan otomatis setiap hari pukul 08:00 WIB.
 - **Email SMTP (Opsional)**: Terintegrasi Nodemailer dengan dukungan hot-reload `.env` dari Pengaturan Admin, auto-trim Gmail App Password, timeout aman, dan status koneksi jujur di UI.
 
 ### Laporan, Analitik, & Backup Database
 - **6 Jenis Laporan Admin**: Presensi, Logbook, Izin, Performa Divisi, Performa Supervisor, dan Ringkasan Eksekutif.
-- **Filter Lanjutan**: Rentang tanggal (termasuk preset Semua Periode), divisi, multi-user, periode, sumber magang, dan status.
+- **Filter Lanjutan & Konsistensi WIB**: Rentang tanggal (termasuk preset Semua Periode), divisi, multi-user, periode, sumber magang, dan status. Seluruh timestamp (dibuat, diperbarui, direview, jam live, watermark foto, ekspor Excel) terkunci konsisten pada zona waktu **WIB (`Asia/Jakarta`, UTC+7)**.
 - **Export Excel Profesional**: Format `.xlsx` (termasuk Ringkasan Eksekutif 5-sheet) lengkap dengan nama & role reviewer serta catatan review informatif.
-- **Backup & Restore Database**: Backup manual/terjadwal (`.sql` / `.sql.gz`) dan restore dengan verifikasi ulang password admin.
+- **Backup & Restore Database Skala Besar**: Backup manual/terjadwal (`.sql` / `.sql.gz`) dengan *keyset pagination export*, *single-pass duplicate guard*, *streaming SQL parser* (upload hingga **200 MB** via disk temp storage, anti zip-bomb 500 MB), SQL Firewall, rotasi log audit (5.000 entri), `FilterBar` + `HistoryPagination` server-side, serta verifikasi ulang password admin untuk restore/hapus.
 
 ### Keamanan
 - **JWT + DB Active Check**: Setiap request memverifikasi JWT dan status `is_active` langsung ke database; sesi tersimpan lintas tab baru dengan masa berlaku JWT (`1d` / `30d`).

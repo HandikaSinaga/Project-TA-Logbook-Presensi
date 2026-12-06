@@ -740,19 +740,23 @@ Mendukung query filter `start_date`, `end_date`, `division_id`, `user_ids` (mult
 
 ### Database Backup & Restore (`/api/admin/backups`)
 
-Seluruh operasi destruktif/restore mewajibkan verifikasi ulang password admin (`password`).
+Seluruh operasi destruktif/restore mewajibkan verifikasi ulang password admin (`password`) dan frasa konfirmasi case-sensitive (`RESTORE` / `HAPUS`). Upload dan verifikasi/restore diproses secara **streaming** dari disk temp storage (tidak menahan seluruh file di RAM).
 
 | Method | Endpoint | Deskripsi |
 |--------|----------|-----------|
-| GET | `/admin/backups` | Daftar file backup database |
-| GET | `/admin/backups/overview` | Ringkasan status & kapasitas backup |
-| GET | `/admin/backups/audit-logs` | Log audit aktivitas backup & restore |
-| POST | `/admin/backups` | Buat backup database manual (`.sql.gz`) |
-| GET | `/admin/backups/:filename/download` | Unduh file backup |
-| POST | `/admin/backups/:filename/restore` | Restore database dari file backup tersimpan |
-| POST | `/admin/backups/restore-upload` | Restore database dari upload `.sql`/`.sql.gz` (maks 50 MB) |
-| DELETE | `/admin/backups/:filename` | Hapus file backup |
-| PUT | `/admin/backups/schedule` | Atur jadwal backup otomatis |
+| GET | `/admin/backups` | Daftar snapshot backup terpaginasi (`?page=1&limit=10&search=&type=&format=&start_date=&end_date=`) |
+| GET | `/admin/backups/overview` | Ringkasan KPI database (estimasi cepat untuk tabel >50.000 baris), storage, jadwal, & ringkasan audit |
+| GET | `/admin/backups/audit-logs` | Log audit keamanan terpaginasi (`?page=1&limit=20&search=&status=&action=&start_date=&end_date=`) |
+| POST | `/admin/backups` | Buat backup database manual (`.sql.gz` / `.sql`, single-pass + keyset pagination) |
+| POST | `/admin/backups/upload` | Unggah snapshot `.sql`/`.sql.gz` ke vault server (maks **200 MB**, streaming SQL Firewall) |
+| GET | `/admin/backups/:filename/download` | Unduh file backup secara streaming |
+| PATCH | `/admin/backups/:filename/rename` | Ubah nama file & catatan snapshot |
+| POST | `/admin/backups/:filename/verify` | Verifikasi integritas SHA-256 & SQL Firewall secara streaming |
+| POST | `/admin/backups/:filename/restore` | Restore database dari snapshot tersimpan (otomatis membuat snapshot `pre_restore`) |
+| POST | `/admin/backups/restore-upload` | Restore database langsung dari upload `.sql`/`.sql.gz` (maks **200 MB**, streaming) |
+| DELETE | `/admin/backups/:filename` | Hapus permanen snapshot backup |
+| PUT | `/admin/backups/schedule` | Atur jadwal backup otomatis & jumlah retensi (1–90 file) |
+| POST | `/admin/backups/run-scheduled-now` | Uji jalankan backup terjadwal & pruning retensi secara langsung |
 
 ---
 

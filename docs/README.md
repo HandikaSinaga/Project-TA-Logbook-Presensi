@@ -108,7 +108,7 @@ node -e "console.log(require('crypto').randomBytes(64).toString('hex'))"
 | GET/PUT | `/attendance`, `/logbooks`, `/leaves` | Monitoring & review global |
 | GET | `/reports/{attendance,logbook,izin,summary,division,supervisor}` | 6 laporan analitik + endpoint `/export` Excel |
 | GET/PUT | `/settings` | Pengaturan sistem, jam kerja, izin, & status SMTP |
-| GET/POST/DELETE | `/backups/*` | Backup, download, & restore database (wajib password admin) |
+| GET/POST/PATCH/DELETE | `/backups/*` | Backup streaming (keyset export), paginasi snapshot & audit log, verifikasi SHA-256, & restore (maks 200 MB, wajib password admin) |
 
 ### Error Codes Khusus
 

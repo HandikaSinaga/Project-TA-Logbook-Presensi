@@ -99,7 +99,10 @@ JWT_SECRET=<random-64-hex-chars>
 CLIENT_URL=https://yourdomain.com
 ```
 
-> **Penting:** Variabel CORS yang dibaca oleh `backend/index.js` adalah `CLIENT_URL` (bukan `CORS_ORIGIN`).
+> **Penting:**
+> - Variabel CORS yang dibaca oleh `backend/index.js` adalah `CLIENT_URL` (bukan `CORS_ORIGIN`).
+> - Backend otomatis menetapkan `process.env.TZ = "Asia/Jakarta"` saat startup agar seluruh timestamp konsisten **WIB (UTC+7)** meskipun VPS/Docker berjalan di zona waktu UTC.
+> - Jika menggunakan Nginx reverse proxy untuk fitur upload/restore backup hingga **200 MB**, pastikan `client_max_body_size 210M;` disetel pada blok `server` / `location /api/`.
 
 ---
 

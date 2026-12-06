@@ -71,20 +71,21 @@ Di `backend/middlewares/rateLimiter.js`:
 - **Anti-SQLi**: Semua query menggunakan Sequelize ORM terparameterisasi.
 - **Anti-IDOR**: User hanya dapat mengakses data miliknya; Supervisor dibatasi pada divisinya (termasuk detail logbook dan detail izin).
 - **Anti-Error Leakage**: Di `NODE_ENV=production`, respons `5xx` otomatis menghapus field `error`, `detail`, dan `stack`.
-- **Upload Security**: Batas ukuran (5 MB foto/lampiran, 10 MB Excel, 50 MB backup SQL), ekstensi ditentukan dari MIME, validasi magic bytes (JPG/PNG/GIF/WEBP/PDF) yang langsung menghapus file palsu, serta guard `path.resolve` untuk mencegah path traversal pada penghapusan file.
+- **Upload Security**: Batas ukuran (5 MB foto/lampiran, 10 MB Excel, **200 MB** backup SQL via disk temp storage + streaming cap 500 MB uncompressed anti zip-bomb), ekstensi ditentukan dari MIME, validasi magic bytes (JPG/PNG/GIF/WEBP/PDF) yang langsung menghapus file palsu, serta guard `path.resolve` untuk mencegah path traversal pada penghapusan file.
 - **Privasi Password pada Edit User Massal**: Import Excel untuk akun eksisting secara otomatis mengabaikan kolom `Password` (menampilkan warning non-blocking di Pratinjau) sehingga password user aktif hanya dapat diubah oleh user sendiri atau lewat tombol Reset Password eksplisit per akun.
 
 ---
 
 ## Sistem Notifikasi (In-App & SMTP)
 
-### Kanal 1: In-App Notification (Selalu Aktif)
-- Tersimpan di tabel `notifications` dan tampil pada komponen `NotificationBell` di navbar **User**, **Supervisor**, dan **Admin**.
+### Kanal 1: In-App Notification & Priority Action Banner (Selalu Aktif)
+- Tersimpan di tabel `notifications` dan tampil pada komponen `NotificationBell` di navbar **User**, **Supervisor**, dan **Admin**, dilengkapi **Priority Action Banner** 1-klik di halaman Logbook & Izin masing-masing role.
 - **Event yang memicu notifikasi:**
   - User membuat logbook baru -> **Supervisor divisi** (`/supervisor/logbooks?status=pending`) & **Admin** (`/admin/logbook?status=pending`).
   - User memperbaiki logbook ditolak -> **Supervisor divisi** & **Admin**.
-  - User mengajukan izin baru -> **Supervisor divisi** (`/supervisor/leaves?status=pending`) & **Admin** (`/admin/leave?status=pending`), dengan eskalasi `warning` jika divisi belum memiliki supervisor aktif.
-  - Supervisor/Admin menyetujui atau menolak logbook/izin -> **User** terkait.
+  - User mengajukan izin baru / memperbarui izin pending -> **Supervisor divisi** (`/supervisor/leaves?status=pending`) & **Admin** (`/admin/leave?status=pending`), dengan eskalasi `warning` jika divisi belum memiliki supervisor aktif.
+  - User check-in **Offsite** -> **Supervisor divisi** (`/supervisor/attendance`) & **Admin** (`/admin/attendance`); hasil approve/reject presensi offsite -> **User** (`/user/attendance`).
+  - Supervisor/Admin menyetujui atau menolak logbook/izin -> **User** terkait; jika diproses oleh **Admin**, **Supervisor divisi** juga menerima notifikasi sinkronisasi (`logbook_processed_by_admin` / `leave_processed_by_admin`).
   - Eskalasi SLA harian (08:00 WIB) -> **Admin** jika ada antrean pending > 3 hari.
 - **Auto-Retention:** Notifikasi yang sudah dibaca (`is_read = true`) dan berumur > 30 hari dihapus otomatis setiap hari pukul 08:00 WIB oleh `NotificationService.cleanupOldNotifications(30)`. Notifikasi yang belum dibaca tidak dihapus otomatis.
 
@@ -161,6 +162,8 @@ Request
 2. **Frontend Tanpa `.env`**: Konfigurasi publik dibaca dari `GET /api/config` sehingga build frontend bersifat portable antar environment.
 3. **Soft Deactivation**: Data historis presensi, logbook, dan izin dipertahankan untuk integritas laporan meskipun user atau divisi dinonaktifkan.
 4. **Kuota Izin Bulanan (`max_leave_days_per_month`)**: Kuota izin dihitung per bulan kalender (default `3` hari/bulan, rentang `1-31`) dengan validasi `approved + pending` pada operasi `create` dan `update`, termasuk pemecahan hari presisi untuk izin lintas bulan.
+5. **Konsistensi Zona Waktu WIB (`Asia/Jakarta`, UTC+7)**: Backend menetapkan `process.env.TZ = "Asia/Jakarta"` + Sequelize `timezone: "+07:00"` dengan `new Date()` murni (mencegah double-shift +7 jam di server UTC); frontend memparse datetime MySQL naive sebagai `+07:00` via `parseDateSafe()` dan memformat seluruh timestamp, jam live, watermark kamera, dan ekspor Excel secara eksplisit di `Asia/Jakarta`.
+6. **Backup Database Skala Besar**: Export memakai *keyset pagination* ($O(N)$), *single-pass duplicate guard*, *streaming SQL parser* (`StringDecoder("utf8")`) untuk verify/restore/upload hingga 200 MB, rotasi log audit (5.000 entri), serta paginasi & filter server-side (`FilterBar` + `HistoryPagination`).
 
 ---
 
