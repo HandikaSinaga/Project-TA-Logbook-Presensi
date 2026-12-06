@@ -235,5 +235,21 @@ sudo certbot --nginx -d yourdomain.com -d www.yourdomain.com
 
 ---
 
+## Migrasi / Ganti Domain (Tanpa Build Ulang Frontend)
+
+Karena hasil build frontend (`frontend/dist`) memakai path relatif (`/api` dan `/uploads`), penggantian domain **tidak memerlukan** build ulang frontend:
+
+1. **Perbarui `backend/.env`** (dukung transisi tanpa downtime dengan menulis kedua domain sementara):
+   ```env
+   CLIENT_URL=https://domain-lama.com,https://domain-baru.com
+   ```
+   Lalu restart backend: `pm2 restart presensi-backend`
+2. **Perbarui `server_name` di Nginx** & terbitkan sertifikat SSL baru (`sudo certbot --nginx -d domain-baru.com`), lalu reload Nginx (`sudo nginx -t && sudo systemctl reload nginx`).
+3. **Arahkan DNS A Record** domain baru ke IP server VPS.
+4. **Google Cloud Console (jika pakai Login Google):** Tambahkan `https://domain-baru.com` ke *Authorized JavaScript origins*.
+5. Setelah propagasi DNS selesai, hapus domain lama dari `CLIENT_URL` lalu `pm2 restart presensi-backend`.
+
+---
+
 **Last Updated:** Desember 2026  
 **Maintainer:** Handika Juan Putra Sinaga
