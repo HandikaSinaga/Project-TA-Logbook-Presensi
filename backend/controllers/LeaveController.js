@@ -614,6 +614,19 @@ class LeaveController {
                 attachment: attachment || leave.attachment,
             });
 
+            const owner = await User.findByPk(userId, {
+                attributes: ["id", "name", "email", "division_id"],
+            });
+            if (owner) {
+                NotificationService.notifyLeaveUpdated(leave, owner).catch(
+                    (err) =>
+                        console.error(
+                            "[LeaveController.update] Notif error:",
+                            err.message,
+                        ),
+                );
+            }
+
             res.json({
                 success: true,
                 message: "Leave request updated successfully",
@@ -935,7 +948,7 @@ class LeaveController {
             await leave.update({
                 status: "approved",
                 reviewed_by: supervisorId,
-                reviewed_at: getJakartaDate(),
+                reviewed_at: new Date(),
                 review_notes:
                     req.body?.review_notes && String(req.body.review_notes).trim()
                         ? String(req.body.review_notes).trim()
@@ -1051,7 +1064,7 @@ class LeaveController {
             await leave.update({
                 status: "rejected",
                 reviewed_by: supervisorId,
-                reviewed_at: getJakartaDate(),
+                reviewed_at: new Date(),
                 review_notes: cleanRejectionReason,
             });
 

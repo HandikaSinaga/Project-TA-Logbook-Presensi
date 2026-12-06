@@ -2,9 +2,14 @@
 // Standar tampilan seluruh web: dd-mm-yyyy
 
 const DATE_ONLY_RE = /^(\d{4})-(\d{2})-(\d{2})$/;
+const NAIVE_DATETIME_RE =
+    /^(\d{4})-(\d{2})-(\d{2})[ T](\d{2}):(\d{2})(?::(\d{2})(?:\.(\d+))?)?$/;
 
 /**
- * Parse date string safely without UTC midnight shift for YYYY-MM-DD strings.
+ * Parse date/timestamp string safely:
+ * - YYYY-MM-DD -> local calendar date without UTC midnight shift
+ * - Naive MySQL datetime (YYYY-MM-DD HH:mm:ss without Z/offset) -> explicitly Asia/Jakarta (+07:00)
+ * - ISO string with Z or offset -> exact UTC instant (formatted to Asia/Jakarta on display)
  */
 export const parseDateSafe = (value) => {
     if (!value) return null;
@@ -17,7 +22,13 @@ export const parseDateSafe = (value) => {
         const [, y, m, d] = match;
         return new Date(Number(y), Number(m) - 1, Number(d));
     }
-    // Also handle YYYY-MM-DDTHH:mm:ss or YYYY-MM-DD HH:mm:ss
+    const naiveMatch = NAIVE_DATETIME_RE.exec(raw);
+    if (naiveMatch) {
+        const [, y, m, d, hh, mm, ss = "00", ms] = naiveMatch;
+        const frac = ms ? `.${ms.slice(0, 3).padEnd(3, "0")}` : "";
+        const parsedNaive = new Date(`${y}-${m}-${d}T${hh}:${mm}:${ss}${frac}+07:00`);
+        return Number.isNaN(parsedNaive.getTime()) ? null : parsedNaive;
+    }
     const parsed = new Date(raw);
     return Number.isNaN(parsed.getTime()) ? null : parsed;
 };

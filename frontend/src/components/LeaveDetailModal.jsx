@@ -17,7 +17,10 @@ const LeaveDetailModal = ({
 
     const formatDate = (dateStr) => formatDateDMYWithDay(dateStr);
 
-    const formatDateTime = (dateStr) => formatDateTimeDMY(dateStr);
+    const formatDateTime = (dateStr) => {
+        const formatted = formatDateTimeDMY(dateStr);
+        return formatted === "-" ? "-" : `${formatted} WIB`;
+    };
 
     const calculateDuration = (startDate, endDate) => {
         if (!startDate || !endDate) return 0;

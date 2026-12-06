@@ -668,6 +668,51 @@ const Leave = () => {
                 </div>
             </div>
 
+            {/* Priority Banner: Rejected Leave Requests */}
+            {stats.rejected > 0 && filterStatus !== "rejected" && (
+                <div
+                    className="rounded-3 p-3 mb-3 d-flex flex-column flex-md-row align-items-md-center justify-content-between gap-3"
+                    style={{
+                        backgroundColor: "var(--danger-soft)",
+                        border: "1px solid var(--danger-soft-border)",
+                    }}
+                    role="alert"
+                >
+                    <div className="d-flex align-items-start gap-3">
+                        <i
+                            className="bi bi-exclamation-octagon-fill fs-4 flex-shrink-0 mt-1"
+                            style={{ color: "var(--danger-soft-text)" }}
+                            aria-hidden="true"
+                        />
+                        <div>
+                            <div
+                                className="fw-bold"
+                                style={{ color: "var(--danger-soft-text)" }}
+                            >
+                                {stats.rejected} Pengajuan Izin Ditolak
+                            </div>
+                            <div className="small text-secondary">
+                                Tinjau catatan penolakan dari supervisor atau admin, lalu ajukan ulang jika diperlukan.
+                            </div>
+                        </div>
+                    </div>
+                    <button
+                        type="button"
+                        className="btn btn-danger btn-sm flex-shrink-0"
+                        onClick={() => {
+                            setFilterStatus("rejected");
+                            setPage(1);
+                        }}
+                    >
+                        <i
+                            className="bi bi-funnel-fill me-1"
+                            aria-hidden="true"
+                        />
+                        Lihat Yang Ditolak ({stats.rejected})
+                    </button>
+                </div>
+            )}
+
             {/* Quota Warning Banner */}
             {leaveQuota && stats.remaining <= 1 && stats.remaining > 0 && (
                 <div

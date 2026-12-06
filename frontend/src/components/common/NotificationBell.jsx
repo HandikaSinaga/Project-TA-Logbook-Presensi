@@ -4,10 +4,12 @@ import axiosInstance from "../../utils/axiosInstance";
 import successModalImg from "../../assets/images/successModal.png";
 import reportImg from "../../assets/images/report.png";
 
+import { parseDateSafe } from "../../utils/dateUtils";
+
 const formatRelativeTime = (dateStr) => {
     if (!dateStr) return "";
-    const date = new Date(dateStr);
-    if (Number.isNaN(date.getTime())) return "";
+    const date = parseDateSafe(dateStr);
+    if (!date || Number.isNaN(date.getTime())) return "";
     const diffSec = Math.max(0, Math.floor((Date.now() - date.getTime()) / 1000));
 
     if (diffSec < 60) return "Baru saja";
@@ -20,6 +22,7 @@ const formatRelativeTime = (dateStr) => {
     if (diffDay < 7) return `${diffDay} hari lalu`;
 
     return date.toLocaleDateString("id-ID", {
+        timeZone: "Asia/Jakarta",
         day: "numeric",
         month: "short",
         year: "numeric",

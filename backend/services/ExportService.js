@@ -55,9 +55,7 @@ class ExportService {
         // Add generated date
         worksheet.mergeCells("A3:T3");
         const generatedCell = worksheet.getCell("A3");
-        generatedCell.value = `Digenerate pada: ${new Date().toLocaleString(
-            "id-ID",
-        )}`;
+        generatedCell.value = `Digenerate pada: ${this.formatDateTime(new Date())} WIB`;
         generatedCell.font = { size: 9, italic: true };
         generatedCell.alignment = { vertical: "middle", horizontal: "center" };
         worksheet.getRow(3).height = 18;
@@ -371,9 +369,7 @@ class ExportService {
         // Generated date
         worksheet.mergeCells("A3:O3");
         const generatedCell = worksheet.getCell("A3");
-        generatedCell.value = `Digenerate pada: ${new Date().toLocaleString(
-            "id-ID",
-        )}`;
+        generatedCell.value = `Digenerate pada: ${this.formatDateTime(new Date())} WIB`;
         generatedCell.font = { size: 9, italic: true };
         generatedCell.alignment = { vertical: "middle", horizontal: "center" };
 
@@ -631,9 +627,7 @@ class ExportService {
         // Generated date
         worksheet.mergeCells("A3:P3");
         const generatedCell = worksheet.getCell("A3");
-        generatedCell.value = `Digenerate pada: ${new Date().toLocaleString(
-            "id-ID",
-        )}`;
+        generatedCell.value = `Digenerate pada: ${this.formatDateTime(new Date())} WIB`;
         generatedCell.font = { size: 9, italic: true };
         generatedCell.alignment = { vertical: "middle", horizontal: "center" };
 
@@ -912,7 +906,7 @@ class ExportService {
 
         worksheet.mergeCells("A3:N3");
         const generatedCell = worksheet.getCell("A3");
-        generatedCell.value = `Digenerate pada: ${new Date().toLocaleString("id-ID")}`;
+        generatedCell.value = `Digenerate pada: ${this.formatDateTime(new Date())} WIB`;
         generatedCell.font = { size: 9, italic: true, color: { argb: "FF64748B" } };
         generatedCell.alignment = { vertical: "middle", horizontal: "center" };
         worksheet.getRow(3).height = 18;
@@ -1108,7 +1102,7 @@ class ExportService {
 
         sheet.mergeCells("A2:C2");
         const sub = sheet.getCell("A2");
-        sub.value = `Periode: ${this.formatDate(dateRange?.start_date)} - ${this.formatDate(dateRange?.end_date)}  |  Digenerate: ${new Date().toLocaleString("id-ID")}`;
+        sub.value = `Periode: ${this.formatDate(dateRange?.start_date)} - ${this.formatDate(dateRange?.end_date)}  |  Digenerate: ${this.formatDateTime(new Date())} WIB`;
         sub.font = { size: 10, italic: true, color: { argb: "FF334155" } };
         sub.alignment = { vertical: "middle", horizontal: "center" };
         sheet.getRow(2).height = 22;

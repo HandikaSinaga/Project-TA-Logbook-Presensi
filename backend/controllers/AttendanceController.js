@@ -16,6 +16,7 @@ import {
     validateCheckOutTime,
 } from "../utils/timeValidationHelper.js";
 import AttendanceService from "../services/AttendanceService.js";
+import NotificationService from "../services/NotificationService.js";
 import path from "path";
 import { fileURLToPath } from "url";
 import fs from "fs";
@@ -536,6 +537,19 @@ class AttendanceController {
                 `[Check-in Success] User ${userId} | Type: ${workType.toUpperCase()} | Status: ${attendance.status
                 }`,
             );
+
+            // Notify Supervisor & Admin when user checks in Offsite
+            if (workType === "offsite") {
+                NotificationService.notifyAttendanceOffsitePending(
+                    attendance,
+                    user,
+                ).catch((err) =>
+                    console.error(
+                        "[AttendanceController.checkIn] Offsite notif error:",
+                        err.message,
+                    ),
+                );
+            }
 
             res.json({
                 success: true,
@@ -1515,6 +1529,18 @@ class AttendanceController {
                 rejection_reason: null,
             });
 
+            NotificationService.notifyAttendanceProcessed(
+                attendance,
+                attendance.user,
+                supervisor,
+                "approved",
+            ).catch((err) =>
+                console.error(
+                    "[AttendanceController.approve] Notif error:",
+                    err.message,
+                ),
+            );
+
             res.json({
                 success: true,
                 message: "Attendance approved successfully",
@@ -1587,6 +1613,18 @@ class AttendanceController {
                 approved_by: null,
                 approved_at: null,
             });
+
+            NotificationService.notifyAttendanceProcessed(
+                attendance,
+                attendance.user,
+                supervisor,
+                "rejected",
+            ).catch((err) =>
+                console.error(
+                    "[AttendanceController.reject] Notif error:",
+                    err.message,
+                ),
+            );
 
             res.json({
                 success: true,

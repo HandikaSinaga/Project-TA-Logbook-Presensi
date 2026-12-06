@@ -29,7 +29,10 @@ const LogbookDetailModal = ({
 
     const formatDate = (dateStr) => formatDateDMYWithDay(dateStr);
 
-    const formatDateTime = (dateStr) => formatDateTimeDMY(dateStr);
+    const formatDateTime = (dateStr) => {
+        const formatted = formatDateTimeDMY(dateStr);
+        return formatted === "-" ? "-" : `${formatted} WIB`;
+    };
 
     const getStatusInfo = (status) => {
         const map = {
@@ -590,7 +593,8 @@ const LogbookDetailModal = ({
 
 const TimelineItem = ({ label, value }) => {
     if (!value) return null;
-    const d = new Date(value);
+    const formatted = formatDateTimeDMY(value, true);
+    if (formatted === "-") return null;
     return (
         <div>
             <div
@@ -599,8 +603,8 @@ const TimelineItem = ({ label, value }) => {
             >
                 {label}
             </div>
-            <div className="fw-semibold" style={{ fontSize: "0.82rem" }}>
-                {d.toLocaleString("id-ID")}
+            <div className="fw-semibold tabular-nums" style={{ fontSize: "0.82rem" }}>
+                {formatted} WIB
             </div>
         </div>
     );

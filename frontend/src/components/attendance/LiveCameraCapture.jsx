@@ -121,15 +121,18 @@ const LiveCameraCapture = ({
 
         // Burn subtle tamper-evident timestamp & GPS strip at bottom
         const now = new Date();
-        const stamp = now.toLocaleString("id-ID", {
-            day: "2-digit",
-            month: "short",
-            year: "numeric",
-            hour: "2-digit",
-            minute: "2-digit",
-            second: "2-digit",
-            hour12: false,
-        });
+        const stamp = `${now
+            .toLocaleString("id-ID", {
+                timeZone: "Asia/Jakarta",
+                day: "2-digit",
+                month: "short",
+                year: "numeric",
+                hour: "2-digit",
+                minute: "2-digit",
+                second: "2-digit",
+                hour12: false,
+            })
+            .replace(/\./g, ":")} WIB`;
         const gpsText = location
             ? `GPS: ${location.latitude.toFixed(5)}, ${location.longitude.toFixed(5)}`
             : "OFFSITE";

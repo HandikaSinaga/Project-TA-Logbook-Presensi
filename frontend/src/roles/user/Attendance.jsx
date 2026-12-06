@@ -1202,7 +1202,8 @@ const Attendance = () => {
                                 <div className="d-flex flex-wrap align-items-center gap-2 gap-sm-3">
                                     <span className="clock-date">
                                         <i className="bi bi-calendar3 text-primary me-1" aria-hidden="true"></i>
-                                        {new Date().toLocaleDateString("id-ID", {
+                                        {currentTime.toLocaleDateString("id-ID", {
+                                            timeZone: "Asia/Jakarta",
                                             weekday: "short",
                                             day: "2-digit",
                                             month: "short",
@@ -1212,11 +1213,12 @@ const Attendance = () => {
                                     <span className="clock-time d-inline-flex align-items-baseline gap-1">
                                         <i className="bi bi-clock" aria-hidden="true"></i>
                                         {currentTime.toLocaleTimeString("id-ID", {
+                                            timeZone: "Asia/Jakarta",
                                             hour: "2-digit",
                                             minute: "2-digit",
                                             second: "2-digit",
                                             hour12: false,
-                                        })}
+                                        }).replace(/\./g, ":")}
                                         <small className="fw-semibold text-muted" style={{ fontSize: "0.72rem" }}>
                                             WIB
                                         </small>

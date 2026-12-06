@@ -610,6 +610,39 @@ const SupervisorLeave = () => {
                 </div>
             </div>
 
+            {/* Pending Approval Priority Banner */}
+            {stats.pending > 0 && filters.status !== "pending" && (
+                <div
+                    className="rounded-3 p-3 mb-3 d-flex flex-wrap align-items-center justify-content-between gap-2"
+                    style={{
+                        backgroundColor: "var(--warning-soft)",
+                        border: "1px solid var(--warning-soft-border)",
+                        color: "var(--warning-soft-text)",
+                    }}
+                    role="status"
+                >
+                    <div className="d-flex align-items-center gap-2 small">
+                        <i
+                            className="bi bi-exclamation-circle-fill fs-5 flex-shrink-0"
+                            aria-hidden="true"
+                        />
+                        <span>
+                            Terdapat{" "}
+                            <strong>{stats.pending} pengajuan izin tim</strong>{" "}
+                            yang menunggu persetujuan Anda.
+                        </span>
+                    </div>
+                    <button
+                        type="button"
+                        className="btn btn-warning btn-sm fw-semibold"
+                        onClick={() => handleStatCardFilter("status", "pending")}
+                    >
+                        <i className="bi bi-funnel-fill me-1" aria-hidden="true" />
+                        Tinjau Menunggu ({stats.pending})
+                    </button>
+                </div>
+            )}
+
             {/* Unified Filter Bar */}
             <FilterBar
                 presets={DATE_PRESETS_ADMIN}

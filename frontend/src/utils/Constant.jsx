@@ -40,6 +40,7 @@ export const unSlugify = (text) => {
 
 export const formatDate = (date) => {
     return new Date(date).toLocaleDateString("id-ID", {
+        timeZone: "Asia/Jakarta",
         year: "numeric",
         month: "long",
         day: "numeric",
@@ -47,11 +48,14 @@ export const formatDate = (date) => {
 };
 
 export const formatTime = (date) => {
-    return new Date(date).toLocaleTimeString("id-ID", {
-        hour: "2-digit",
-        minute: "2-digit",
-        hour12: false,
-    });
+    return new Date(date)
+        .toLocaleTimeString("id-ID", {
+            timeZone: "Asia/Jakarta",
+            hour: "2-digit",
+            minute: "2-digit",
+            hour12: false,
+        })
+        .replace(/\./g, ":");
 };
 
 export const getDefaultAvatarUrl = (name = "User", size = 160) => {

@@ -415,7 +415,7 @@ class NotificationService {
         const reviewerRole = getRoleLabel(reviewer?.role);
         const reviewerName = reviewer?.name || reviewerRole;
 
-        // 1. In-App notification (always created)
+        // 1. In-App notification for User (always created)
         await this.createInApp({
             userId: user.id,
             actorId: reviewer?.id,
@@ -423,13 +423,38 @@ class NotificationService {
             severity: isApproved ? "success" : "danger",
             title: `Pengajuan Izin ${statusLabel}`,
             message: `${leaveType} (${leave.start_date} s/d ${leave.end_date}) ${statusLabel.toLowerCase()} oleh ${reviewerName} (${reviewerRole})${leave.review_notes ? `: "${truncate(leave.review_notes, 90)}"` : "."}`,
-            link: "/user/leave",
+            link: isApproved
+                ? "/user/leave?status=approved"
+                : "/user/leave?status=rejected",
             metadata: {
                 entity: "leave",
                 entity_id: leave.id,
                 reviewer_role: reviewer?.role,
             },
         });
+
+        // 1b. If processed by Admin, also inform division Supervisors so their queue stays in sync
+        if (reviewer?.role === "admin" && user.division_id) {
+            const supervisors = await this.getActiveDivisionSupervisors(user.division_id);
+            const supIds = supervisors
+                .map((s) => s.id)
+                .filter(
+                    (id) =>
+                        Number(id) !== Number(user.id) &&
+                        Number(id) !== Number(reviewer?.id),
+                );
+            if (supIds.length > 0) {
+                await this.createInAppMany(supIds, {
+                    actorId: reviewer?.id,
+                    type: "leave_processed_by_admin",
+                    severity: "info",
+                    title: `Izin Tim Diproses Admin — ${user.name}`,
+                    message: `${leaveType} (${leave.start_date} s/d ${leave.end_date}) milik ${user.name} telah ${statusLabel.toLowerCase()} oleh Admin ${reviewerName}.`,
+                    link: `/supervisor/leaves?status=${isApproved ? "approved" : "rejected"}`,
+                    metadata: { entity: "leave", entity_id: leave.id },
+                });
+            }
+        }
 
         // 2. Email notification
         if (!user.email) return;
@@ -467,7 +492,7 @@ class NotificationService {
         const reviewerRole = getRoleLabel(reviewer?.role);
         const reviewerName = reviewer?.name || reviewerRole;
 
-        // 1. In-App notification
+        // 1. In-App notification for User
         await this.createInApp({
             userId: user.id,
             actorId: reviewer?.id,
@@ -489,6 +514,29 @@ class NotificationService {
                 reviewer_role: reviewer?.role,
             },
         });
+
+        // 1b. If processed by Admin, also inform division Supervisors so their queue stays in sync
+        if (reviewer?.role === "admin" && user.division_id) {
+            const supervisors = await this.getActiveDivisionSupervisors(user.division_id);
+            const supIds = supervisors
+                .map((s) => s.id)
+                .filter(
+                    (id) =>
+                        Number(id) !== Number(user.id) &&
+                        Number(id) !== Number(reviewer?.id),
+                );
+            if (supIds.length > 0) {
+                await this.createInAppMany(supIds, {
+                    actorId: reviewer?.id,
+                    type: "logbook_processed_by_admin",
+                    severity: "info",
+                    title: `Logbook Tim Diproses Admin — ${user.name}`,
+                    message: `Logbook ${logbook.date} milik ${user.name} telah ${statusLabel.toLowerCase()} oleh Admin ${reviewerName}.`,
+                    link: `/supervisor/logbooks?status=${isApproved ? "approved" : "rejected"}`,
+                    metadata: { entity: "logbook", entity_id: logbook.id, date: logbook.date },
+                });
+            }
+        }
 
         // 2. Email only on rejection (action required) to keep inbox clean
         if (isApproved || !user.email) return;
@@ -637,8 +685,103 @@ class NotificationService {
     }
 
     /**
+     * Notify division Supervisors when a User edits a pending leave request (In-App only).
+     */
+    async notifyLeaveUpdated(leave, user) {
+        if (!user || !leave) return;
+        const supervisors = await this.getActiveDivisionSupervisors(user.division_id);
+        const supervisorIds = supervisors
+            .map((s) => s.id)
+            .filter((id) => Number(id) !== Number(user.id));
+
+        if (supervisorIds.length === 0) return;
+
+        await this.createInAppMany(supervisorIds, {
+            actorId: user.id,
+            type: "leave_updated",
+            severity: "info",
+            title: `Perubahan Pengajuan Izin - ${user.name}`,
+            message: `${user.name} memperbarui pengajuan izin (${leave.start_date} s/d ${leave.end_date}): ${truncate(leave.reason, 85)}`,
+            link: "/supervisor/leaves?status=pending",
+            metadata: { entity: "leave", entity_id: leave.id },
+        });
+    }
+
+    /**
+     * Notify division Supervisors & Admins when a User checks in Offsite (In-App only).
+     */
+    async notifyAttendanceOffsitePending(attendance, user) {
+        if (!user || !attendance) return;
+
+        const [supervisors, admins] = await Promise.all([
+            this.getActiveDivisionSupervisors(user.division_id),
+            this.getActiveAdmins(),
+        ]);
+
+        const supervisorIds = supervisors
+            .map((s) => s.id)
+            .filter((id) => Number(id) !== Number(user.id));
+        const adminIds = admins
+            .map((a) => a.id)
+            .filter((id) => Number(id) !== Number(user.id));
+
+        const tasks = [];
+        if (supervisorIds.length > 0) {
+            tasks.push(
+                this.createInAppMany(supervisorIds, {
+                    actorId: user.id,
+                    type: "attendance_offsite",
+                    severity: "warning",
+                    title: `Presensi Offsite - ${user.name}`,
+                    message: `${user.name} melakukan check-in offsite pada ${attendance.date}${attendance.offsite_reason ? ` ("${truncate(attendance.offsite_reason, 75)}")` : ""}.`,
+                    link: "/supervisor/attendance",
+                    metadata: { entity: "attendance", entity_id: attendance.id, date: attendance.date },
+                }),
+            );
+        }
+        if (adminIds.length > 0) {
+            tasks.push(
+                this.createInAppMany(adminIds, {
+                    actorId: user.id,
+                    type: "attendance_offsite",
+                    severity: "info",
+                    title: `Presensi Offsite - ${user.name}`,
+                    message: `${user.name} melakukan check-in offsite pada ${attendance.date}${attendance.offsite_reason ? ` ("${truncate(attendance.offsite_reason, 75)}")` : ""}.`,
+                    link: "/admin/attendance",
+                    metadata: { entity: "attendance", entity_id: attendance.id, date: attendance.date },
+                }),
+            );
+        }
+        await Promise.all(tasks);
+    }
+
+    /**
+     * Notify User when their Offsite Attendance is approved or rejected by Supervisor/Admin.
+     */
+    async notifyAttendanceProcessed(attendance, user, reviewer, status) {
+        if (!user || !attendance) return;
+        const isApproved = status === "approved";
+        const reviewerRole = getRoleLabel(reviewer?.role);
+        const reviewerName = reviewer?.name || reviewerRole;
+
+        await this.createInApp({
+            userId: user.id,
+            actorId: reviewer?.id,
+            type: isApproved ? "attendance_approved" : "attendance_rejected",
+            severity: isApproved ? "success" : "danger",
+            title: isApproved
+                ? `Presensi ${attendance.date} Disetujui`
+                : `Presensi ${attendance.date} Ditolak`,
+            message: isApproved
+                ? `Presensi offsite Anda pada ${attendance.date} disetujui oleh ${reviewerName} (${reviewerRole}).`
+                : `Presensi Anda pada ${attendance.date} ditolak oleh ${reviewerName} (${reviewerRole})${attendance.rejection_reason ? `: "${truncate(attendance.rejection_reason, 90)}"` : "."}`,
+            link: "/user/attendance",
+            metadata: { entity: "attendance", entity_id: attendance.id, date: attendance.date },
+        });
+    }
+
+    /**
      * Daily Admin SLA escalation check (run at 08:00 WIB alongside digest):
-     * Alerts Admins ONLY about stale pending logbooks/leaves (> 3 days old).
      */
     async notifyAdminEscalations() {
         try {

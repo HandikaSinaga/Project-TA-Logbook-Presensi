@@ -23,6 +23,7 @@ const formatDateID = (dateVal) => {
     const d = new Date(dateVal);
     if (Number.isNaN(d.getTime())) return null;
     return d.toLocaleDateString("id-ID", {
+        timeZone: "Asia/Jakarta",
         day: "numeric",
         month: "long",
         year: "numeric",

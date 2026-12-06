@@ -5,6 +5,7 @@ import {
     getJakartaFirstDayOfMonth,
     formatDateDMY,
     getWeekdayLabel,
+    parseDateSafe,
 } from "../../utils/dateUtils";
 import {
     getDatePresetRange,
@@ -80,16 +81,20 @@ const REPORT_TYPES = [
 
 const formatDateTimeID = (val) => {
     if (!val) return "-";
-    const d = new Date(val);
-    if (Number.isNaN(d.getTime())) return String(val);
-    return d.toLocaleString("id-ID", {
-        day: "2-digit",
-        month: "short",
-        year: "numeric",
-        hour: "2-digit",
-        minute: "2-digit",
-        hour12: false,
-    });
+    const d = parseDateSafe(val);
+    if (!d) return String(val);
+    const formatted = d
+        .toLocaleString("id-ID", {
+            timeZone: "Asia/Jakarta",
+            day: "2-digit",
+            month: "short",
+            year: "numeric",
+            hour: "2-digit",
+            minute: "2-digit",
+            hour12: false,
+        })
+        .replace(/\./g, ":");
+    return `${formatted} WIB`;
 };
 
 const renderAttendanceStatusPill = (status) => {
