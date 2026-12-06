@@ -25,6 +25,7 @@ import ConfirmModal from "../../components/common/ConfirmModal";
 import AdvancedFilters from "../../components/common/AdvancedFilters";
 import FilterBar from "../../components/common/FilterBar";
 import HistoryPagination from "../../components/common/HistoryPagination";
+import EmptyStateIllustration from "../../components/common/EmptyStateIllustration";
 
 const REJECTION_TEMPLATES = [
     "Lampiran bukti pendukung (surat dokter / keterangan) belum dilampirkan.",
@@ -39,8 +40,8 @@ const formatReviewerLabel = (reviewer) => {
         reviewer.role === "admin"
             ? "Admin"
             : reviewer.role === "supervisor"
-              ? "Supervisor"
-              : null;
+                ? "Supervisor"
+                : null;
     return roleLabel ? `${reviewer.name} (${roleLabel})` : reviewer.name;
 };
 
@@ -156,8 +157,8 @@ const AdminLeave = () => {
                 ...(dl.hasDateFilter
                     ? { date_from: dl.dateFrom, date_to: dl.dateTo }
                     : dl.status
-                      ? { date_from: "", date_to: "" }
-                      : {}),
+                        ? { date_from: "", date_to: "" }
+                        : {}),
                 ...(dl.divisionId ? { division_id: dl.divisionId } : {}),
                 ...(dl.status ? { status: dl.status } : {}),
             }));
@@ -314,7 +315,7 @@ const AdminLeave = () => {
             typeof leaveOrId === "object"
                 ? leaveOrId
                 : leaves.find((l) => Number(l.id) === Number(leaveOrId)) ||
-                  selectedLeave;
+                selectedLeave;
         if (!target) return;
         setSelectedLeave(target);
         setShowDetailModal(false);
@@ -418,8 +419,8 @@ const AdminLeave = () => {
                 statusValue === ""
                     ? ""
                     : prev.status === statusValue
-                      ? ""
-                      : statusValue,
+                        ? ""
+                        : statusValue,
         }));
         setPage(1);
     };
@@ -831,26 +832,27 @@ const AdminLeave = () => {
                             </span>
                         </div>
                     ) : leaves.length === 0 ? (
-                        <div className="text-center py-5 px-3 text-muted">
-                            <i
-                                className="bi bi-inbox fs-1 d-block mb-2 opacity-50"
-                                aria-hidden="true"
-                            />
-                            <p className="mb-2">
-                                {activeFilterChips.length > 0
-                                    ? "Tidak ada pengajuan izin yang sesuai dengan filter."
-                                    : "Belum ada data pengajuan izin karyawan."}
-                            </p>
-                            {activeFilterChips.length > 0 && (
-                                <Button
-                                    variant="outline-primary"
-                                    size="sm"
-                                    onClick={handleResetFilters}
-                                >
-                                    Reset Filter
-                                </Button>
-                            )}
-                        </div>
+                        <EmptyStateIllustration
+                            variant={filters.status === "pending" ? "done" : "search"}
+                            title={
+                                filters.status === "pending"
+                                    ? "Tidak ada antrean izin menunggu review."
+                                    : activeFilterChips.length > 0
+                                        ? "Tidak ada pengajuan izin yang sesuai dengan filter."
+                                        : "Belum ada data pengajuan izin karyawan."
+                            }
+                            action={
+                                activeFilterChips.length > 0 ? (
+                                    <Button
+                                        variant="outline-primary"
+                                        size="sm"
+                                        onClick={handleResetFilters}
+                                    >
+                                        Reset Filter
+                                    </Button>
+                                ) : null
+                            }
+                        />
                     ) : (
                         <>
                             {/* Desktop Table */}
@@ -948,7 +950,7 @@ const AdminLeave = () => {
                                                                         getDefaultAvatarUrl(
                                                                             leave.user
                                                                                 ?.name ||
-                                                                                "User",
+                                                                            "User",
                                                                             128,
                                                                         );
                                                                 }}
@@ -1043,7 +1045,7 @@ const AdminLeave = () => {
                                                         </Badge>
                                                         {reviewerLabel &&
                                                             leave.status !==
-                                                                "pending" && (
+                                                            "pending" && (
                                                                 <div
                                                                     className="text-muted mt-1 text-truncate"
                                                                     style={{
@@ -1058,21 +1060,21 @@ const AdminLeave = () => {
                                                             )}
                                                         {leave.status ===
                                                             "rejected" && (
-                                                            <div
-                                                                className="small text-danger mt-1 text-clamp-2"
-                                                                title={
-                                                                    rejectionText ||
-                                                                    "Alasan belum dicantumkan"
-                                                                }
-                                                            >
-                                                                <i
-                                                                    className="bi bi-chat-left-dots me-1"
-                                                                    aria-hidden="true"
-                                                                />
-                                                                {rejectionText ||
-                                                                    "Alasan belum dicantumkan"}
-                                                            </div>
-                                                        )}
+                                                                <div
+                                                                    className="small text-danger mt-1 text-clamp-2"
+                                                                    title={
+                                                                        rejectionText ||
+                                                                        "Alasan belum dicantumkan"
+                                                                    }
+                                                                >
+                                                                    <i
+                                                                        className="bi bi-chat-left-dots me-1"
+                                                                        aria-hidden="true"
+                                                                    />
+                                                                    {rejectionText ||
+                                                                        "Alasan belum dicantumkan"}
+                                                                </div>
+                                                            )}
                                                     </td>
                                                     <td
                                                         className="text-center text-nowrap"
@@ -1099,47 +1101,47 @@ const AdminLeave = () => {
                                                             </Button>
                                                             {leave.status ===
                                                                 "pending" && (
-                                                                <>
-                                                                    <Button
-                                                                        variant="outline-success"
-                                                                        size="sm"
-                                                                        onClick={() =>
-                                                                            openApproveConfirm(
-                                                                                leave,
-                                                                            )
-                                                                        }
-                                                                        disabled={
-                                                                            submitting
-                                                                        }
-                                                                        title="Setujui pengajuan izin"
-                                                                        aria-label="Setujui pengajuan izin"
-                                                                    >
-                                                                        <i
-                                                                            className="bi bi-check-lg"
-                                                                            aria-hidden="true"
-                                                                        />
-                                                                    </Button>
-                                                                    <Button
-                                                                        variant="outline-danger"
-                                                                        size="sm"
-                                                                        onClick={() =>
-                                                                            openRejectModal(
-                                                                                leave,
-                                                                            )
-                                                                        }
-                                                                        disabled={
-                                                                            submitting
-                                                                        }
-                                                                        title="Tolak pengajuan izin"
-                                                                        aria-label="Tolak pengajuan izin"
-                                                                    >
-                                                                        <i
-                                                                            className="bi bi-x-lg"
-                                                                            aria-hidden="true"
-                                                                        />
-                                                                    </Button>
-                                                                </>
-                                                            )}
+                                                                    <>
+                                                                        <Button
+                                                                            variant="outline-success"
+                                                                            size="sm"
+                                                                            onClick={() =>
+                                                                                openApproveConfirm(
+                                                                                    leave,
+                                                                                )
+                                                                            }
+                                                                            disabled={
+                                                                                submitting
+                                                                            }
+                                                                            title="Setujui pengajuan izin"
+                                                                            aria-label="Setujui pengajuan izin"
+                                                                        >
+                                                                            <i
+                                                                                className="bi bi-check-lg"
+                                                                                aria-hidden="true"
+                                                                            />
+                                                                        </Button>
+                                                                        <Button
+                                                                            variant="outline-danger"
+                                                                            size="sm"
+                                                                            onClick={() =>
+                                                                                openRejectModal(
+                                                                                    leave,
+                                                                                )
+                                                                            }
+                                                                            disabled={
+                                                                                submitting
+                                                                            }
+                                                                            title="Tolak pengajuan izin"
+                                                                            aria-label="Tolak pengajuan izin"
+                                                                        >
+                                                                            <i
+                                                                                className="bi bi-x-lg"
+                                                                                aria-hidden="true"
+                                                                            />
+                                                                        </Button>
+                                                                    </>
+                                                                )}
                                                         </div>
                                                     </td>
                                                 </tr>
@@ -1462,11 +1464,10 @@ const AdminLeave = () => {
                             <span className="text-danger">*</span>
                         </Form.Label>
                         <span
-                            className={`small tabular-nums ${
-                                rejectionReason.trim().length < 5
-                                    ? "text-muted"
-                                    : "text-success fw-semibold"
-                            }`}
+                            className={`small tabular-nums ${rejectionReason.trim().length < 5
+                                ? "text-muted"
+                                : "text-success fw-semibold"
+                                }`}
                         >
                             {rejectionReason.trim().length} karakter (min. 5)
                         </span>

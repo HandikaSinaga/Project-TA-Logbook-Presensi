@@ -3,6 +3,7 @@ import { Form, Button, Alert, InputGroup } from "react-bootstrap";
 import { Link } from "react-router-dom";
 import axiosInstance from "../utils/axiosInstance";
 import ImageCropModal from "./common/ImageCropModal";
+import changePassImg from "../assets/images/changePass.png";
 import ConfirmModal from "./common/ConfirmModal";
 import PhotoLightbox from "./common/PhotoLightbox";
 import StatusBadge from "./common/StatusBadge";
@@ -725,20 +726,20 @@ const ProfileSettings = ({ role = "user" }) => {
         (effectiveRole === "supervisor"
             ? "Supervisor Pembimbing"
             : effectiveRole === "admin"
-              ? "Administrator Sistem"
-              : null);
+                ? "Administrator Sistem"
+                : null);
 
     const lightboxPhotos = hasCustomAvatar
         ? [
-              {
-                  key: "profile-avatar",
-                  src: avatarSrc,
-                  title: profile.name,
-                  subtitle: `${roleMeta.label}${profile.division?.name ? ` • ${profile.division.name}` : ""}`,
-                  badge: "Foto Profil",
-                  badgeTone: "primary",
-              },
-          ]
+            {
+                key: "profile-avatar",
+                src: avatarSrc,
+                title: profile.name,
+                subtitle: `${roleMeta.label}${profile.division?.name ? ` • ${profile.division.name}` : ""}`,
+                badge: "Foto Profil",
+                badgeTone: "primary",
+            },
+        ]
         : [];
 
     return (
@@ -797,27 +798,25 @@ const ProfileSettings = ({ role = "user" }) => {
                             />
                             <span className="profile-avatar-overlay" aria-hidden="true">
                                 <i
-                                    className={`bi ${
-                                        isDragOver
-                                            ? "bi-cloud-arrow-up fs-4"
-                                            : hasCustomAvatar
-                                              ? "bi-arrows-fullscreen fs-5"
-                                              : "bi-camera-fill fs-5"
-                                    }`}
+                                    className={`bi ${isDragOver
+                                        ? "bi-cloud-arrow-up fs-4"
+                                        : hasCustomAvatar
+                                            ? "bi-arrows-fullscreen fs-5"
+                                            : "bi-camera-fill fs-5"
+                                        }`}
                                 />
                                 <span>
                                     {isDragOver
                                         ? "Lepas Foto"
                                         : hasCustomAvatar
-                                          ? "Lihat Foto"
-                                          : "Unggah Foto"}
+                                            ? "Lihat Foto"
+                                            : "Unggah Foto"}
                                 </span>
                             </span>
                         </button>
                         <span
-                            className={`profile-avatar-status-dot ${
-                                profile.is_active === false ? "is-inactive" : ""
-                            }`}
+                            className={`profile-avatar-status-dot ${profile.is_active === false ? "is-inactive" : ""
+                                }`}
                             title={
                                 profile.is_active === false
                                     ? "Akun Nonaktif"
@@ -1002,9 +1001,8 @@ const ProfileSettings = ({ role = "user" }) => {
                         id="tab-identity"
                         aria-selected={activeTab === "identity"}
                         aria-controls="panel-identity"
-                        className={`profile-tab-btn ${
-                            activeTab === "identity" ? "is-active" : ""
-                        }`}
+                        className={`profile-tab-btn ${activeTab === "identity" ? "is-active" : ""
+                            }`}
                         onClick={() => setActiveTab("identity")}
                     >
                         <i className="bi bi-person-vcard-fill" aria-hidden="true" />
@@ -1017,9 +1015,8 @@ const ProfileSettings = ({ role = "user" }) => {
                         id="tab-social"
                         aria-selected={activeTab === "social"}
                         aria-controls="panel-social"
-                        className={`profile-tab-btn ${
-                            activeTab === "social" ? "is-active" : ""
-                        }`}
+                        className={`profile-tab-btn ${activeTab === "social" ? "is-active" : ""
+                            }`}
                         onClick={() => setActiveTab("social")}
                     >
                         <i className="bi bi-share-fill" aria-hidden="true" />
@@ -1039,9 +1036,8 @@ const ProfileSettings = ({ role = "user" }) => {
                         id="tab-security"
                         aria-selected={activeTab === "security"}
                         aria-controls="panel-security"
-                        className={`profile-tab-btn ${
-                            activeTab === "security" ? "is-active" : ""
-                        }`}
+                        className={`profile-tab-btn ${activeTab === "security" ? "is-active" : ""
+                            }`}
                         onClick={() => setActiveTab("security")}
                     >
                         <i className="bi bi-shield-lock-fill" aria-hidden="true" />
@@ -1169,9 +1165,8 @@ const ProfileSettings = ({ role = "user" }) => {
                                 </span>
                                 <div className="profile-info-value-row">
                                     <span
-                                        className={`profile-info-value tabular-nums ${
-                                            !profile.nip ? "is-empty" : ""
-                                        }`}
+                                        className={`profile-info-value tabular-nums ${!profile.nip ? "is-empty" : ""
+                                            }`}
                                     >
                                         {profile.nip || "Belum diisi"}
                                     </span>
@@ -1201,9 +1196,8 @@ const ProfileSettings = ({ role = "user" }) => {
                                 </span>
                                 <div className="profile-info-value-row">
                                     <span
-                                        className={`profile-info-value ${
-                                            !displayPosition ? "is-empty" : ""
-                                        }`}
+                                        className={`profile-info-value ${!displayPosition ? "is-empty" : ""
+                                            }`}
                                     >
                                         {displayPosition || "Belum diisi"}
                                     </span>
@@ -1217,9 +1211,8 @@ const ProfileSettings = ({ role = "user" }) => {
                                 </span>
                                 <div className="profile-info-value-row">
                                     <span
-                                        className={`profile-info-value tabular-nums ${
-                                            !profile.phone ? "is-empty" : ""
-                                        }`}
+                                        className={`profile-info-value tabular-nums ${!profile.phone ? "is-empty" : ""
+                                            }`}
                                     >
                                         {profile.phone || "Belum diisi"}
                                     </span>
@@ -1336,9 +1329,8 @@ const ProfileSettings = ({ role = "user" }) => {
                                     </span>
                                     <div className="profile-info-value-row">
                                         <span
-                                            className={`profile-info-value ${
-                                                !divisionSupervisorName ? "is-empty" : ""
-                                            }`}
+                                            className={`profile-info-value ${!divisionSupervisorName ? "is-empty" : ""
+                                                }`}
                                         >
                                             {divisionSupervisorName || "Belum ditentukan"}
                                         </span>
@@ -1359,24 +1351,22 @@ const ProfileSettings = ({ role = "user" }) => {
                                         </span>
                                         <div className="profile-info-value-row">
                                             <span
-                                                className={`profile-info-value d-inline-flex flex-wrap align-items-center gap-2 ${
-                                                    !profile.periode ? "is-empty" : ""
-                                                }`}
+                                                className={`profile-info-value d-inline-flex flex-wrap align-items-center gap-2 ${!profile.periode ? "is-empty" : ""
+                                                    }`}
                                             >
                                                 <span>
                                                     {profile.periode || "Belum diisi"}
                                                 </span>
                                                 {profile.periode && (
                                                     <span
-                                                        className={`badge ${
-                                                            profile.is_active_periode ===
+                                                        className={`badge ${profile.is_active_periode ===
                                                             false
-                                                                ? "bg-secondary"
-                                                                : "bg-primary"
-                                                        }`}
+                                                            ? "bg-secondary"
+                                                            : "bg-primary"
+                                                            }`}
                                                     >
                                                         {profile.is_active_periode ===
-                                                        false
+                                                            false
                                                             ? "Historis"
                                                             : "Periode Aktif"}
                                                     </span>
@@ -1395,9 +1385,8 @@ const ProfileSettings = ({ role = "user" }) => {
                                         </span>
                                         <div className="profile-info-value-row">
                                             <span
-                                                className={`profile-info-value ${
-                                                    !sumberMagangLabel ? "is-empty" : ""
-                                                }`}
+                                                className={`profile-info-value ${!sumberMagangLabel ? "is-empty" : ""
+                                                    }`}
                                             >
                                                 {sumberMagangLabel || "Belum diisi"}
                                             </span>
@@ -1413,9 +1402,8 @@ const ProfileSettings = ({ role = "user" }) => {
                                 </span>
                                 <div className="profile-info-value-row">
                                     <span
-                                        className={`profile-info-value ${
-                                            !profile.address ? "is-empty" : ""
-                                        }`}
+                                        className={`profile-info-value ${!profile.address ? "is-empty" : ""
+                                            }`}
                                     >
                                         {profile.address || "Belum diisi"}
                                     </span>
@@ -1585,11 +1573,10 @@ const ProfileSettings = ({ role = "user" }) => {
                                             Bio / Tentang Saya
                                         </Form.Label>
                                         <span
-                                            className={`small tabular-nums ${
-                                                socialForm.bio.length > MAX_BIO_LENGTH
-                                                    ? "text-danger fw-bold"
-                                                    : "text-muted"
-                                            }`}
+                                            className={`small tabular-nums ${socialForm.bio.length > MAX_BIO_LENGTH
+                                                ? "text-danger fw-bold"
+                                                : "text-muted"
+                                                }`}
                                         >
                                             {socialForm.bio.length} / {MAX_BIO_LENGTH}
                                         </span>
@@ -1795,11 +1782,10 @@ const ProfileSettings = ({ role = "user" }) => {
                                             }
                                         >
                                             <i
-                                                className={`bi ${
-                                                    showCurrentPassword
-                                                        ? "bi-eye-slash"
-                                                        : "bi-eye"
-                                                }`}
+                                                className={`bi ${showCurrentPassword
+                                                    ? "bi-eye-slash"
+                                                    : "bi-eye"
+                                                    }`}
                                                 aria-hidden="true"
                                             />
                                         </Button>
@@ -1846,11 +1832,10 @@ const ProfileSettings = ({ role = "user" }) => {
                                             }
                                         >
                                             <i
-                                                className={`bi ${
-                                                    showNewPassword
-                                                        ? "bi-eye-slash"
-                                                        : "bi-eye"
-                                                }`}
+                                                className={`bi ${showNewPassword
+                                                    ? "bi-eye-slash"
+                                                    : "bi-eye"
+                                                    }`}
                                                 aria-hidden="true"
                                             />
                                         </Button>
@@ -1865,12 +1850,11 @@ const ProfileSettings = ({ role = "user" }) => {
                                                 {[1, 2, 3, 4].map((step) => (
                                                     <span
                                                         key={step}
-                                                        className={`profile-strength-segment ${
-                                                            step <=
+                                                        className={`profile-strength-segment ${step <=
                                                             passwordStrength.level
-                                                                ? passwordStrength.cls
-                                                                : ""
-                                                        }`}
+                                                            ? passwordStrength.cls
+                                                            : ""
+                                                            }`}
                                                     />
                                                 ))}
                                             </div>
@@ -1926,11 +1910,10 @@ const ProfileSettings = ({ role = "user" }) => {
                                             }
                                         >
                                             <i
-                                                className={`bi ${
-                                                    showConfirmPassword
-                                                        ? "bi-eye-slash"
-                                                        : "bi-eye"
-                                                }`}
+                                                className={`bi ${showConfirmPassword
+                                                    ? "bi-eye-slash"
+                                                    : "bi-eye"
+                                                    }`}
                                                 aria-hidden="true"
                                             />
                                         </Button>
@@ -1978,15 +1961,15 @@ const ProfileSettings = ({ role = "user" }) => {
                                     {(passwordData.current_password ||
                                         passwordData.new_password ||
                                         passwordData.confirm_password) && (
-                                        <Button
-                                            type="button"
-                                            variant="outline-secondary"
-                                            onClick={resetPasswordForm}
-                                            disabled={passwordChanging}
-                                        >
-                                            Bersihkan
-                                        </Button>
-                                    )}
+                                            <Button
+                                                type="button"
+                                                variant="outline-secondary"
+                                                onClick={resetPasswordForm}
+                                                disabled={passwordChanging}
+                                            >
+                                                Bersihkan
+                                            </Button>
+                                        )}
                                 </div>
                             </Form>
 
@@ -1995,6 +1978,18 @@ const ProfileSettings = ({ role = "user" }) => {
                                 className="profile-checklist-card"
                                 aria-label="Kriteria keamanan password"
                             >
+                                <div className="text-center mb-3">
+                                    <span className="app-illustration-frame">
+                                        <img
+                                            src={changePassImg}
+                                            alt=""
+                                            aria-hidden="true"
+                                            loading="lazy"
+                                            className="app-illustration-img"
+                                            style={{ width: "128px" }}
+                                        />
+                                    </span>
+                                </div>
                                 <div className="fw-bold small d-flex align-items-center gap-2">
                                     <i
                                         className="bi bi-check2-circle text-primary"
@@ -2009,11 +2004,10 @@ const ProfileSettings = ({ role = "user" }) => {
                                         }
                                     >
                                         <i
-                                            className={`bi ${
-                                                passwordChecks.minLength
-                                                    ? "bi-check-circle-fill"
-                                                    : "bi-circle"
-                                            }`}
+                                            className={`bi ${passwordChecks.minLength
+                                                ? "bi-check-circle-fill"
+                                                : "bi-circle"
+                                                }`}
                                             aria-hidden="true"
                                         />
                                         <span>Minimal 6 karakter (maks. 72)</span>
@@ -2026,11 +2020,10 @@ const ProfileSettings = ({ role = "user" }) => {
                                         }
                                     >
                                         <i
-                                            className={`bi ${
-                                                passwordChecks.notSameAsCurrent
-                                                    ? "bi-check-circle-fill"
-                                                    : "bi-circle"
-                                            }`}
+                                            className={`bi ${passwordChecks.notSameAsCurrent
+                                                ? "bi-check-circle-fill"
+                                                : "bi-circle"
+                                                }`}
                                             aria-hidden="true"
                                         />
                                         <span>
@@ -2045,11 +2038,10 @@ const ProfileSettings = ({ role = "user" }) => {
                                         }
                                     >
                                         <i
-                                            className={`bi ${
-                                                passwordChecks.matchesConfirm
-                                                    ? "bi-check-circle-fill"
-                                                    : "bi-circle"
-                                            }`}
+                                            className={`bi ${passwordChecks.matchesConfirm
+                                                ? "bi-check-circle-fill"
+                                                : "bi-circle"
+                                                }`}
                                             aria-hidden="true"
                                         />
                                         <span>Konfirmasi password cocok</span>
@@ -2062,11 +2054,10 @@ const ProfileSettings = ({ role = "user" }) => {
                                         }
                                     >
                                         <i
-                                            className={`bi ${
-                                                passwordChecks.hasLetterAndNumber
-                                                    ? "bi-check-circle-fill"
-                                                    : "bi-circle"
-                                            }`}
+                                            className={`bi ${passwordChecks.hasLetterAndNumber
+                                                ? "bi-check-circle-fill"
+                                                : "bi-circle"
+                                                }`}
                                             aria-hidden="true"
                                         />
                                         <span>

@@ -5,6 +5,7 @@ import { NavLink } from "react-router-dom";
 import { logout } from "../../../services/authService";
 import { clearStorage } from "../../../utils/storageHelper";
 import logoWhite from "../../../assets/images/logo-w.png";
+import logoutImg from "../../../assets/images/logout.png";
 
 const UserSideNav = ({ isOpen, onClose }) => {
     const [isMinimized, setIsMinimized] = useState(false);
@@ -211,6 +212,7 @@ const UserSideNav = ({ isOpen, onClose }) => {
                 confirmText="Ya, Keluar"
                 confirmIcon="bi-box-arrow-right"
                 icon="bi-box-arrow-right"
+                illustration={logoutImg}
                 variant="danger"
             />
         </>

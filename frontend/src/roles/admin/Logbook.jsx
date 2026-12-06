@@ -25,6 +25,7 @@ import AppModal from "../../components/common/AppModal";
 import AdvancedFilters from "../../components/common/AdvancedFilters";
 import FilterBar from "../../components/common/FilterBar";
 import HistoryPagination from "../../components/common/HistoryPagination";
+import EmptyStateIllustration from "../../components/common/EmptyStateIllustration";
 
 const REJECTION_TEMPLATES = [
     "Deskripsi aktivitas terlalu singkat, mohon jelaskan lebih detail.",
@@ -684,22 +685,23 @@ const AdminLogbook = () => {
                             </p>
                         </div>
                     ) : logbooks.length === 0 ? (
-                        <div className="text-center py-5 px-3">
-                            <i
-                                className="bi bi-inbox fs-1 text-muted d-block mb-2"
-                                aria-hidden="true"
-                            />
-                            <p className="text-muted mb-2">
-                                Tidak ada data logbook untuk periode ini.
-                            </p>
-                            <Button
-                                size="sm"
-                                variant="outline-primary"
-                                onClick={() => handleQuickDate("all")}
-                            >
-                                Tampilkan Semua Periode
-                            </Button>
-                        </div>
+                        <EmptyStateIllustration
+                            variant={filters.status === "pending" ? "done" : "search"}
+                            title={
+                                filters.status === "pending"
+                                    ? "Tidak ada antrean logbook menunggu review."
+                                    : "Tidak ada data logbook untuk periode ini."
+                            }
+                            action={
+                                <Button
+                                    size="sm"
+                                    variant="outline-primary"
+                                    onClick={() => handleQuickDate("all")}
+                                >
+                                    Tampilkan Semua Periode
+                                </Button>
+                            }
+                        />
                     ) : (
                         <>
                             {/* Desktop Table */}

@@ -5,6 +5,7 @@ import { NavLink, useLocation } from "react-router-dom";
 import { logout } from "../../../services/authService";
 import { clearStorage } from "../../../utils/storageHelper";
 import logoWhite from "../../../assets/images/logo-w.png";
+import logoutImg from "../../../assets/images/logout.png";
 
 /**
  * AdminSideNav — Zero-Scroll Smart Auto-Active Accordion Navigation.
@@ -289,6 +290,7 @@ const AdminSideNav = ({ isOpen, onClose }) => {
                 confirmText="Ya, Keluar"
                 confirmIcon="bi-box-arrow-right"
                 icon="bi-box-arrow-right"
+                illustration={logoutImg}
                 variant="danger"
             />
         </>

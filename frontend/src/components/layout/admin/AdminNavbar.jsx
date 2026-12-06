@@ -12,6 +12,7 @@ import {
 } from "../../../utils/navbarHelpers";
 import ThemeToggle from "../../ui/ThemeToggle";
 import NotificationBell from "../../common/NotificationBell";
+import logoutImg from "../../../assets/images/logout.png";
 
 const AdminNavbar = ({ sidebarOpen = false, onToggleSidebar }) => {
     const [show, setShow] = useState(false);
@@ -142,6 +143,7 @@ const AdminNavbar = ({ sidebarOpen = false, onToggleSidebar }) => {
                 confirmText="Ya, Keluar"
                 confirmIcon="bi-box-arrow-right"
                 icon="bi-box-arrow-right"
+                illustration={logoutImg}
                 variant="danger"
             />
         </>

@@ -24,6 +24,7 @@ import AppModal from "../../components/common/AppModal";
 import AdvancedFilters from "../../components/common/AdvancedFilters";
 import FilterBar from "../../components/common/FilterBar";
 import HistoryPagination from "../../components/common/HistoryPagination";
+import EmptyStateIllustration from "../../components/common/EmptyStateIllustration";
 
 const REJECTION_TEMPLATES = [
     "Deskripsi aktivitas terlalu singkat, mohon jelaskan lebih detail.",
@@ -51,8 +52,8 @@ const formatReviewerLabel = (reviewer) => {
         reviewer.role === "admin"
             ? "Admin"
             : reviewer.role === "supervisor"
-              ? "Supervisor"
-              : null;
+                ? "Supervisor"
+                : null;
     return roleLabel ? `${reviewer.name} (${roleLabel})` : reviewer.name;
 };
 
@@ -112,8 +113,8 @@ const SupervisorLogbook = () => {
                 ...(dl.hasDateFilter
                     ? { date_from: dl.dateFrom, date_to: dl.dateTo }
                     : dl.status
-                      ? { date_from: "", date_to: "" }
-                      : {}),
+                        ? { date_from: "", date_to: "" }
+                        : {}),
                 ...(dl.status ? { status: dl.status } : {}),
             }));
             if (dl.hasDateFilter) {
@@ -484,9 +485,8 @@ const SupervisorLogbook = () => {
                     <div key={card.id} className="col-6 col-md">
                         <button
                             type="button"
-                            className={`filter-stat-card ${card.bar} w-100 h-100 text-start ${
-                                filters.status === card.id ? "is-active" : ""
-                            }`}
+                            className={`filter-stat-card ${card.bar} w-100 h-100 text-start ${filters.status === card.id ? "is-active" : ""
+                                }`}
                             onClick={() => handleFilterChange("status", card.id)}
                         >
                             <div className="d-flex align-items-center justify-content-between gap-2">
@@ -641,24 +641,25 @@ const SupervisorLogbook = () => {
                             </p>
                         </div>
                     ) : logbooks.length === 0 ? (
-                        <div className="text-center py-5 px-3">
-                            <i
-                                className="bi bi-inbox fs-1 text-muted d-block mb-2"
-                                aria-hidden="true"
-                            />
-                            <p className="text-muted mb-2">
-                                Tidak ada data logbook sesuai filter.
-                            </p>
-                            {hasActiveFilter && (
-                                <Button
-                                    variant="outline-primary"
-                                    size="sm"
-                                    onClick={handleResetFilters}
-                                >
-                                    Reset Filter
-                                </Button>
-                            )}
-                        </div>
+                        <EmptyStateIllustration
+                            variant={filters.status === "pending" ? "done" : "search"}
+                            title={
+                                filters.status === "pending"
+                                    ? "Semua logbook tim sudah ditinjau."
+                                    : "Tidak ada data logbook sesuai filter."
+                            }
+                            action={
+                                hasActiveFilter ? (
+                                    <Button
+                                        variant="outline-primary"
+                                        size="sm"
+                                        onClick={handleResetFilters}
+                                    >
+                                        Reset Filter
+                                    </Button>
+                                ) : null
+                            }
+                        />
                     ) : (
                         <>
                             {/* Desktop Table */}
@@ -740,7 +741,7 @@ const SupervisorLogbook = () => {
                                                                         logbook
                                                                             .user
                                                                             ?.name ||
-                                                                            "User",
+                                                                        "User",
                                                                     )}&background=2C8AD6&color=fff&size=128`;
                                                                 }}
                                                             />
@@ -808,12 +809,11 @@ const SupervisorLogbook = () => {
                                                                 }}
                                                             >
                                                                 <div
-                                                                    className={`text-clamp-2 ${
-                                                                        logbook.status ===
+                                                                    className={`text-clamp-2 ${logbook.status ===
                                                                         "rejected"
-                                                                            ? "text-danger fw-semibold"
-                                                                            : "text-secondary"
-                                                                    }`}
+                                                                        ? "text-danger fw-semibold"
+                                                                        : "text-secondary"
+                                                                        }`}
                                                                     title={logbook.review_notes || ""}
                                                                 >
                                                                     {
@@ -822,12 +822,12 @@ const SupervisorLogbook = () => {
                                                                 </div>
                                                                 {logbook.reviewer
                                                                     ?.name && (
-                                                                    <small className="text-muted">
-                                                                        {formatReviewerLabel(
-                                                                            logbook.reviewer,
-                                                                        )}
-                                                                    </small>
-                                                                )}
+                                                                        <small className="text-muted">
+                                                                            {formatReviewerLabel(
+                                                                                logbook.reviewer,
+                                                                            )}
+                                                                        </small>
+                                                                    )}
                                                             </div>
                                                         ) : (
                                                             <span className="text-muted small">
@@ -906,7 +906,7 @@ const SupervisorLogbook = () => {
                                                             {!isPending &&
                                                                 !isNotFilled &&
                                                                 logbook.status ===
-                                                                    "rejected" && (
+                                                                "rejected" && (
                                                                     <Button
                                                                         variant="outline-danger"
                                                                         size="sm"
@@ -988,7 +988,7 @@ const SupervisorLogbook = () => {
                                                             e.target.src = `https://ui-avatars.com/api/?name=${encodeURIComponent(
                                                                 logbook.user
                                                                     ?.name ||
-                                                                    "User",
+                                                                "User",
                                                             )}&background=2C8AD6&color=fff&size=128`;
                                                         }}
                                                     />
@@ -1030,12 +1030,12 @@ const SupervisorLogbook = () => {
                                                     style={{
                                                         backgroundColor:
                                                             logbook.status ===
-                                                            "rejected"
+                                                                "rejected"
                                                                 ? "var(--danger-soft)"
                                                                 : "var(--success-soft)",
                                                         color:
                                                             logbook.status ===
-                                                            "rejected"
+                                                                "rejected"
                                                                 ? "var(--danger-soft-text)"
                                                                 : "var(--success-soft-text)",
                                                     }}

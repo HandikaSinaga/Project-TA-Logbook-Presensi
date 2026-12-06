@@ -1,6 +1,8 @@
 import { useState, useEffect, useCallback, useRef } from "react";
 import { useNavigate } from "react-router-dom";
 import axiosInstance from "../../utils/axiosInstance";
+import successModalImg from "../../assets/images/successModal.png";
+import reportImg from "../../assets/images/report.png";
 
 const formatRelativeTime = (dateStr) => {
     if (!dateStr) return "";
@@ -215,9 +217,8 @@ const NotificationBell = () => {
                 title="Notifikasi"
             >
                 <i
-                    className={`bi ${
-                        unreadCount > 0 ? "bi-bell-fill" : "bi-bell"
-                    } fs-5`}
+                    className={`bi ${unreadCount > 0 ? "bi-bell-fill" : "bi-bell"
+                        } fs-5`}
                     aria-hidden="true"
                 />
                 {unreadCount > 0 && (
@@ -258,9 +259,8 @@ const NotificationBell = () => {
                             type="button"
                             role="tab"
                             aria-selected={tab === "all"}
-                            className={`notif-tab-btn ${
-                                tab === "all" ? "active" : ""
-                            }`}
+                            className={`notif-tab-btn ${tab === "all" ? "active" : ""
+                                }`}
                             onClick={() => setTab("all")}
                         >
                             Semua
@@ -269,9 +269,8 @@ const NotificationBell = () => {
                             type="button"
                             role="tab"
                             aria-selected={tab === "unread"}
-                            className={`notif-tab-btn ${
-                                tab === "unread" ? "active" : ""
-                            }`}
+                            className={`notif-tab-btn ${tab === "unread" ? "active" : ""
+                                }`}
                             onClick={() => setTab("unread")}
                         >
                             Belum Dibaca
@@ -290,11 +289,23 @@ const NotificationBell = () => {
                                 Memuat notifikasi...
                             </div>
                         ) : notifications.length === 0 ? (
-                            <div className="text-center py-5 px-3 text-muted">
-                                <i
-                                    className="bi bi-bell-slash fs-2 d-block mb-2 opacity-50"
-                                    aria-hidden="true"
-                                />
+                            <div className="text-center py-4 px-3 text-muted">
+                                <div className="mb-2">
+                                    <span className="app-illustration-frame">
+                                        <img
+                                            src={
+                                                tab === "unread"
+                                                    ? successModalImg
+                                                    : reportImg
+                                            }
+                                            alt=""
+                                            aria-hidden="true"
+                                            loading="lazy"
+                                            className="app-illustration-img"
+                                            style={{ width: "108px" }}
+                                        />
+                                    </span>
+                                </div>
                                 <div className="small fw-semibold">
                                     {tab === "unread"
                                         ? "Semua notifikasi sudah dibaca"
@@ -310,9 +321,8 @@ const NotificationBell = () => {
                                 return (
                                     <div
                                         key={item.id}
-                                        className={`notif-item ${
-                                            !item.is_read ? "is-unread" : ""
-                                        }`}
+                                        className={`notif-item ${!item.is_read ? "is-unread" : ""
+                                            }`}
                                         role="button"
                                         tabIndex={0}
                                         onClick={() => handleItemClick(item)}

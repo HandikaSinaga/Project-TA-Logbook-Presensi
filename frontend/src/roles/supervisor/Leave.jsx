@@ -26,6 +26,7 @@ import AppModal from "../../components/common/AppModal";
 import AdvancedFilters from "../../components/common/AdvancedFilters";
 import FilterBar from "../../components/common/FilterBar";
 import HistoryPagination from "../../components/common/HistoryPagination";
+import EmptyStateIllustration from "../../components/common/EmptyStateIllustration";
 
 const SupervisorLeave = () => {
     const [loading, setLoading] = useState(true);
@@ -71,8 +72,8 @@ const SupervisorLeave = () => {
                 ...(dl.hasDateFilter
                     ? { date_from: dl.dateFrom, date_to: dl.dateTo }
                     : dl.status
-                      ? { date_from: "", date_to: "" }
-                      : {}),
+                        ? { date_from: "", date_to: "" }
+                        : {}),
                 ...(dl.status ? { status: dl.status } : {}),
             }));
             setPage(1);
@@ -750,23 +751,27 @@ const SupervisorLeave = () => {
                             </p>
                         </div>
                     ) : leaves.length === 0 ? (
-                        <div className="text-center py-5 px-3">
-                            <i className="bi bi-inbox display-1 text-muted opacity-50"></i>
-                            <p className="text-muted mt-3 mb-2">
-                                {activeFilterChips.length > 0
-                                    ? "Tidak ada pengajuan izin yang sesuai dengan filter."
-                                    : "Belum ada data pengajuan izin."}
-                            </p>
-                            {activeFilterChips.length > 0 && (
-                                <Button
-                                    variant="outline-primary"
-                                    size="sm"
-                                    onClick={handleResetFilters}
-                                >
-                                    Reset Filter
-                                </Button>
-                            )}
-                        </div>
+                        <EmptyStateIllustration
+                            variant={filters.status === "pending" ? "done" : "search"}
+                            title={
+                                filters.status === "pending"
+                                    ? "Semua pengajuan izin tim sudah ditinjau."
+                                    : activeFilterChips.length > 0
+                                      ? "Tidak ada pengajuan izin yang sesuai dengan filter."
+                                      : "Belum ada data pengajuan izin."
+                            }
+                            action={
+                                activeFilterChips.length > 0 ? (
+                                    <Button
+                                        variant="outline-primary"
+                                        size="sm"
+                                        onClick={handleResetFilters}
+                                    >
+                                        Reset Filter
+                                    </Button>
+                                ) : null
+                            }
+                        />
                     ) : (
                         <>
                             {/* Desktop Table */}

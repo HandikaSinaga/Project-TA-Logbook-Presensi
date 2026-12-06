@@ -22,6 +22,7 @@ import AppModal from "../../components/common/AppModal";
 import ConfirmModal from "../../components/common/ConfirmModal";
 import FilterBar from "../../components/common/FilterBar";
 import HistoryPagination from "../../components/common/HistoryPagination";
+import EmptyStateIllustration from "../../components/common/EmptyStateIllustration";
 
 const Leave = () => {
     const [searchParams, setSearchParams] = useSearchParams();
@@ -264,12 +265,12 @@ const Leave = () => {
             const usedDays = apiStats
                 ? apiStats.used
                 : data
-                      .filter((l) => l.status === "approved")
-                      .reduce(
-                          (sum, leave) =>
-                              sum + calculateDays(leave.start_date, leave.end_date),
-                          0,
-                      );
+                    .filter((l) => l.status === "approved")
+                    .reduce(
+                        (sum, leave) =>
+                            sum + calculateDays(leave.start_date, leave.end_date),
+                        0,
+                    );
             const totalRecords = apiStats
                 ? apiStats.total
                 : response.data.pagination?.total_records || data.length;
@@ -288,8 +289,8 @@ const Leave = () => {
                     typeof leaveQuota?.remaining === "number"
                         ? leaveQuota.remaining
                         : leaveQuota
-                          ? Math.max(0, leaveQuota.quota - usedDays)
-                          : prevStats.remaining,
+                            ? Math.max(0, leaveQuota.quota - usedDays)
+                            : prevStats.remaining,
             }));
         } catch (error) {
             if (reqId !== fetchReqIdRef.current) return;
@@ -930,32 +931,34 @@ const Leave = () => {
                             </div>
                         </div>
                     ) : filteredLeaves.length === 0 ? (
-                        <div className="text-center py-5 px-3 text-muted">
-                            <i className="bi bi-inbox fs-1 d-block mb-2 opacity-50" aria-hidden="true"></i>
-                            <p className="mb-0">
-                                {searchQuery ||
-                                (filterStatus && filterStatus !== "all") ||
-                                (filterType && filterType !== "all") ||
-                                filterDateFrom ||
-                                filterDateTo
+                        <EmptyStateIllustration
+                            variant="search"
+                            title={
+                                searchQuery ||
+                                    (filterStatus && filterStatus !== "all") ||
+                                    (filterType && filterType !== "all") ||
+                                    filterDateFrom ||
+                                    filterDateTo
                                     ? "Tidak ada data yang sesuai dengan filter."
-                                    : "Belum ada pengajuan izin."}
-                            </p>
-                            {!searchQuery &&
-                                (!filterStatus || filterStatus === "all") &&
-                                (!filterType || filterType === "all") &&
-                                !filterDateFrom &&
-                                !filterDateTo && (
+                                    : "Belum ada pengajuan izin."
+                            }
+                            action={
+                                !searchQuery &&
+                                    (!filterStatus || filterStatus === "all") &&
+                                    (!filterType || filterType === "all") &&
+                                    !filterDateFrom &&
+                                    !filterDateTo ? (
                                     <button
                                         type="button"
-                                        className="btn btn-primary btn-sm mt-3"
+                                        className="btn btn-primary btn-sm"
                                         onClick={() => setShowModal(true)}
                                     >
                                         <i className="bi bi-plus-circle me-2" aria-hidden="true"></i>
                                         Ajukan Izin Sekarang
                                     </button>
-                                )}
-                        </div>
+                                ) : null
+                            }
+                        />
                     ) : (
                         <>
                             {/* Desktop Table */}
@@ -1161,8 +1164,8 @@ const Leave = () => {
                                                     {leave.status === "pending"
                                                         ? "Menunggu"
                                                         : leave.status === "approved"
-                                                          ? "Disetujui"
-                                                          : "Ditolak"}
+                                                            ? "Disetujui"
+                                                            : "Ditolak"}
                                                 </span>
                                             </div>
                                             <div className="text-muted small text-clamp-2 mb-2">
@@ -1269,12 +1272,12 @@ const Leave = () => {
                             disabled={
                                 Boolean(
                                     leaveQuota &&
-                                        formData.start_date &&
-                                        formData.end_date &&
-                                        calculateDays(
-                                            formData.start_date,
-                                            formData.end_date,
-                                        ) > stats.remaining,
+                                    formData.start_date &&
+                                    formData.end_date &&
+                                    calculateDays(
+                                        formData.start_date,
+                                        formData.end_date,
+                                    ) > stats.remaining,
                                 )
                             }
                         >
@@ -1377,7 +1380,7 @@ const Leave = () => {
                                 String(formData.start_date).startsWith(leaveQuota.month) &&
                                 String(formData.end_date).startsWith(leaveQuota.month) &&
                                 calculateDays(formData.start_date, formData.end_date) >
-                                    stats.remaining && (
+                                stats.remaining && (
                                     <span className="text-danger fw-semibold">
                                         <i
                                             className="bi bi-exclamation-triangle-fill me-1"
@@ -1429,8 +1432,8 @@ const Leave = () => {
                                         ? "text-danger fw-bold"
                                         : formData.reason.length >=
                                             systemSettings.leave_min_reason_chars
-                                          ? "text-success fw-semibold"
-                                          : "text-muted"
+                                            ? "text-success fw-semibold"
+                                            : "text-muted"
                                 }
                             >
                                 {formData.reason.length}/500
@@ -1438,16 +1441,15 @@ const Leave = () => {
                         </div>
                         <textarea
                             id="leave-reason"
-                            className={`form-control ${
-                                formData.reason.length > 0 &&
+                            className={`form-control ${formData.reason.length > 0 &&
                                 formData.reason.length <
+                                systemSettings.leave_min_reason_chars
+                                ? "is-invalid"
+                                : formData.reason.length >=
                                     systemSettings.leave_min_reason_chars
-                                    ? "is-invalid"
-                                    : formData.reason.length >=
-                                        systemSettings.leave_min_reason_chars
-                                      ? "is-valid"
-                                      : ""
-                            }`}
+                                    ? "is-valid"
+                                    : ""
+                                }`}
                             rows="4"
                             value={formData.reason}
                             onChange={(e) =>
@@ -1463,7 +1465,7 @@ const Leave = () => {
                         ></textarea>
                         <div className="form-text">
                             {formData.reason.length <
-                            systemSettings.leave_min_reason_chars ? (
+                                systemSettings.leave_min_reason_chars ? (
                                 <span className="text-danger">
                                     Minimal {systemSettings.leave_min_reason_chars} karakter.
                                 </span>

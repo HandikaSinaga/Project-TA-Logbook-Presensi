@@ -44,6 +44,8 @@ const ConfirmModal = ({
     size = "sm",
     zIndex = 1065,
     icon = "",
+    illustration = null,
+    illustrationAlt = "",
     children = null,
 }) => {
     const cfg = VARIANT_CONFIG[variant] || VARIANT_CONFIG.danger;
@@ -101,6 +103,20 @@ const ConfirmModal = ({
                 </>
             }
         >
+            {illustration && (
+                <div className="text-center mb-3">
+                    <span className="app-illustration-frame">
+                        <img
+                            src={illustration}
+                            alt={illustrationAlt}
+                            aria-hidden={!illustrationAlt}
+                            loading="lazy"
+                            className="app-illustration-img"
+                            style={{ width: "108px" }}
+                        />
+                    </span>
+                </div>
+            )}
             {message && (
                 <p className="mb-0 text-secondary" style={{ fontSize: "0.92rem", lineHeight: 1.55 }}>
                     {message}

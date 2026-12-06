@@ -24,6 +24,7 @@ import AppModal from "../../components/common/AppModal";
 import ConfirmModal from "../../components/common/ConfirmModal";
 import FilterBar from "../../components/common/FilterBar";
 import HistoryPagination from "../../components/common/HistoryPagination";
+import EmptyStateIllustration from "../../components/common/EmptyStateIllustration";
 
 const parseLocalDate = (dateStr) => {
     if (!dateStr) return null;
@@ -1188,26 +1189,25 @@ const Logbook = () => {
                             </div>
                         </div>
                     ) : logbooks.length === 0 ? (
-                        <div className="text-center py-5 px-3">
-                            <i
-                                className="bi bi-inbox fs-1 text-muted d-block mb-2"
-                                aria-hidden="true"
-                            />
-                            <p className="text-muted mb-2">
-                                {hasActiveFilter
+                        <EmptyStateIllustration
+                            variant={hasActiveFilter ? "search" : "work"}
+                            title={
+                                hasActiveFilter
                                     ? "Tidak ada logbook yang sesuai dengan filter."
-                                    : "Belum ada logbook. Mulai catat aktivitas Anda hari ini!"}
-                            </p>
-                            {hasActiveFilter && (
-                                <button
-                                    type="button"
-                                    className="btn btn-sm btn-outline-primary"
-                                    onClick={handleResetFilters}
-                                >
-                                    Reset Filter
-                                </button>
-                            )}
-                        </div>
+                                    : "Belum ada logbook. Mulai catat aktivitas Anda hari ini!"
+                            }
+                            action={
+                                hasActiveFilter ? (
+                                    <button
+                                        type="button"
+                                        className="btn btn-sm btn-outline-primary"
+                                        onClick={handleResetFilters}
+                                    >
+                                        Reset Filter
+                                    </button>
+                                ) : null
+                            }
+                        />
                     ) : (
                         <>
                             {/* Desktop Table */}
