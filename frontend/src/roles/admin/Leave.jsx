@@ -976,7 +976,13 @@ const AdminLeave = () => {
                                                         </div>
                                                     </td>
                                                     <td className="text-nowrap">
-                                                        <span className="badge bg-primary bg-opacity-10 text-primary">
+                                                        <span
+                                                            className="badge bg-primary bg-opacity-10 text-primary"
+                                                            title={
+                                                                leave.user?.division
+                                                                    ?.name || undefined
+                                                            }
+                                                        >
                                                             {leave.user?.division
                                                                 ?.name || "-"}
                                                         </span>

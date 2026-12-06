@@ -3594,14 +3594,31 @@ table tbody td,
     word-wrap: break-word;
 }
 
-/* Badges and buttons wrap gracefully instead of clipping on narrow viewports or 200% zoom */
+/* Badges stay crisp single-line pills across tables & cards (never crush into vertical columns) */
 .badge {
-    white-space: normal !important;
-    text-align: left;
+    white-space: nowrap;
     line-height: 1.3;
     max-width: 100%;
-    overflow-wrap: anywhere;
+    overflow: hidden;
+    text-overflow: ellipsis;
     vertical-align: middle;
+}
+
+/* Inside data tables, cap ultra-long division/category pills cleanly with ellipsis */
+table td .badge,
+.table td .badge {
+    max-width: 220px;
+}
+
+/* Explicit opt-in for multi-line badges: use soft rounded-rect instead of deformed 999px pill */
+.badge.text-wrap {
+    white-space: normal !important;
+    overflow: visible;
+    text-overflow: clip;
+    overflow-wrap: break-word;
+    word-break: normal;
+    text-align: left;
+    border-radius: 10px;
 }
 
 .btn {
