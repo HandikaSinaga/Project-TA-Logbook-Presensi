@@ -3,6 +3,7 @@ import { createReadStream, createWriteStream } from "fs";
 import path from "path";
 import crypto from "crypto";
 import zlib from "zlib";
+import { StringDecoder } from "string_decoder";
 import { pipeline } from "stream/promises";
 import { fileURLToPath } from "url";
 import mysql from "mysql2/promise";
@@ -15,14 +16,30 @@ const { AppSetting } = models;
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 const BACKUP_DIR = path.resolve(__dirname, "../storage/backups");
+const UPLOAD_TMP_DIR = path.join(BACKUP_DIR, ".uploads");
 const META_FILE = path.join(BACKUP_DIR, "backups-meta.json");
 const AUDIT_FILE = path.join(BACKUP_DIR, "backup-audit.log.jsonl");
 
 const SAFE_FILENAME_RE = /^[a-zA-Z0-9][a-zA-Z0-9._-]{0,119}\.sql(\.gz)?$/;
 const VALID_TABLE_RE = /^[a-zA-Z0-9_]+$/;
 const BATCH_SIZE = 500;
-const MAX_SQL_BYTES = 80 * 1024 * 1024; // 80 MB uncompressed safety cap (anti zip-bomb)
+const MAX_SQL_BYTES = 500 * 1024 * 1024; // 500 MB uncompressed safety cap (streamed, anti zip-bomb)
 const MAX_AUDIT_ENTRIES = 500;
+const MAX_AUDIT_DISK_ENTRIES = 5000;
+const AUDIT_ROTATE_BYTES = 2 * 1024 * 1024; // Trim audit log when exceeding 2 MB
+const EXACT_COUNT_ROW_THRESHOLD = 50000; // Use information_schema approx_rows above 50k rows
+
+const toJakartaYMD = (iso) => {
+    if (!iso) return "";
+    const d = new Date(iso);
+    if (Number.isNaN(d.getTime())) return "";
+    return new Intl.DateTimeFormat("en-CA", {
+        timeZone: "Asia/Jakarta",
+        year: "numeric",
+        month: "2-digit",
+        day: "2-digit",
+    }).format(d);
+};
 
 let backupCronJob = null;
 let operationLock = null; // Exclusive lock name when backup/restore is running
@@ -56,6 +73,11 @@ const getDbConfig = () => ({
 
 const ensureBackupDir = async () => {
     await fs.mkdir(BACKUP_DIR, { recursive: true, mode: 0o700 });
+};
+
+const ensureUploadTmpDir = async () => {
+    await fs.mkdir(UPLOAD_TMP_DIR, { recursive: true, mode: 0o700 });
+    return UPLOAD_TMP_DIR;
 };
 
 const getBackupExtension = (filename) => {
@@ -170,21 +192,36 @@ const appendAuditLog = async ({
             encoding: "utf8",
             mode: 0o600,
         });
+
+        // Opportunistic log rotation so audit file never grows unbounded on disk
+        const st = await fs.stat(AUDIT_FILE).catch(() => null);
+        if (st && st.size > AUDIT_ROTATE_BYTES) {
+            const raw = await fs.readFile(AUDIT_FILE, "utf8");
+            const lines = raw.trim().split("\n").filter(Boolean);
+            if (lines.length > MAX_AUDIT_DISK_ENTRIES) {
+                const trimmed = `${lines.slice(-MAX_AUDIT_DISK_ENTRIES).join("\n")}\n`;
+                const tmpAudit = `${AUDIT_FILE}.tmp`;
+                await fs.writeFile(tmpAudit, trimmed, {
+                    encoding: "utf8",
+                    mode: 0o600,
+                });
+                await fs.rename(tmpAudit, AUDIT_FILE);
+            }
+        }
     } catch (err) {
         console.error("[DatabaseBackup.audit] Failed writing audit:", err.message);
     }
 };
 
-const getAuditLogs = async (limit = 100) => {
+const readAllAuditEntries = async () => {
     await ensureBackupDir();
     try {
         const raw = await fs.readFile(AUDIT_FILE, "utf8");
         const lines = raw.trim().split("\n").filter(Boolean);
-        const sliced = lines.slice(-Math.min(limit, MAX_AUDIT_ENTRIES)).reverse();
         const parsed = [];
-        for (const line of sliced) {
+        for (let i = lines.length - 1; i >= 0; i--) {
             try {
-                parsed.push(JSON.parse(line));
+                parsed.push(JSON.parse(lines[i]));
             } catch {
                 // Skip malformed line
             }
@@ -193,6 +230,89 @@ const getAuditLogs = async (limit = 100) => {
     } catch {
         return [];
     }
+};
+
+const getAuditLogs = async (limit = 100) => {
+    const all = await readAllAuditEntries();
+    return all.slice(0, Math.min(limit, MAX_AUDIT_ENTRIES));
+};
+
+const getAuditSummary = async () => {
+    const all = await readAllAuditEntries();
+    let blockedCount = 0;
+    let failedCount = 0;
+    for (const item of all) {
+        if (item.status === "blocked") blockedCount++;
+        else if (item.status === "failed") failedCount++;
+    }
+    return {
+        total: all.length,
+        blockedCount,
+        failedCount,
+    };
+};
+
+const queryAuditLogs = async ({
+    page = 1,
+    limit = 20,
+    search = "",
+    status = "",
+    action = "",
+    start_date = "",
+    end_date = "",
+} = {}) => {
+    const all = await readAllAuditEntries();
+    const q = String(search || "").trim().toLowerCase();
+    const statusFilter = String(status || "").trim().toLowerCase();
+    const actionFilter = String(action || "").trim().toUpperCase();
+    const startDate = String(start_date || "").trim().slice(0, 10);
+    const endDate = String(end_date || "").trim().slice(0, 10);
+
+    const filtered = all.filter((log) => {
+        if (statusFilter && statusFilter !== "all" && log.status !== statusFilter) {
+            return false;
+        }
+        if (actionFilter && actionFilter !== "ALL" && log.action !== actionFilter) {
+            return false;
+        }
+        if (startDate || endDate) {
+            const ymd = toJakartaYMD(log.timestamp);
+            if (!ymd) return false;
+            if (startDate && ymd < startDate) return false;
+            if (endDate && ymd > endDate) return false;
+        }
+        if (q) {
+            const hay = [
+                log.action,
+                log.target,
+                log.detail,
+                log.actor?.name,
+                log.actor?.email,
+                log.ip,
+            ]
+                .filter(Boolean)
+                .join(" ")
+                .toLowerCase();
+            if (!hay.includes(q)) return false;
+        }
+        return true;
+    });
+
+    const safeLimit = Math.min(100, Math.max(1, parseInt(limit, 10) || 20));
+    const totalRecords = filtered.length;
+    const totalPages = Math.max(1, Math.ceil(totalRecords / safeLimit));
+    const safePage = Math.min(Math.max(1, parseInt(page, 10) || 1), totalPages);
+    const offset = (safePage - 1) * safeLimit;
+
+    return {
+        items: filtered.slice(offset, offset + safeLimit),
+        pagination: {
+            page: safePage,
+            limit: safeLimit,
+            total_records: totalRecords,
+            total_pages: totalPages,
+        },
+    };
 };
 
 const computeFileSha256 = async (filePath) => {
@@ -400,6 +520,44 @@ const ALLOWED_STATEMENT_PREFIXES = [
 ];
 
 /**
+ * Validate a single SQL statement against denylist + allowlist (shared by batch & streaming paths).
+ */
+const validateSingleSqlStatement = (rawStmt, stmtIndex) => {
+    const codeOnly = stripSqlStringLiterals(rawStmt);
+
+    for (const rule of FORBIDDEN_SQL_PATTERNS) {
+        if (rule.re.test(codeOnly)) {
+            return {
+                ok: false,
+                reason: `Diblokir oleh Kebijakan Keamanan SQL (pernyataan #${stmtIndex + 1}): ${rule.reason}`,
+                tableName: null,
+            };
+        }
+    }
+
+    const isAllowed = ALLOWED_STATEMENT_PREFIXES.some((re) =>
+        re.test(codeOnly),
+    );
+    if (!isAllowed) {
+        const preview = codeOnly.replace(/\s+/g, " ").slice(0, 48);
+        return {
+            ok: false,
+            reason: `Perintah SQL tidak diizinkan pada pernyataan #${stmtIndex + 1} ("${preview}...")`,
+            tableName: null,
+        };
+    }
+
+    const tblMatch = rawStmt.match(
+        /^(?:CREATE\s+TABLE\s+(?:IF\s+NOT\s+EXISTS\s+)?|INSERT\s+(?:IGNORE\s+)?INTO\s+|REPLACE\s+INTO\s+|DROP\s+TABLE\s+IF\s+EXISTS\s+)`?([a-zA-Z0-9_]+)`?/i,
+    );
+    return {
+        ok: true,
+        reason: null,
+        tableName: tblMatch?.[1] || null,
+    };
+};
+
+/**
  * SQL Firewall: Strictly validates every statement in a backup/restore SQL file
  * against both denylist (RCE/priv-esc) and allowlist (safe table/data statements).
  */
@@ -419,35 +577,12 @@ export const validateSqlStatementsSecurity = (statements) => {
         const rawStmt = statements[i].trim();
         if (!rawStmt) continue;
 
-        const codeOnly = stripSqlStringLiterals(rawStmt);
-
-        for (const rule of FORBIDDEN_SQL_PATTERNS) {
-            if (rule.re.test(codeOnly)) {
-                return {
-                    ok: false,
-                    reason: `Diblokir oleh Kebijakan Keamanan SQL (pernyataan #${i + 1}): ${rule.reason}`,
-                    tables: [],
-                };
-            }
+        const check = validateSingleSqlStatement(rawStmt, i);
+        if (!check.ok) {
+            return { ok: false, reason: check.reason, tables: [] };
         }
-
-        const isAllowed = ALLOWED_STATEMENT_PREFIXES.some((re) =>
-            re.test(codeOnly),
-        );
-        if (!isAllowed) {
-            const preview = codeOnly.replace(/\s+/g, " ").slice(0, 48);
-            return {
-                ok: false,
-                reason: `Perintah SQL tidak diizinkan pada pernyataan #${i + 1} ("${preview}...")`,
-                tables: [],
-            };
-        }
-
-        const tblMatch = rawStmt.match(
-            /^(?:CREATE\s+TABLE\s+(?:IF\s+NOT\s+EXISTS\s+)?|INSERT\s+(?:IGNORE\s+)?INTO\s+|REPLACE\s+INTO\s+|DROP\s+TABLE\s+IF\s+EXISTS\s+)`?([a-zA-Z0-9_]+)`?/i,
-        );
-        if (tblMatch?.[1]) {
-            tablesSet.add(tblMatch[1]);
+        if (check.tableName) {
+            tablesSet.add(check.tableName);
             hasDataOrSchema = true;
         }
     }
@@ -502,7 +637,25 @@ export const computeCanonicalSqlHash = (statements) => {
 };
 
 /**
- * Stream a table's canonical SQL statements (used identically by createBackup AND live diff check)
+ * Detect single-column numeric/indexed PRIMARY KEY for O(N) keyset export pagination.
+ */
+const getSinglePrimaryKeyColumn = async (conn, tableName) => {
+    try {
+        const [keys] = await conn.query(
+            `SHOW KEYS FROM \`${tableName}\` WHERE Key_name = 'PRIMARY'`,
+        );
+        if (keys.length !== 1) return null;
+        const colName = keys[0]?.Column_name;
+        if (!colName || !VALID_TABLE_RE.test(colName)) return null;
+        return colName;
+    } catch {
+        return null;
+    }
+};
+
+/**
+ * Stream a table's canonical SQL statements (used identically by createBackup AND live diff check).
+ * Uses O(N) keyset pagination on single-column PK tables, falling back to OFFSET for composite/no-PK tables.
  */
 const emitTableStatements = async (conn, tableName, onStatement) => {
     const [createRows] = await conn.query(`SHOW CREATE TABLE \`${tableName}\``);
@@ -512,13 +665,32 @@ const emitTableStatements = async (conn, tableName, onStatement) => {
     await onStatement(`DROP TABLE IF EXISTS \`${tableName}\``);
     await onStatement(createSql);
 
+    const pkCol = await getSinglePrimaryKeyColumn(conn, tableName);
+    let lastPk = null;
     let offset = 0;
     let rowsCount = 0;
+
     while (true) {
-        const [rows] = await conn.query(
-            `SELECT * FROM \`${tableName}\` LIMIT ? OFFSET ?`,
-            [BATCH_SIZE, offset],
-        );
+        let rows;
+        if (pkCol) {
+            if (lastPk === null) {
+                [rows] = await conn.query(
+                    `SELECT * FROM \`${tableName}\` ORDER BY \`${pkCol}\` ASC LIMIT ?`,
+                    [BATCH_SIZE],
+                );
+            } else {
+                [rows] = await conn.query(
+                    `SELECT * FROM \`${tableName}\` WHERE \`${pkCol}\` > ? ORDER BY \`${pkCol}\` ASC LIMIT ?`,
+                    [lastPk, BATCH_SIZE],
+                );
+            }
+        } else {
+            [rows] = await conn.query(
+                `SELECT * FROM \`${tableName}\` LIMIT ? OFFSET ?`,
+                [BATCH_SIZE, offset],
+            );
+        }
+
         if (!rows.length) break;
 
         const cols = Object.keys(rows[0]);
@@ -533,7 +705,11 @@ const emitTableStatements = async (conn, tableName, onStatement) => {
             `INSERT INTO \`${tableName}\` (${colList}) VALUES\n${valuesSql}`,
         );
         rowsCount += rows.length;
-        offset += rows.length;
+        if (pkCol) {
+            lastPk = rows[rows.length - 1][pkCol];
+        } else {
+            offset += rows.length;
+        }
         if (rows.length < BATCH_SIZE) break;
     }
     return rowsCount;
@@ -743,15 +919,21 @@ const getDatabaseStats = async () => {
 
     const enrichedTables = await Promise.all(
         tables.map(async (t) => {
-            let exactRows = Number(t.approx_rows || 0);
+            const approxRows = Number(t.approx_rows || 0);
+            let exactRows = approxRows;
+            let isApproxRows = false;
             if (t.table_type === "BASE TABLE" && VALID_TABLE_RE.test(t.name)) {
-                try {
-                    const [[cnt]] = await db.query(
-                        `SELECT COUNT(*) AS c FROM \`${t.name}\``,
-                    );
-                    exactRows = Number(cnt?.c || 0);
-                } catch {
-                    // fallback to approx_rows
+                if (approxRows <= EXACT_COUNT_ROW_THRESHOLD) {
+                    try {
+                        const [[cnt]] = await db.query(
+                            `SELECT COUNT(*) AS c FROM \`${t.name}\``,
+                        );
+                        exactRows = Number(cnt?.c || 0);
+                    } catch {
+                        isApproxRows = true;
+                    }
+                } else {
+                    isApproxRows = true;
                 }
             }
             return {
@@ -759,6 +941,7 @@ const getDatabaseStats = async () => {
                 tableType: t.table_type,
                 engine: t.engine || "-",
                 rows: exactRows,
+                isApproxRows,
                 dataBytes: Number(t.data_bytes || 0),
                 indexBytes: Number(t.index_bytes || 0),
                 totalBytes: Number(t.total_bytes || 0),
@@ -819,6 +1002,68 @@ const listBackups = async () => {
 
     entries.sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt));
     return entries;
+};
+
+const queryBackups = async ({
+    page = 1,
+    limit = 10,
+    search = "",
+    type = "all",
+    format = "all",
+    start_date = "",
+    end_date = "",
+} = {}) => {
+    const all = await listBackups();
+    const q = String(search || "").trim().toLowerCase();
+    const typeFilter = String(type || "all").trim().toLowerCase();
+    const formatFilter = String(format || "all").trim().toLowerCase();
+    const startDate = String(start_date || "").trim().slice(0, 10);
+    const endDate = String(end_date || "").trim().slice(0, 10);
+
+    const filtered = all.filter((b) => {
+        if (typeFilter && typeFilter !== "all" && b.type !== typeFilter) {
+            return false;
+        }
+        if (formatFilter && formatFilter !== "all" && b.format !== formatFilter) {
+            return false;
+        }
+        if (startDate || endDate) {
+            const ymd = toJakartaYMD(b.createdAt);
+            if (!ymd) return false;
+            if (startDate && ymd < startDate) return false;
+            if (endDate && ymd > endDate) return false;
+        }
+        if (q) {
+            const hay = [
+                b.filename,
+                b.note,
+                b.createdBy?.name,
+                b.createdBy?.email,
+                b.checksumSha256,
+            ]
+                .filter(Boolean)
+                .join(" ")
+                .toLowerCase();
+            if (!hay.includes(q)) return false;
+        }
+        return true;
+    });
+
+    const safeLimit = Math.min(100, Math.max(1, parseInt(limit, 10) || 10));
+    const totalRecords = filtered.length;
+    const totalPages = Math.max(1, Math.ceil(totalRecords / safeLimit));
+    const safePage = Math.min(Math.max(1, parseInt(page, 10) || 1), totalPages);
+    const offset = (safePage - 1) * safeLimit;
+
+    return {
+        items: filtered.slice(offset, offset + safeLimit),
+        pagination: {
+            page: safePage,
+            limit: safeLimit,
+            total_records: totalRecords,
+            total_pages: totalPages,
+        },
+    };
 };
 
 const pruneScheduledBackups = async (retentionCount) => {
@@ -900,27 +1145,6 @@ const _createBackupInternal = async ({
             }
             if (targetTables.length < baseTables.length) {
                 effectiveScope = "custom";
-            }
-        }
-
-        // Prevent redundant duplicate backup when live DB content has zero changes
-        if (!allowDuplicateContent && type === "manual") {
-            const liveContentHash = await computeLiveDatabaseContentHash(
-                conn,
-                targetTables,
-            );
-            if (liveContentHash) {
-                const existingList = await listBackups();
-                const duplicate = existingList.find(
-                    (b) => b.contentSha256 && b.contentSha256 === liveContentHash,
-                );
-                if (duplicate) {
-                    const err = new Error(
-                        `Backup ditolak: Kondisi database saat ini sama persis dengan snapshot "${duplicate.filename}" (tidak ada perubahan data).`,
-                    );
-                    err.statusCode = 409;
-                    throw err;
-                }
             }
         }
 
@@ -1059,6 +1283,24 @@ const _createBackupInternal = async ({
                 outStream.once("error", reject);
             });
 
+            // Single-pass duplicate content check (avoids double full-DB scan)
+            const contentSha256Preview = contentHash.digest("hex");
+            if (!allowDuplicateContent && type === "manual" && contentSha256Preview) {
+                const existingList = await listBackups();
+                const duplicate = existingList.find(
+                    (b) =>
+                        b.contentSha256 &&
+                        b.contentSha256 === contentSha256Preview,
+                );
+                if (duplicate) {
+                    const err = new Error(
+                        `Backup ditolak: Kondisi database saat ini sama persis dengan snapshot "${duplicate.filename}" (tidak ada perubahan data).`,
+                    );
+                    err.statusCode = 409;
+                    throw err;
+                }
+            }
+
             if (compress) {
                 await pipeline(
                     createReadStream(tempSqlPath),
@@ -1070,6 +1312,8 @@ const _createBackupInternal = async ({
                 await fs.rename(tempSqlPath, finalPath);
                 await fs.chmod(finalPath, 0o600).catch(() => {});
             }
+
+            var contentSha256Final = contentSha256Preview;
         } catch (err) {
             outStream.destroy();
             await fs.unlink(tempSqlPath).catch(() => {});
@@ -1079,7 +1323,7 @@ const _createBackupInternal = async ({
 
         const stat = await fs.stat(finalPath);
         const checksumSha256 = await computeFileSha256(finalPath);
-        const contentSha256 = contentHash.digest("hex");
+        const contentSha256 = contentSha256Final;
         const nowIso = new Date().toISOString();
 
         const record = {
@@ -1114,67 +1358,268 @@ const _createBackupInternal = async ({
 const createBackup = (options = {}) =>
     withExclusiveLock("Backup Database", () => _createBackupInternal(options));
 
-// ================= SAFE DECOMPRESSION (ANTI ZIP-BOMB) =================
+// ================= STREAMING SQL PARSER & ANTI ZIP-BOMB =================
 
-const gunzipSafe = (buffer) =>
-    new Promise((resolve, reject) => {
-        const gunzip = zlib.createGunzip();
-        const chunks = [];
-        let total = 0;
+const isFileGzipped = async (filePath, originalName = "") => {
+    const fh = await fs.open(filePath, "r");
+    try {
+        const header = Buffer.alloc(2);
+        const { bytesRead } = await fh.read(header, 0, 2, 0);
+        if (bytesRead >= 2 && header[0] === 0x1f && header[1] === 0x8b) {
+            return true;
+        }
+    } finally {
+        await fh.close();
+    }
+    return (
+        filePath.toLowerCase().endsWith(".gz") ||
+        String(originalName || "").toLowerCase().endsWith(".gz")
+    );
+};
 
-        gunzip.on("data", (chunk) => {
-            total += chunk.length;
-            if (total > MAX_SQL_BYTES) {
-                gunzip.destroy();
+/**
+ * Stream a .sql or .sql.gz file from disk and invoke async `onStatement(stmt, index)`
+ * one statement at a time without buffering the entire file in RAM.
+ * Enforces MAX_SQL_BYTES uncompressed safety cap (anti zip-bomb).
+ */
+const streamSqlStatements = async (filePath, onStatement, { originalName = "" } = {}) => {
+    const gzipped = await isFileGzipped(filePath, originalName);
+    const rs = createReadStream(filePath, { highWaterMark: 64 * 1024 });
+    const source = gzipped ? rs.pipe(zlib.createGunzip()) : rs;
+
+    let totalBytes = 0;
+    let current = "";
+    let inSingle = false;
+    let inDouble = false;
+    let inBacktick = false;
+    let inLineComment = false;
+    let inBlockComment = false;
+    let carry = "";
+    let stmtIndex = 0;
+
+    const processText = async (text, isFinal) => {
+        const buf = carry + text;
+        const limit = isFinal ? buf.length : Math.max(0, buf.length - 3);
+        let i = 0;
+
+        for (; i < limit; i++) {
+            const ch = buf[i];
+            const next = i + 1 < buf.length ? buf[i + 1] : "";
+
+            if (inLineComment) {
+                if (ch === "\n") {
+                    inLineComment = false;
+                    current += ch;
+                }
+                continue;
+            }
+
+            if (inBlockComment) {
+                if (ch === "*" && next === "/") {
+                    inBlockComment = false;
+                    i++;
+                }
+                continue;
+            }
+
+            if (!inSingle && !inDouble && !inBacktick) {
+                if (
+                    ch === "-" &&
+                    next === "-" &&
+                    (i + 2 >= buf.length || /\s/.test(buf[i + 2]))
+                ) {
+                    inLineComment = true;
+                    i++;
+                    continue;
+                }
+                if (ch === "#") {
+                    inLineComment = true;
+                    continue;
+                }
+                if (ch === "/" && next === "*") {
+                    if (buf[i + 2] !== "!") {
+                        inBlockComment = true;
+                        i++;
+                        continue;
+                    }
+                }
+            }
+
+            if (ch === "'" && !inDouble && !inBacktick) {
+                current += ch;
+                if (inSingle) {
+                    if (next === "'") {
+                        current += next;
+                        i++;
+                    } else {
+                        inSingle = false;
+                    }
+                } else {
+                    inSingle = true;
+                }
+                continue;
+            }
+
+            if (ch === '"' && !inSingle && !inBacktick) {
+                current += ch;
+                if (inDouble) {
+                    if (next === '"') {
+                        current += next;
+                        i++;
+                    } else {
+                        inDouble = false;
+                    }
+                } else {
+                    inDouble = true;
+                }
+                continue;
+            }
+
+            if (ch === "`" && !inSingle && !inDouble) {
+                inBacktick = !inBacktick;
+                current += ch;
+                continue;
+            }
+
+            if (ch === "\\" && (inSingle || inDouble)) {
+                current += ch;
+                if (i + 1 < buf.length) {
+                    current += next;
+                    i++;
+                }
+                continue;
+            }
+
+            if (ch === ";" && !inSingle && !inDouble && !inBacktick) {
+                const trimmed = current.trim();
+                current = "";
+                if (trimmed.length > 0) {
+                    await onStatement(trimmed, stmtIndex++);
+                }
+                continue;
+            }
+
+            current += ch;
+        }
+
+        carry = isFinal ? "" : buf.slice(i);
+    };
+
+    const decoder = new StringDecoder("utf8");
+    try {
+        for await (const chunk of source) {
+            totalBytes += chunk.length;
+            if (totalBytes > MAX_SQL_BYTES) {
                 const err = new Error(
-                    "Ukuran file SQL setelah dekompresi melebihi batas keamanan (80 MB)",
+                    `Ukuran file SQL setelah dekompresi melebihi batas keamanan (${Math.round(
+                        MAX_SQL_BYTES / (1024 * 1024),
+                    )} MB)`,
                 );
                 err.statusCode = 400;
-                reject(err);
-                return;
+                throw err;
             }
-            chunks.push(chunk);
-        });
-        gunzip.on("end", () => resolve(Buffer.concat(chunks)));
-        gunzip.on("error", (err) => {
+            await processText(decoder.write(chunk), false);
+        }
+        await processText(decoder.end(), true);
+        const tail = current.trim();
+        if (tail.length > 0) {
+            await onStatement(tail, stmtIndex++);
+        }
+    } catch (err) {
+        rs.destroy();
+        if (source !== rs) source.destroy();
+        if (err.code && String(err.code).startsWith("Z_")) {
             const wrapped = new Error(
                 `File GZIP korup atau tidak valid: ${err.message}`,
             );
             wrapped.statusCode = 400;
-            reject(wrapped);
-        });
-        gunzip.end(buffer);
-    });
-
-const readSqlFromBufferOrFile = async ({ filePath, buffer, originalName }) => {
-    let rawBuf = buffer;
-    let isGzip = false;
-
-    if (filePath) {
-        rawBuf = await fs.readFile(filePath);
-        isGzip = filePath.endsWith(".gz");
-    } else if (originalName) {
-        isGzip = originalName.toLowerCase().endsWith(".gz");
-    }
-
-    if (rawBuf.length >= 2 && rawBuf[0] === 0x1f && rawBuf[1] === 0x8b) {
-        isGzip = true;
-    }
-
-    if (isGzip) {
-        const unzipped = await gunzipSafe(rawBuf);
-        return unzipped.toString("utf8");
-    }
-
-    if (rawBuf.length > MAX_SQL_BYTES) {
-        const err = new Error("Ukuran file SQL melebihi batas keamanan (80 MB)");
-        err.statusCode = 400;
+            throw wrapped;
+        }
         throw err;
     }
-    return rawBuf.toString("utf8");
+
+    return stmtIndex;
 };
 
-// ================= VERIFY INTEGRITY (PERSISTED) =================
+/**
+ * Single streaming pass to validate SQL Firewall + compute canonical content SHA-256 + list tables.
+ */
+const inspectSqlFileStream = async (filePath, { originalName = "" } = {}) => {
+    const tablesSet = new Set();
+    const contentHash = crypto.createHash("sha256");
+    let hasDataOrSchema = false;
+    let includedInHash = 0;
+    let statementCount = 0;
+    let policyFailure = null;
+
+    await streamSqlStatements(
+        filePath,
+        async (stmt, idx) => {
+            statementCount++;
+            if (policyFailure) return;
+            const check = validateSingleSqlStatement(stmt, idx);
+            if (!check.ok) {
+                policyFailure = check.reason;
+                const stopErr = new Error(check.reason);
+                stopErr._isSqlPolicyStop = true;
+                throw stopErr;
+            }
+            if (check.tableName) {
+                tablesSet.add(check.tableName);
+                hasDataOrSchema = true;
+            }
+            const norm = normalizeStatementForFingerprint(stmt);
+            if (norm) {
+                contentHash.update(norm);
+                contentHash.update("\n");
+                includedInHash++;
+            }
+        },
+        { originalName },
+    ).catch((err) => {
+        if (!err._isSqlPolicyStop) throw err;
+    });
+
+    if (policyFailure) {
+        return {
+            ok: false,
+            reason: policyFailure,
+            tables: [],
+            statementCount,
+            contentSha256: null,
+        };
+    }
+
+    if (statementCount === 0) {
+        return {
+            ok: false,
+            reason: "File tidak berisi perintah SQL yang valid",
+            tables: [],
+            statementCount: 0,
+            contentSha256: null,
+        };
+    }
+
+    if (!hasDataOrSchema) {
+        return {
+            ok: false,
+            reason: "File SQL tidak berisi definisi tabel atau data untuk dipulihkan",
+            tables: [],
+            statementCount,
+            contentSha256: null,
+        };
+    }
+
+    return {
+        ok: true,
+        reason: null,
+        tables: Array.from(tablesSet).sort(),
+        statementCount,
+        contentSha256: includedInHash > 0 ? contentHash.digest("hex") : null,
+    };
+};
+
+// ================= VERIFY INTEGRITY (PERSISTED, STREAMING) =================
 
 const verifyBackup = async (filename) => {
     const filePath = await assertSafeBackupPath(filename, { mustExist: true });
@@ -1190,15 +1635,15 @@ const verifyBackup = async (filename) => {
     let contentSha256 = meta?.contentSha256 || null;
 
     try {
-        const sqlText = await readSqlFromBufferOrFile({ filePath });
-        const stmts = splitSqlStatements(sqlText);
-        statementCount = stmts.length;
-        const secCheck = validateSqlStatementsSecurity(stmts);
-        readableSql = secCheck.ok;
-        if (!secCheck.ok) {
-            errorReason = secCheck.reason;
+        const inspect = await inspectSqlFileStream(filePath, {
+            originalName: filename,
+        });
+        statementCount = inspect.statementCount;
+        readableSql = inspect.ok;
+        if (!inspect.ok) {
+            errorReason = inspect.reason;
         } else {
-            contentSha256 = computeCanonicalSqlHash(stmts);
+            contentSha256 = inspect.contentSha256;
         }
     } catch (err) {
         errorReason = err.message;
@@ -1237,15 +1682,15 @@ const verifyBackup = async (filename) => {
     };
 };
 
-// ================= RESTORE WITH IDENTICAL-DATA GUARD & SQL FIREWALL =================
+// ================= RESTORE WITH IDENTICAL-DATA GUARD & SQL FIREWALL (STREAMING) =================
 
-const executeRestoreFromSql = async (sqlText, actor, sourceLabel = "file") => {
-    const statements = splitSqlStatements(sqlText);
-
-    // 1. Strict SQL Security Firewall (anti-RCE, anti-priv-esc, allowlist)
-    const secCheck = validateSqlStatementsSecurity(statements);
-    if (!secCheck.ok) {
-        const err = new Error(secCheck.reason);
+const executeRestoreFromFile = async (filePath, actor, sourceLabel = "file") => {
+    // 1. Streaming SQL Security Firewall + canonical hash + table discovery
+    const inspect = await inspectSqlFileStream(filePath, {
+        originalName: sourceLabel,
+    });
+    if (!inspect.ok) {
+        const err = new Error(inspect.reason);
         err.statusCode = 400;
         err.auditStatus = "blocked";
         err.auditAction = "BLOCKED_SQL_POLICY";
@@ -1253,13 +1698,13 @@ const executeRestoreFromSql = async (sqlText, actor, sourceLabel = "file") => {
     }
 
     // 2. Identical-Data Guard: Compare target SQL canonical hash vs live DB
-    const targetContentHash = computeCanonicalSqlHash(statements);
+    const targetContentHash = inspect.contentSha256;
     const config = getDbConfig();
     const checkConn = await mysql.createConnection(config);
     try {
         const liveContentHash = await computeLiveDatabaseContentHash(
             checkConn,
-            secCheck.tables,
+            inspect.tables,
         );
         if (
             targetContentHash &&
@@ -1291,16 +1736,20 @@ const executeRestoreFromSql = async (sqlText, actor, sourceLabel = "file") => {
         allowDuplicateContent: true,
     });
 
-    // 4. Execute validated SQL statements safely
+    // 4. Execute validated SQL statements via streaming (constant low RAM)
     const conn = await mysql.createConnection(config);
     let executed = 0;
 
     try {
         await conn.query("SET FOREIGN_KEY_CHECKS = 0");
-        for (const stmt of statements) {
-            await conn.query(stmt);
-            executed++;
-        }
+        await streamSqlStatements(
+            filePath,
+            async (stmt) => {
+                await conn.query(stmt);
+                executed++;
+            },
+            { originalName: sourceLabel },
+        );
         await conn.query("SET FOREIGN_KEY_CHECKS = 1");
     } catch (err) {
         await conn.query("SET FOREIGN_KEY_CHECKS = 1").catch(() => {});
@@ -1315,7 +1764,7 @@ const executeRestoreFromSql = async (sqlText, actor, sourceLabel = "file") => {
 
     return {
         executedStatements: executed,
-        tablesRestored: secCheck.tables,
+        tablesRestored: inspect.tables,
         sourceSlug,
         safetyBackup,
     };
@@ -1338,11 +1787,10 @@ const restoreFromServerBackup = (filename, actor) =>
         const filePath = await assertSafeBackupPath(filename, {
             mustExist: true,
         });
-        const sqlText = await readSqlFromBufferOrFile({ filePath });
-        return executeRestoreFromSql(sqlText, actor, filename);
+        return executeRestoreFromFile(filePath, actor, filename);
     });
 
-const restoreFromUploadedFile = (buffer, originalName, actor) =>
+const restoreFromUploadedFile = (fileOrBuffer, originalName, actor) =>
     withExclusiveLock("Restore Database (Upload)", async () => {
         const ext = getBackupExtension(originalName);
         if (!ext) {
@@ -1350,8 +1798,29 @@ const restoreFromUploadedFile = (buffer, originalName, actor) =>
             err.statusCode = 400;
             throw err;
         }
-        const sqlText = await readSqlFromBufferOrFile({ buffer, originalName });
-        return executeRestoreFromSql(sqlText, actor, originalName);
+        let tempPath = typeof fileOrBuffer === "string" ? fileOrBuffer : null;
+        let createdTemp = false;
+        if (!tempPath && Buffer.isBuffer(fileOrBuffer)) {
+            await ensureUploadTmpDir();
+            tempPath = path.join(
+                UPLOAD_TMP_DIR,
+                `buf_${Date.now()}_${crypto.randomBytes(4).toString("hex")}${ext}`,
+            );
+            await fs.writeFile(tempPath, fileOrBuffer, { mode: 0o600 });
+            createdTemp = true;
+        }
+        if (!tempPath) {
+            const err = new Error("File backup tidak valid");
+            err.statusCode = 400;
+            throw err;
+        }
+        try {
+            return await executeRestoreFromFile(tempPath, actor, originalName);
+        } finally {
+            if (createdTemp) {
+                await fs.unlink(tempPath).catch(() => {});
+            }
+        }
     });
 
 // ================= RENAME, UPLOAD TO VAULT & DELETE =================
@@ -1415,7 +1884,7 @@ const renameBackup = async (oldFilename, { newName, note } = {}) => {
 };
 
 const uploadBackupToVault = async (
-    buffer,
+    fileOrBuffer,
     originalName,
     { customName = "", note = "", createdBy = null } = {},
 ) => {
@@ -1427,86 +1896,120 @@ const uploadBackupToVault = async (
         throw err;
     }
 
-    // 1. Decompress & pass through SQL Security Firewall before writing anything to disk
-    const sqlText = await readSqlFromBufferOrFile({ buffer, originalName });
-    const statements = splitSqlStatements(sqlText);
-    const secCheck = validateSqlStatementsSecurity(statements);
-    if (!secCheck.ok) {
-        const err = new Error(secCheck.reason);
-        err.statusCode = 400;
-        err.auditStatus = "blocked";
-        err.auditAction = "BLOCKED_SQL_POLICY";
-        throw err;
-    }
-
-    // 2. Clean exact filename — NEVER append random timestamp silently!
-    const baseInput = customName || originalName;
-    const sanitizedBase = sanitizeBaseName(baseInput);
-    if (!sanitizedBase) {
-        const err = new Error(
-            "Nama file tidak valid. Gunakan huruf, angka, strip (-), atau garis bawah (_).",
+    let tempPath = typeof fileOrBuffer === "string" ? fileOrBuffer : null;
+    let createdTemp = false;
+    if (!tempPath && Buffer.isBuffer(fileOrBuffer)) {
+        await ensureUploadTmpDir();
+        tempPath = path.join(
+            UPLOAD_TMP_DIR,
+            `vault_${Date.now()}_${crypto.randomBytes(4).toString("hex")}${ext}`,
         );
+        await fs.writeFile(tempPath, fileOrBuffer, { mode: 0o600 });
+        createdTemp = true;
+    }
+    if (!tempPath) {
+        const err = new Error("File backup tidak valid");
         err.statusCode = 400;
         throw err;
     }
-    const filename = `${sanitizedBase}${ext}`;
-    const finalPath = await assertSafeBackupPath(filename);
 
-    // 3. Reject duplicate filename explicitly (no silent random rename!)
-    const existingByName = await fs.lstat(finalPath).catch(() => null);
-    if (existingByName) {
-        const err = new Error(
-            `Nama file "${filename}" sudah ada di daftar snapshot. Ubah nama file terlebih dahulu agar tidak menimpa.`,
-        );
-        err.statusCode = 409;
-        throw err;
-    }
+    try {
+        // 1. Streaming SQL Security Firewall + canonical hash before moving to vault
+        const inspect = await inspectSqlFileStream(tempPath, { originalName });
+        if (!inspect.ok) {
+            const err = new Error(inspect.reason);
+            err.statusCode = 400;
+            err.auditStatus = "blocked";
+            err.auditAction = "BLOCKED_SQL_POLICY";
+            throw err;
+        }
 
-    // 4. Reject duplicate identical database content already stored in vault
-    const contentSha256 = computeCanonicalSqlHash(statements);
-    if (contentSha256) {
-        const existingList = await listBackups();
-        const dupContent = existingList.find(
-            (b) => b.contentSha256 && b.contentSha256 === contentSha256,
-        );
-        if (dupContent) {
+        // 2. Clean exact filename — NEVER append random timestamp silently!
+        const baseInput = customName || originalName;
+        const sanitizedBase = sanitizeBaseName(baseInput);
+        if (!sanitizedBase) {
             const err = new Error(
-                `File ditolak: Isi database pada file ini sama persis dengan snapshot "${dupContent.filename}" yang sudah tersimpan.`,
+                "Nama file tidak valid. Gunakan huruf, angka, strip (-), atau garis bawah (_).",
+            );
+            err.statusCode = 400;
+            throw err;
+        }
+        const filename = `${sanitizedBase}${ext}`;
+        const finalPath = await assertSafeBackupPath(filename);
+
+        // 3. Reject duplicate filename explicitly (no silent random rename!)
+        const existingByName = await fs.lstat(finalPath).catch(() => null);
+        if (existingByName) {
+            const err = new Error(
+                `Nama file "${filename}" sudah ada di daftar snapshot. Ubah nama file terlebih dahulu agar tidak menimpa.`,
             );
             err.statusCode = 409;
             throw err;
         }
+
+        // 4. Reject duplicate identical database content already stored in vault
+        const contentSha256 = inspect.contentSha256;
+        if (contentSha256) {
+            const existingList = await listBackups();
+            const dupContent = existingList.find(
+                (b) => b.contentSha256 && b.contentSha256 === contentSha256,
+            );
+            if (dupContent) {
+                const err = new Error(
+                    `File ditolak: Isi database pada file ini sama persis dengan snapshot "${dupContent.filename}" yang sudah tersimpan.`,
+                );
+                err.statusCode = 409;
+                throw err;
+            }
+        }
+
+        // Move validated file into private vault (atomic rename, fallback copy+unlink across devices)
+        try {
+            await fs.rename(tempPath, finalPath);
+        } catch (moveErr) {
+            if (moveErr.code === "EXDEV") {
+                await fs.copyFile(tempPath, finalPath);
+                await fs.unlink(tempPath).catch(() => {});
+            } else {
+                throw moveErr;
+            }
+        }
+        createdTemp = false;
+        await fs.chmod(finalPath, 0o600).catch(() => {});
+
+        const stat = await fs.stat(finalPath);
+        const checksumSha256 = await computeFileSha256(finalPath);
+        const nowIso = new Date().toISOString();
+
+        const record = {
+            filename,
+            format: ext === ".sql.gz" ? "sql.gz" : "sql",
+            type: "uploaded",
+            scope: "full",
+            note: String(note || "").trim().slice(0, 200),
+            tables: inspect.tables,
+            tablesCount: inspect.tables.length,
+            rowsCount: null,
+            sizeBytes: stat.size,
+            checksumSha256,
+            contentSha256,
+            integrityStatus: "valid",
+            lastVerifiedAt: nowIso,
+            createdBy,
+            createdAt: nowIso,
+            durationMs: null,
+        };
+
+        const metaMap = await readMetaMap();
+        metaMap[filename] = record;
+        await writeMetaMap(metaMap);
+
+        return record;
+    } finally {
+        if (createdTemp) {
+            await fs.unlink(tempPath).catch(() => {});
+        }
     }
-
-    await fs.writeFile(finalPath, buffer, { mode: 0o600 });
-    const stat = await fs.stat(finalPath);
-    const checksumSha256 = await computeFileSha256(finalPath);
-    const nowIso = new Date().toISOString();
-
-    const record = {
-        filename,
-        format: ext === ".sql.gz" ? "sql.gz" : "sql",
-        type: "uploaded",
-        scope: "full",
-        note: String(note || "").trim().slice(0, 200),
-        tables: secCheck.tables,
-        tablesCount: secCheck.tables.length,
-        rowsCount: null,
-        sizeBytes: stat.size,
-        checksumSha256,
-        contentSha256,
-        integrityStatus: "valid",
-        lastVerifiedAt: nowIso,
-        createdBy,
-        createdAt: nowIso,
-        durationMs: null,
-    };
-
-    const metaMap = await readMetaMap();
-    metaMap[filename] = record;
-    await writeMetaMap(metaMap);
-
-    return record;
 };
 
 const runScheduledBackupNow = (actor = null) =>
@@ -1608,8 +2111,11 @@ const startScheduler = async () => {
 };
 
 export default {
+    UPLOAD_TMP_DIR,
+    ensureUploadTmpDir,
     getDatabaseStats,
     listBackups,
+    queryBackups,
     createBackup,
     renameBackup,
     uploadBackupToVault,
@@ -1628,4 +2134,6 @@ export default {
     stopScheduler,
     appendAuditLog,
     getAuditLogs,
+    getAuditSummary,
+    queryAuditLogs,
 };

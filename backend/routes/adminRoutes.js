@@ -1,4 +1,7 @@
 import express from "express";
+import fs from "fs";
+import path from "path";
+import crypto from "crypto";
 import multer from "multer";
 import authMiddleware from "../middlewares/auth.js";
 import roleCheck from "../middlewares/roleCheck.js";
@@ -16,6 +19,7 @@ import ProfileController from "../controllers/ProfileController.js";
 import HolidayController from "../controllers/HolidayController.js";
 import CalendarController from "../controllers/CalendarController.js";
 import BackupController from "../controllers/BackupController.js";
+import DatabaseBackupService from "../services/DatabaseBackupService.js";
 import { uploadAvatar } from "../config/uploadConfig.js";
 
 const router = express.Router();
@@ -25,9 +29,35 @@ const upload = multer({
     storage: multer.memoryStorage(),
     limits: { fileSize: 10 * 1024 * 1024 },
 });
+
+// Configure multer for SQL/GZIP backup uploads (disk temp storage, streamed, max 200 MB)
 const uploadSqlBackup = multer({
-    storage: multer.memoryStorage(),
-    limits: { fileSize: 50 * 1024 * 1024 }, // 50 MB max SQL/GZIP restore upload
+    storage: multer.diskStorage({
+        destination: (_req, _file, cb) => {
+            try {
+                fs.mkdirSync(DatabaseBackupService.UPLOAD_TMP_DIR, {
+                    recursive: true,
+                    mode: 0o700,
+                });
+                cb(null, DatabaseBackupService.UPLOAD_TMP_DIR);
+            } catch (err) {
+                cb(err);
+            }
+        },
+        filename: (_req, file, cb) => {
+            const lower = String(file.originalname || "").toLowerCase();
+            const ext = lower.endsWith(".sql.gz")
+                ? ".sql.gz"
+                : lower.endsWith(".sql")
+                  ? ".sql"
+                  : path.extname(lower).slice(0, 10) || ".tmp";
+            cb(
+                null,
+                `upload_${Date.now()}_${crypto.randomBytes(6).toString("hex")}${ext}`,
+            );
+        },
+    }),
+    limits: { fileSize: 200 * 1024 * 1024 }, // 200 MB max streamed SQL/GZIP upload
 });
 
 // Apply auth middleware and admin role check

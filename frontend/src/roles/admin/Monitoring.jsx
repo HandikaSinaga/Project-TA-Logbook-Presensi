@@ -1096,7 +1096,7 @@ const Monitoring = () => {
             />
 
             {/* Custom CSS */}
-            <style jsx>{`
+            <style>{`
                 .card-hover {
                     transition: all 0.3s ease;
                 }

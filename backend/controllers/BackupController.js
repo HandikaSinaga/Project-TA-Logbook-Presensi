@@ -1,4 +1,5 @@
 import { createReadStream } from "fs";
+import fsPromises from "fs/promises";
 import bcrypt from "bcryptjs";
 import models from "../models/index.js";
 import DatabaseBackupService from "../services/DatabaseBackupService.js";
@@ -152,11 +153,11 @@ class BackupController {
     async getOverview(req, res) {
         try {
             setNoStoreHeaders(res);
-            const [dbStats, backups, schedule, auditLogs] = await Promise.all([
+            const [dbStats, backups, schedule, auditSummary] = await Promise.all([
                 DatabaseBackupService.getDatabaseStats(),
                 DatabaseBackupService.listBackups(),
                 DatabaseBackupService.getScheduleSettings(),
-                DatabaseBackupService.getAuditLogs(50),
+                DatabaseBackupService.getAuditSummary(),
             ]);
 
             const totalStorageBytes = backups.reduce(
@@ -186,13 +187,13 @@ class BackupController {
                         lastBackup,
                     },
                     schedule,
-                    backups,
-                    auditLogs,
+                    auditSummary,
                     security: {
                         passwordReauthRequired: true,
                         sqlFirewallActive: true,
                         privateStorageIsolated: true,
                         autoPreRestoreSnapshot: true,
+                        maxUploadMb: 200,
                     },
                 },
             });
@@ -204,8 +205,30 @@ class BackupController {
     async listBackups(req, res) {
         try {
             setNoStoreHeaders(res);
-            const backups = await DatabaseBackupService.listBackups();
-            return res.json({ success: true, data: backups });
+            const {
+                page = 1,
+                limit = 10,
+                search = "",
+                type = "all",
+                format = "all",
+                start_date = "",
+                end_date = "",
+            } = req.query || {};
+
+            const result = await DatabaseBackupService.queryBackups({
+                page,
+                limit,
+                search,
+                type,
+                format,
+                start_date,
+                end_date,
+            });
+            return res.json({
+                success: true,
+                data: result.items,
+                pagination: result.pagination,
+            });
         } catch (error) {
             return sendError(res, error, "Gagal memuat daftar backup");
         }
@@ -214,9 +237,30 @@ class BackupController {
     async getAuditLogs(req, res) {
         try {
             setNoStoreHeaders(res);
-            const limit = Math.min(200, Math.max(10, parseInt(req.query?.limit, 10) || 100));
-            const logs = await DatabaseBackupService.getAuditLogs(limit);
-            return res.json({ success: true, data: logs });
+            const {
+                page = 1,
+                limit = 20,
+                search = "",
+                status = "",
+                action = "",
+                start_date = "",
+                end_date = "",
+            } = req.query || {};
+
+            const result = await DatabaseBackupService.queryAuditLogs({
+                page,
+                limit,
+                search,
+                status,
+                action,
+                start_date,
+                end_date,
+            });
+            return res.json({
+                success: true,
+                data: result.items,
+                pagination: result.pagination,
+            });
         } catch (error) {
             return sendError(res, error, "Gagal memuat log audit keamanan");
         }
@@ -307,10 +351,12 @@ class BackupController {
     }
 
     async uploadBackup(req, res) {
+        const tempFilePath = req.file?.path || null;
         try {
             setNoStoreHeaders(res);
             checkRateLimit(req.user?.id);
-            if (!req.file || !req.file.buffer) {
+            const fileSource = tempFilePath || req.file?.buffer;
+            if (!req.file || !fileSource) {
                 return res.status(400).json({
                     success: false,
                     message: "File backup (.sql atau .sql.gz) wajib dipilih",
@@ -318,7 +364,7 @@ class BackupController {
             }
             const { custom_name = "", note = "" } = req.body || {};
             const record = await DatabaseBackupService.uploadBackupToVault(
-                req.file.buffer,
+                fileSource,
                 req.file.originalname,
                 {
                     customName: custom_name,
@@ -353,6 +399,10 @@ class BackupController {
                 });
             }
             return sendError(res, error, "Gagal mengunggah file backup");
+        } finally {
+            if (tempFilePath) {
+                await fsPromises.unlink(tempFilePath).catch(() => {});
+            }
         }
     }
 
@@ -503,6 +553,7 @@ class BackupController {
     }
 
     async restoreUploadedBackup(req, res) {
+        const tempFilePath = req.file?.path || null;
         try {
             setNoStoreHeaders(res);
             checkRateLimit(req.user?.id);
@@ -516,7 +567,8 @@ class BackupController {
                         'Konfirmasi tidak valid. Ketik persis "RESTORE" (huruf besar semua, case-sensitive).',
                 });
             }
-            if (!req.file || !req.file.buffer) {
+            const fileSource = tempFilePath || req.file?.buffer;
+            if (!req.file || !fileSource) {
                 return res.status(400).json({
                     success: false,
                     message: "File backup (.sql atau .sql.gz) wajib dipilih",
@@ -532,7 +584,7 @@ class BackupController {
             );
 
             const result = await DatabaseBackupService.restoreFromUploadedFile(
-                req.file.buffer,
+                fileSource,
                 req.file.originalname,
                 getActor(req),
             );
@@ -567,6 +619,10 @@ class BackupController {
                 error,
                 "Gagal memulihkan database dari file unggahan",
             );
+        } finally {
+            if (tempFilePath) {
+                await fsPromises.unlink(tempFilePath).catch(() => {});
+            }
         }
     }
 
