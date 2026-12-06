@@ -100,9 +100,10 @@ CLIENT_URL=https://yourdomain.com
 ```
 
 > **Penting:**
-> - Variabel CORS yang dibaca oleh `backend/index.js` adalah `CLIENT_URL` (bukan `CORS_ORIGIN`).
+> - Variabel CORS yang dibaca oleh `backend/index.js` adalah `CLIENT_URL` (bukan `CORS_ORIGIN`, mendukung beberapa domain dipisah koma, tanpa trailing slash).
 > - Backend otomatis menetapkan `process.env.TZ = "Asia/Jakarta"` saat startup agar seluruh timestamp konsisten **WIB (UTC+7)** meskipun VPS/Docker berjalan di zona waktu UTC.
-> - Jika menggunakan Nginx reverse proxy untuk fitur upload/restore backup hingga **200 MB**, pastikan `client_max_body_size 210M;` disetel pada blok `server` / `location /api/`.
+> - **Logging Otomatis Development ↔ Production:** Saat `NODE_ENV=production`, backend otomatis membungkam `console.log`/`console.debug` (tetap menjaga `console.info`, `warn`, `error` untuk PM2; tambahkan `LOG_LEVEL=debug` di `.env` jika perlu investigasi sementara). Build frontend (`npm run build`) otomatis menghapus seluruh `console.*` & `debugger` serta mematikan `sourcemap`.
+> - Jika menggunakan Nginx reverse proxy untuk fitur upload/restore backup hingga **200 MB**, pastikan `client_max_body_size 210M;` disetel pada blok `server` / `location /api/`, root Nginx hanya menunjuk ke `frontend/dist`, dan blok dotfiles (`location ~ /\. { deny all; }`).
 
 ---
 

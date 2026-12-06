@@ -65,12 +65,12 @@ Di `backend/middlewares/rateLimiter.js`:
 
 ### 3. Proteksi Input, Output, & Header
 - **Security Headers**: `X-Content-Type-Options: nosniff`, `X-Frame-Options: SAMEORIGIN`, `Referrer-Policy: strict-origin-when-cross-origin`, `Permissions-Policy: camera=(self), geolocation=(self), microphone=()`, `Strict-Transport-Security` (production), serta `x-powered-by` dinonaktifkan.
-- **CORS**: Di production hanya mengizinkan `process.env.CLIENT_URL`; `localhost` hanya diizinkan di non-production.
+- **CORS**: Di production hanya mengizinkan `process.env.CLIENT_URL` (mendukung multi-domain dipisah koma & normalisasi trailing slash, menolak origin tak sah dengan HTTP `403`); `localhost` hanya diizinkan di non-production.
 - **CSRF**: Cookie `sameSite: "lax"` + validasi header `Origin` untuk request state-changing berbasis cookie tanpa Bearer token.
 - **Anti-XSS**: `sanitizeBody` global membersihkan `<script>`, `<iframe>`, `<object>`, `<embed>`, protokol `javascript:`/`vbscript:`, dan event handler `on*=` (mengecualikan field password), ditambah escape HTML di `confirmDialog.jsx` dan auto-escape React.
 - **Anti-SQLi**: Semua query menggunakan Sequelize ORM terparameterisasi.
 - **Anti-IDOR**: User hanya dapat mengakses data miliknya; Supervisor dibatasi pada divisinya (termasuk detail logbook dan detail izin).
-- **Anti-Error Leakage**: Di `NODE_ENV=production`, respons `5xx` otomatis menghapus field `error`, `detail`, dan `stack`.
+- **Anti-Error & Log Leakage**: Di `NODE_ENV=production`, respons `5xx` otomatis menghapus field `error`, `detail`, dan `stack`; token JWT kedaluwarsa/tidak valid dikembalikan bersih (`401`) tanpa stack trace; `vite build --mode production` menghapus semua `console.*` & `debugger` (`sourcemap: false`); dan backend membungkam `console.log`/`debug` kecuali `LOG_LEVEL=debug` disetel eksplisit.
 - **Upload Security**: Batas ukuran (5 MB foto/lampiran, 10 MB Excel, **200 MB** backup SQL via disk temp storage + streaming cap 500 MB uncompressed anti zip-bomb), ekstensi ditentukan dari MIME, validasi magic bytes (JPG/PNG/GIF/WEBP/PDF) yang langsung menghapus file palsu, serta guard `path.resolve` untuk mencegah path traversal pada penghapusan file.
 - **Privasi Password pada Edit User Massal**: Import Excel untuk akun eksisting secara otomatis mengabaikan kolom `Password` (menampilkan warning non-blocking di Pratinjau) sehingga password user aktif hanya dapat diubah oleh user sendiri atau lewat tombol Reset Password eksplisit per akun.
 

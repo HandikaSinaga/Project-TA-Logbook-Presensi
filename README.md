@@ -64,6 +64,7 @@ Sistem manajemen presensi, logbook harian, dan perizinan berbasis web untuk orga
 - **JWT + DB Active Check**: Setiap request memverifikasi JWT dan status `is_active` langsung ke database; sesi tersimpan lintas tab baru dengan masa berlaku JWT (`1d` / `30d`).
 - **Rate Limiting Ramah Wi-Fi Kantor**: `authRateLimiter` (20 percobaan / 15 menit per IP+email) dan `apiRateLimiter` (300 req/menit per sesi user) agar karyawan yang berbagi 1 IP Wi-Fi kantor tidak saling memblokir.
 - **Proteksi XSS, SQLi, CSRF, IDOR, & Path Traversal**: ORM Sequelize terparameterisasi, `sanitizeBody` global, escape HTML di frontend, validasi `Origin` CSRF, pembatasan akses lintas divisi untuk Supervisor, serta verifikasi magic bytes pada file upload.
+- **Production-Ready Logging & Isolation**: Build production frontend otomatis menghapus seluruh `console.*` & `debugger` (`esbuild.drop`, `sourcemap: false`), backend otomatis membungkam `console.log`/`debug` saat `NODE_ENV=production` (opsional `LOG_LEVEL=debug`), CORS hanya mengizinkan `CLIENT_URL` (`403`), dan error `5xx` tidak membocorkan stack trace.
 - **Google OAuth 2.0**: Opsi login cepat menggunakan akun Google.
 
 ---
