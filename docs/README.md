@@ -82,7 +82,7 @@ node -e "console.log(require('crypto').randomBytes(64).toString('hex'))"
 | POST | `/attendance/pre-check` | Cek lokasi onsite/offsite sebelum check-in |
 | POST | `/attendance/check-in`, `/attendance/check-out` | Check-in & check-out (foto multipart jika offsite) |
 | GET/POST/PUT/DELETE | `/logbook`, `/logbook/:id` | CRUD logbook harian |
-| GET/POST/PUT/DELETE | `/izin`, `/izin/:id` | Pengajuan & riwayat izin |
+| GET/POST/PUT/DELETE | `/izin`, `/izin/quota`, `/izin/:id` | Pengajuan izin, kuota bulanan, & riwayat izin |
 | GET | `/calendar`, `/calendar/date/:date` | Kalender kerja user |
 | GET/PUT | `/profile`, `/profile/password`, `/profile/avatar` | Profil, ganti password, & foto profil |
 
@@ -108,7 +108,7 @@ node -e "console.log(require('crypto').randomBytes(64).toString('hex'))"
 | GET/PUT | `/attendance`, `/logbooks`, `/leaves` | Monitoring & review global |
 | GET | `/reports/{attendance,logbook,izin,summary,division,supervisor}` | 6 laporan analitik + endpoint `/export` Excel |
 | GET/PUT | `/settings` | Pengaturan sistem, jam kerja, izin, & status SMTP |
-| GET/POST/DELETE | `/backup/*` | Backup, download, & restore database (wajib password admin) |
+| GET/POST/DELETE | `/backups/*` | Backup, download, & restore database (wajib password admin) |
 
 ### Error Codes Khusus
 

@@ -29,7 +29,7 @@ Sistem manajemen presensi, logbook harian, dan perizinan berbasis web untuk orga
 ### Manajemen User & Divisi
 - **Multi-role System**: Admin, Supervisor, dan User (Karyawan) dengan permission ketat per role.
 - **Lifecycle Management**: Aktivasi/nonaktivasi user dan divisi; operasi tulis terhenti otomatis saat nonaktif sementara data historis tetap aman.
-- **Import/Export Excel**: Manajemen massal user dan divisi lewat template Excel (`.xlsx`) lengkap dengan pratinjau perubahan.
+- **Import/Export Excel**: Manajemen massal user dan divisi lewat template Excel (`.xlsx`) dengan pratinjau perubahan (kolom Password otomatis diabaikan untuk akun eksisting demi privasi; penggantian password dilakukan lewat tombol Reset Password per akun).
 - **Manajemen Divisi**: Modal tambah/edit divisi dengan validasi nama unik, aturan 1 supervisor per divisi, periode/batch, serta riwayat penuh saat serah-terima supervisor.
 - **Reset Password**: Admin dapat mereset password user; user dapat mengganti password dengan verifikasi password lama.
 
@@ -45,7 +45,7 @@ Sistem manajemen presensi, logbook harian, dan perizinan berbasis web untuk orga
 - **Workflow Review**: Supervisor divisi dan Admin dapat menyetujui atau menolak logbook beserta catatan review; karyawan dapat memperbaiki dan mengajukan ulang logbook yang ditolak.
 
 ### Manajemen Izin
-- **Tipe Izin**: Izin Sakit (`izin_sakit`) dan Izin Keperluan (`izin_keperluan`) dengan dukungan multi-hari, validasi kuota tahunan, dan batas pengajuan (H-1).
+- **Tipe Izin**: Izin Sakit (`izin_sakit`) dan Izin Keperluan (`izin_keperluan`) dengan dukungan multi-hari, validasi kuota bulanan (default 3 hari/bulan, reset otomatis tiap awal bulan, termasuk dukungan izin lintas bulan), dan batas pengajuan (H-1).
 - **Workflow Approval**: Pengajuan -> Review Supervisor/Admin -> Persetujuan/Penolakan lengkap dengan lampiran surat (JPG/PNG/PDF) dan catatan review.
 
 ### Notifikasi In-App & Email (SMTP)

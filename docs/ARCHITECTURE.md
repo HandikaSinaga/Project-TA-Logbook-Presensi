@@ -72,6 +72,7 @@ Di `backend/middlewares/rateLimiter.js`:
 - **Anti-IDOR**: User hanya dapat mengakses data miliknya; Supervisor dibatasi pada divisinya (termasuk detail logbook dan detail izin).
 - **Anti-Error Leakage**: Di `NODE_ENV=production`, respons `5xx` otomatis menghapus field `error`, `detail`, dan `stack`.
 - **Upload Security**: Batas ukuran (5 MB foto/lampiran, 10 MB Excel, 50 MB backup SQL), ekstensi ditentukan dari MIME, validasi magic bytes (JPG/PNG/GIF/WEBP/PDF) yang langsung menghapus file palsu, serta guard `path.resolve` untuk mencegah path traversal pada penghapusan file.
+- **Privasi Password pada Edit User Massal**: Import Excel untuk akun eksisting secara otomatis mengabaikan kolom `Password` (menampilkan warning non-blocking di Pratinjau) sehingga password user aktif hanya dapat diubah oleh user sendiri atau lewat tombol Reset Password eksplisit per akun.
 
 ---
 
@@ -159,6 +160,7 @@ Request
 1. **Hybrid Auth (JWT + DB `is_active` Check)**: Memastikan penonaktifan akun langsung efektif pada request berikutnya tanpa menunggu token kedaluwarsa.
 2. **Frontend Tanpa `.env`**: Konfigurasi publik dibaca dari `GET /api/config` sehingga build frontend bersifat portable antar environment.
 3. **Soft Deactivation**: Data historis presensi, logbook, dan izin dipertahankan untuk integritas laporan meskipun user atau divisi dinonaktifkan.
+4. **Kuota Izin Bulanan (`max_leave_days_per_month`)**: Kuota izin dihitung per bulan kalender (default `3` hari/bulan, rentang `1-31`) dengan validasi `approved + pending` pada operasi `create` dan `update`, termasuk pemecahan hari presisi untuk izin lintas bulan.
 
 ---
 

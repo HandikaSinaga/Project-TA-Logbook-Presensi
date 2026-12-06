@@ -204,23 +204,42 @@ Field: longitude (number, opsional)
 
 | Method | Endpoint | Guard | Deskripsi |
 |--------|----------|-------|-----------|
-| GET | `/user/izin` | — | Daftar izin user |
-| GET | `/user/izin/quota` | — | Kuota izin tersisa |
-| GET | `/user/izin/pending` | — | Izin yang menunggu approval |
-| POST | `/user/izin` | `checkDivisionActive` | Ajukan izin baru |
-| GET | `/user/izin/:id` | — | Detail izin |
-| PUT | `/user/izin/:id` | — | Update izin (jika masih pending) |
-| DELETE | `/user/izin/:id` | — | Batalkan izin |
+| GET | `/user/izin` | - | Daftar izin user |
+| GET | `/user/izin/quota` | - | Kuota izin bulanan & pemakaian bulan berjalan (opsional `?month=YYYY-MM`) |
+| GET | `/user/izin/pending` | - | Izin yang menunggu approval |
+| POST | `/user/izin` | `checkDivisionActive` | Ajukan izin baru (validasi kuota bulanan lintas bulan & `approved + pending`) |
+| GET | `/user/izin/:id` | - | Detail izin |
+| PUT | `/user/izin/:id` | - | Update izin pending (termasuk validasi ulang kuota bulanan & urutan tanggal) |
+| DELETE | `/user/izin/:id` | - | Batalkan izin |
+
+#### GET `/user/izin/quota`
+
+```json
+// Response 200
+{
+  "success": true,
+  "data": {
+    "quota": 3,
+    "used": 1,
+    "pending_days": 0,
+    "remaining": 2,
+    "period": "month",
+    "month": "2026-12",
+    "month_label": "Desember 2026",
+    "description": "Kuota izin bulanan untuk karyawan"
+  }
+}
+```
 
 #### POST `/user/izin`
 
 ```
 Content-Type: multipart/form-data
-Field: type (string: "sakit"|"cuti"|"izin"|"lainnya")
+Field: type (string: "izin_sakit"|"izin_keperluan"|"sakit"|"izin")
 Field: start_date (date: YYYY-MM-DD)
 Field: end_date (date: YYYY-MM-DD)
 Field: reason (string)
-Field: attachment (file, opsional)
+Field: attachment (file, opsional; wajib untuk sakit)
 ```
 
 ### Divisi
@@ -416,20 +435,28 @@ Field: attachment (file, opsional)
 
 #### POST `/admin/users/import`
 
+Mendukung `dryRun=true` (pratinjau perubahan sebelum menyimpan) dan opsi `defaultPassword` untuk onboarding pengguna baru.
+
+> **Privasi Password:** Kolom `Password` hanya digunakan untuk pengguna baru dan otomatis diabaikan untuk akun yang sudah terdaftar (menghasilkan warning non-blocking di pratinjau). Untuk mengganti password akun lama, gunakan `PUT /admin/users/:id/reset-password`.
+
 ```
 Content-Type: multipart/form-data
-Field: file (Excel .xlsx/.xls)
+Field: file (Excel .xlsx, maks 10 MB)
+Field: dryRun (boolean, opsional)
+Field: defaultPassword (string, opsional untuk user baru)
 ```
 
 ```json
-// Response 200
+// Response 200 (dryRun=false)
 {
   "success": true,
-  "message": "Import berhasil",
+  "message": "Import selesai: 10 ditambahkan, 5 diperbarui.",
   "data": {
-    "imported": 15,
-    "skipped": 2,
-    "errors": ["Row 5: Email sudah terdaftar"]
+    "mode": "upsert",
+    "created": 10,
+    "updated": 5,
+    "unchanged": 2,
+    "skipped": 0
   }
 }
 ```
@@ -711,18 +738,21 @@ Mendukung query filter `start_date`, `end_date`, `division_id`, `user_ids` (mult
 | GET | `/admin/reports/summary` | Ringkasan eksekutif lintas modul |
 | GET | `/admin/reports/{attendance,logbook,izin,division,supervisor,summary}/export` | Unduh file Excel (`.xlsx`), termasuk 5-sheet untuk `summary` |
 
-### Database Backup & Restore (`/api/admin/backup`)
+### Database Backup & Restore (`/api/admin/backups`)
 
 Seluruh operasi destruktif/restore mewajibkan verifikasi ulang password admin (`password`).
 
 | Method | Endpoint | Deskripsi |
 |--------|----------|-----------|
-| GET | `/admin/backup` | Daftar file backup & konfigurasi scheduler |
-| POST | `/admin/backup/create` | Buat backup database manual (`.sql.gz`) |
-| GET | `/admin/backup/download/:filename` | Unduh file backup |
-| POST | `/admin/backup/restore` | Restore database dari file backup atau upload `.sql`/`.sql.gz` (maks 50 MB) |
-| DELETE | `/admin/backup/:filename` | Hapus file backup |
-| PUT | `/admin/backup/schedule` | Atur jadwal backup otomatis |
+| GET | `/admin/backups` | Daftar file backup database |
+| GET | `/admin/backups/overview` | Ringkasan status & kapasitas backup |
+| GET | `/admin/backups/audit-logs` | Log audit aktivitas backup & restore |
+| POST | `/admin/backups` | Buat backup database manual (`.sql.gz`) |
+| GET | `/admin/backups/:filename/download` | Unduh file backup |
+| POST | `/admin/backups/:filename/restore` | Restore database dari file backup tersimpan |
+| POST | `/admin/backups/restore-upload` | Restore database dari upload `.sql`/`.sql.gz` (maks 50 MB) |
+| DELETE | `/admin/backups/:filename` | Hapus file backup |
+| PUT | `/admin/backups/schedule` | Atur jadwal backup otomatis |
 
 ---
 
