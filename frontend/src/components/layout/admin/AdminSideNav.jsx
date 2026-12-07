@@ -269,7 +269,10 @@ const AdminSideNav = ({ isOpen, onClose }) => {
                             className="nav-link nav-logout"
                             title="Keluar"
                             aria-label="Keluar"
-                            onClick={() => setShowLogout(true)}
+                            onClick={() => {
+                                if (isOpen) onClose();
+                                setShowLogout(true);
+                            }}
                         >
                             <i
                                 className="bi bi-box-arrow-right"

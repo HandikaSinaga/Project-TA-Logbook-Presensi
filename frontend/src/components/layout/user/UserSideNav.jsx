@@ -191,7 +191,11 @@ const UserSideNav = ({ isOpen, onClose }) => {
                             type="button"
                             className="nav-link nav-logout"
                             title="Keluar"
-                            onClick={() => setShowLogout(true)}
+                            aria-label="Keluar"
+                            onClick={() => {
+                                if (isOpen) onClose();
+                                setShowLogout(true);
+                            }}
                         >
                             <i
                                 className="bi bi-box-arrow-right"

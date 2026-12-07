@@ -118,7 +118,10 @@ const ConfirmModal = ({
                 </div>
             )}
             {message && (
-                <p className="mb-0 text-secondary" style={{ fontSize: "0.92rem", lineHeight: 1.55 }}>
+                <p
+                    className={`mb-0 text-secondary${illustration ? " text-center" : ""}`}
+                    style={{ fontSize: "0.92rem", lineHeight: 1.55 }}
+                >
                     {message}
                 </p>
             )}
