@@ -1,11 +1,12 @@
 import models from "../models/index.js";
+import db from "../database/db.js";
 import { Op } from "sequelize";
 import bcrypt from "bcryptjs";
 import fs from "fs";
 import path from "path";
 import ImportExportUserService from "../services/ImportExportUserService.js";
 
-const { User, Division } = models;
+const { User, Division, Notification } = models;
 
 const VALID_ROLES = ["user", "supervisor", "admin"];
 const VALID_SUMBER_MAGANG = ["pemerintah", "swasta", "internal", "kampus", "umum"];
@@ -667,18 +668,32 @@ class UserController {
                 });
             }
 
-            // Cleanly detach supervisor references before deletion
-            await Division.update(
-                { supervisor_id: null },
-                { where: { supervisor_id: user.id } },
-            );
-            await User.update(
-                { supervisor_id: null },
-                { where: { supervisor_id: user.id } },
-            );
-
             const oldAvatar = user.avatar;
-            await user.destroy();
+
+            await db.transaction(async (transaction) => {
+                // Cleanly detach supervisor references & remove user notifications (notifications_ibfk_1 is NO ACTION)
+                await Division.update(
+                    { supervisor_id: null },
+                    { where: { supervisor_id: user.id }, transaction },
+                );
+                await User.update(
+                    { supervisor_id: null },
+                    { where: { supervisor_id: user.id }, transaction },
+                );
+                if (Notification) {
+                    await Notification.update(
+                        { actor_id: null },
+                        { where: { actor_id: user.id }, transaction },
+                    );
+                    await Notification.destroy({
+                        where: { user_id: user.id },
+                        transaction,
+                    });
+                }
+
+                await user.destroy({ transaction });
+            });
+
             safeUnlinkUserAvatar(oldAvatar);
 
             res.json({
